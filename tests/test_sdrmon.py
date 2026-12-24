@@ -1,74 +1,172 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """No radio needed: .venv/bin/python -m unittest discover tests"""
-import struct
+import asyncio
+import re
 import unittest
+from pathlib import Path
 
-import numpy as np
+from aiohttp import web
 from aiohttp.test_utils import TestClient, TestServer
 
-from sdrmon.b210 import BANDS, HIGH, LOW, MODES, B210, tuner_for
-from sdrmon.rx888 import RX888
+from sdrmon.radios import B210, RX888
 from sdrmon.server import make_app
-from sdrmon.wire import panel_frame
+
+ROOT = Path(__file__).resolve().parent.parent
 
 
-class Offline(B210):
-    """A B210 that isn't there."""
+class NoServices:
+    error = "The B210 isn't connected"
+
     async def start(self):
-        self.error = "not connected"
+        pass
 
     async def stop(self):
         pass
 
 
-class Pure(unittest.TestCase):
-    def test_frame_is_what_the_page_reads(self):
-        b = panel_frame(7, 88e6, 3500.0, np.array([-90, -80]), 12.5)      # offsets as in web/panels.js
-        self.assertEqual((struct.unpack_from("<I", b, 0)[0], struct.unpack_from("<d", b, 4)[0],
-                          struct.unpack_from("<f", b, 12)[0], struct.unpack_from("<I", b, 16)[0],
-                          struct.unpack_from("<d", b, 20)[0]), (7, 88e6, 3500.0, 2, 12.5))
-        self.assertEqual(list(np.frombuffer(b[28:], "<f4")), [-90, -80])
-
-    def test_tuner_always_hears_the_station(self):
-        b = B210()
-        half = (b.window[1] - b.window[0]) / 2
-        stations = [f for lo, hi, _ in BANDS for f in (lo, hi)] + [98.5e6, LOW + 0.2e6, HIGH - 0.2e6, 2.45e9]
-        for f in stations:
-            b.center = tuner_for(f, half)
-            for mode in MODES:
-                self.assertTrue(b.audible(f, mode), (f, mode))
+def monitor(rx, b):
+    s = NoServices()
+    return TestClient(TestServer(make_app(B210(b, s), RX888(rx), s)))
 
 
 class NoRadios(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
-        self.c = TestClient(TestServer(make_app(Offline(), RX888("http://127.0.0.1:9"))))
+        self.c = monitor("http://127.0.0.1:9", "http://127.0.0.1:9")
         await self.c.start_server()
 
     async def asyncTearDown(self):
         await self.c.close()
 
     async def test_page_and_state_without_either_radio(self):
-        for path in ("/", "/app.js", "/panels.js", "/api/info", "/api/region.js", "/api/channels"):
+        for path in ("/", "/p25.html", "/both/index.html", "/both/panels.js", "/both/api/info", "/both/api/channels"):
             self.assertEqual((await self.c.get(path)).status, 200, path)
-        r = (await (await self.c.get("/api/info")).json())["radios"]
+        r = (await (await self.c.get("/both/api/info")).json())["radios"]
         self.assertFalse(r["hf"]["ok"] or r["vhf"]["ok"])
-        ws = await self.c.ws_connect("/ws/panels")
+        ws = await self.c.ws_connect("/both/ws/panels")
         await ws.send_json({"ranges": [[0, 2e6], [88e6, 108e6]]})
-        self.assertEqual((await ws.receive_json())["coverage_hz"], 64.8e6)
+        self.assertEqual((await ws.receive_json(timeout=3))["coverage_hz"], 64.8e6)
         await ws.close()
 
     async def test_errors_are_readable(self):
-        r = await self.c.post("/api/channels", json={"band": "hf", "freq_hz": 1e6, "mode": "am"})
-        self.assertEqual(r.status, 503)
-        self.assertIn("rxapp", (await r.json())["detail"])
-        r = await self.c.post("/api/channels", json={"band": "vhf", "freq_hz": 1e6, "mode": "am"})
-        self.assertEqual(r.status, 400)
-        r = await self.c.patch("/api/channels/12345", json={"freq_hz": 1e6})        # not ours
-        self.assertEqual(r.status, 404)
+        for path, body, status, text in (("/both/api/channels", {"band": "hf", "freq_hz": 1e6, "mode": "am"}, 503, "rxapp"),
+                                         ("/both/api/channels", {"band": "vhf", "freq_hz": 1e6, "mode": "am"}, 400, "50 MHz"),
+                                         ("/api/tv/start", {"channel": 20}, 503, "B210")):
+            r = await self.c.post(path, json=body)
+            self.assertEqual(r.status, status)
+            self.assertIn(text, (await r.json())["detail"])
+        self.assertEqual((await self.c.patch("/both/api/channels/12345", json={"freq_hz": 1e6})).status, 404)   # not ours
 
     async def test_other_sites_are_refused(self):
         self.assertEqual((await self.c.get("/", headers={"Host": "evil.example"})).status, 403)
-        self.assertEqual((await self.c.get("/ws/panels", headers={"Origin": "http://evil.example"})).status, 403)
+        self.assertEqual((await self.c.get("/both/ws/panels", headers={"Origin": "http://evil.example"})).status, 403)
+
+
+class Routing(unittest.IsolatedAsyncioTestCase):
+    """Which rxapp gets a call. Two stand-ins answer with their name."""
+    async def stand_in(self, name, ssrc):
+        app = web.Application()
+
+        async def anything(request):
+            self.seen.append((name, request.raw_path, dict(request.headers), await request.read()))
+            if request.path == "/api/channels" and request.method == "GET":
+                return web.json_response([{"ssrc": ssrc, "kind": "air"}])
+            if request.path == "/api/stream":
+                r = web.StreamResponse()
+                await r.prepare(request)
+                await r.write(b"one\n")
+                await self.go.wait()
+                await r.write(b"two\n")
+                return r
+            if request.path.startswith("/ws/audio"):
+                ws = web.WebSocketResponse()
+                await ws.prepare(request)
+                await ws.send_str(name)
+                await ws.send_bytes(b"\x01" + await ws.receive_bytes())
+                await ws.close(code=4404)
+                return ws
+            return web.json_response({"radio": name, "sessions": [name], "focus": "pause"})
+        app.router.add_route("*", "/{p:.*}", anything)
+        s = TestServer(app)
+        await s.start_server()
+        self.addAsyncCleanup(s.close)
+        return str(s.make_url("/")).rstrip("/")
+
+    async def asyncSetUp(self):
+        self.seen, self.go = [], asyncio.Event()
+        self.c = monitor(await self.stand_in("rx888", 1), await self.stand_in("b210", 2))
+        await self.c.start_server()
+
+    async def asyncTearDown(self):
+        await self.c.close()
+
+    async def who(self, path, page="", method="GET", **kw):
+        r = await self.c.request(method, path, headers={"Referer": f"http://127.0.0.1/{page}"} if page else {}, **kw)
+        return (await r.json())["radio"]
+
+    async def test_above_64_mhz_is_the_b210(self):
+        for path in ("/api/airband", "/api/marine/vessels", "/api/aprs/stations", "/api/p25/trunk", "/api/uhf",
+                     "/api/safety/incidents", "/api/tv", "/api/survey/last", "/api/scan/fm/stream",
+                     "/api/broadcast/fm/stereo"):
+            self.assertEqual(await self.who(path), "b210", path)
+        for page in ("airband.html", "aprs.html", "marine.html", "p25.html?x=1", "uhfvoice.html", "tv.html", "uhf.html",
+                     "lband.html", "safety.html", "both/index.html"):
+            for path in ("/api/voice/focus", "/api/health", "/api/stats/reset"):
+                self.assertEqual(await self.who(path, page), "b210", (page, path))
+
+    async def test_hf_stays_on_the_rx888(self):
+        for path in ("/api/ft8", "/api/wspr/spots", "/api/sstv", "/api/ssb/channels", "/api/scans/stream",
+                     "/api/scan/am/stream", "/api/broadcast/stations", "/api/region.js", "/api/safety?radio=rx888"):
+            self.assertEqual(await self.who(path), "rx888", path)
+        for page in ("ft8.html?proto=ft4", "wspr.html", "cw.html", "sstv.html", "ssb.html", ""):
+            self.assertEqual(await self.who("/api/voice/focus", page), "rx888", page)
+
+    async def test_pages_with_both(self):
+        self.assertEqual(await self.who("/api/voice/focus?radio=b210", "broadcast.html"), "b210")
+        self.assertEqual(await self.who("/api/voice/focus?radio=rx888", "safety.html"), "rx888")
+        for band, name in (("vhf", "b210"), ("hf", "rx888")):
+            self.assertEqual(await self.who("/api/channels", "broadcast.html", "POST", json={"band": band}), name)
+            self.assertEqual(self.seen[-1][3], b'{"band": "%s"}' % band.encode())       # read to choose, still sent on
+        self.assertEqual(await self.who("/api/channels/1", method="PATCH", json={}), "rx888")
+        self.assertEqual(await self.who("/api/channels/2", method="PATCH", json={}), "b210")
+
+    async def test_old_recordings_stay_reachable(self):
+        self.assertEqual(await self.who("/api/airband/clip/20200101-000000/a.wav"), "rx888")       # not in data/vhf
+        self.assertEqual(await self.who("/api/airband/transmissions?session=20200101-000000"), "rx888")
+        self.assertEqual((await (await self.c.get("/api/airband")).json())["sessions"], ["rx888", "b210"])
+
+    async def test_audio_socket_finds_its_radio(self):
+        for ssrc, name in ((1, "rx888"), (2, "b210")):
+            ws = await self.c.ws_connect(f"/ws/audio/{ssrc}?since=1.5")
+            self.assertEqual(await ws.receive_str(), name)
+            await ws.send_bytes(b"\x02")
+            self.assertEqual(await ws.receive_bytes(), b"\x01\x02")
+            await ws.receive()
+            self.assertEqual(ws.close_code, 4404)
+
+    async def test_a_call_arrives_unchanged_and_streams(self):
+        await self.c.post("/api/echo/a%2Fb?x=1%202", data=b"{}", headers={"X-Forwarded-For": "9.9.9.9"})
+        _, path, headers, body = next(x for x in self.seen if "echo" in x[1])
+        self.assertEqual((path, body, headers["X-Forwarded-For"]), ("/api/echo/a%2Fb?x=1%202", b"{}", "9.9.9.9"))
+        r = await self.c.post("/api/stream")
+        self.assertEqual(await asyncio.wait_for(r.content.readline(), 2), b"one\n")
+        self.go.set()
+        self.assertEqual(await r.content.read(), b"two\n")
+
+    async def test_other_sites_cannot_reach_either(self):
+        r = await self.c.post("/api/echo/x", headers={"Origin": "http://evil.example"})
+        self.assertEqual((r.status, [x for x in self.seen if "echo" in x[1]]), (403, []))
+
+
+class Names(unittest.TestCase):
+    def test_nothing_shared_with_rx888_radio(self):
+        """Multicast groups, ports and process names of the copy must differ from rx888-radio's own."""
+        text = "".join(p.read_text() for p in [*(ROOT / "vhf" / "rxapp").glob("*.py"), ROOT / "vhf" / "voice_session.py"])
+        for name in ("voice-ais.local", "voice-aprs.local", "voice-adsb.local", "voice-p25.local", '"tv-iq.local"',
+                     "rx888-status.local", "rxapp-pcm.local", '"8090"', "17355, 23471"):
+            self.assertNotIn(name, text)
+        match = re.search(r'RADIOD_MATCH = "([^"]+)"', text).group(1)
+        self.assertNotIn("ka9q-radio/src/radiod", match)
+        self.assertNotIn("ka9q-radio/src/radiod", "../tools/ka9q-radio/src/b210-radiod state/b210.conf")
 
 
 if __name__ == "__main__":

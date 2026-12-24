@@ -1,0 +1,18 @@
+diff --git a/src/radio.c b/src/radio.c
+index bbae287..626caa0 100644
+--- a/src/radio.c
++++ b/src/radio.c
+@@ -1111,6 +1111,13 @@ double set_freq(chan_t * const chan,double const f){
+   if(f == 0)
+     return f;
+ 
++  // With RADIOD_HOLD_LO set, channels never move the front end; only a FIRST_LO_FREQUENCY command does
++  static int hold = -1;
++  if(hold < 0)
++    hold = getenv("RADIOD_HOLD_LO") != NULL;
++  if(hold)
++    return f;
++
+   pthread_mutex_lock(&Freq_mutex); // Protect front end tuner
+   // Determine new IF
+   double new_if = f - Frontend.frequency;

@@ -18,6 +18,8 @@ grep -v '^#' tools/versions.txt | while read -r name url sha patch; do
 done
 
 k="$ROOT/tools/ka9q-radio"
+hold="$ROOT/patches/ka9q-radio-hold-lo.patch"
+git -C "$k" apply --check -R "$hold" 2>/dev/null || git -C "$k" apply "$hold"
 make -C "$k/src" -j8 ENABLE_SOAPY=1 ENABLE_SIG_GEN=1 pkgdatadir="$k/share" pkglibdir="$k/src" \
   statedir="$ROOT/radiod/state" radiod soapy.so sig_gen.so control monitor pcmrecord tune
 cmake -S tools/SoapyUHD -B tools/SoapyUHD/build -DBUILD_SOAPY_SUPPORT=OFF -DCMAKE_BUILD_TYPE=Release \

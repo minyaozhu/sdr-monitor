@@ -6,12 +6,12 @@
 
 const $ = (id) => document.getElementById(id);
 const api = async (method, path, body) => {
-  const r = await fetch(path, {method, headers: body ? {'Content-Type': 'application/json'} : {},
+  const r = await fetch('/both' + path, {method, headers: body ? {'Content-Type': 'application/json'} : {},
                                body: body ? JSON.stringify(body) : undefined});
   if (!r.ok) throw new Error((await r.json().catch(() => ({detail: r.statusText}))).detail);
   return r.json();
 };
-const wsUrl = (p) => (location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + p;
+const wsUrl = (p) => (location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/both' + p;     // the two-radio calls: sdrmon/server.py
 const fmtKHz = (hz) => (hz / 1e3).toLocaleString(undefined, {minimumFractionDigits: hz % 1000 ? 2 : 0, maximumFractionDigits: 2});
 const fmtMHz = (hz) => (hz / 1e6).toFixed(hz % 1000 ? 4 : 3);
 // The tuning box shows kHz on HF and MHz on VHF; tables pick by size.

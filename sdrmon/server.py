@@ -1,18 +1,21 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""The web server. It answers the calls that rx888-radio's Radio page makes (web/, a copy with small changes), but
-with two receivers behind them, both live: band "hf" is the RX-888 (through rxapp), band "vhf" the USRP B210."""
+"""The web server. web/ is rx888-radio's interface; its calls (/api, /ws) go to one of two rxapps: rx888-radio's own
+for what the RX888 covers, the copy in vhf/ for everything above that, on the B210 (radio_for says which). web/both/
+is this project's page: one tuner over both radios, its calls under /both."""
 import asyncio
 import contextlib
 import json
 import logging
+import re
 import weakref
 from pathlib import Path
 
 from aiohttp import WSMsgType, web
+from yarl import URL
 
-from .b210 import B210, GAIN, HIGH, LOW, MODES
-from .rx888 import RX888, Refused
-from .rx888 import MODES as HF_MODES
+from . import proxy
+from .radios import B210, GAIN, HF_MODES, RX888, VHF_MODES, VHF_RANGE, Refused
+from .services import DATA, Services
 from .wire import Client
 
 log = logging.getLogger(__name__)
@@ -81,121 +84,49 @@ async def nothing(_):
 
 
 def channels(app):
-    return [*app[R].channels.values(), *(c.to_dict() for c in app[B].channels.values())]
+    return [*app[R].channels.values(), *app[B].channels.values()]
 
 
 def info(app):
     b, r = app[B], app[R]
-    return {"band_modes": {"hf": HF_MODES, "vhf": list(MODES)}, "max_freq_hz": r.coverage, "vhf_range_hz": [LOW, HIGH],
-            "vhf": b.info(), "gain_range_db": GAIN, "radios": {"hf": r.last, "vhf": b.health()}}
+    return {"band_modes": {"hf": HF_MODES, "vhf": VHF_MODES}, "max_freq_hz": r.coverage, "vhf_range_hz": VHF_RANGE,
+            "vhf": b.info(), "gain_range_db": GAIN, "radios": {"hf": r.last, "vhf": b.last}}
 
 
-# -- what the page asks for -----------------------------------------------------------------------------
-@routes.get("/api/info")
+# -- the RX888 + B210 page ------------------------------------------------------------------------------
+@routes.get("/both/api/info")
 async def get_info(request):
     return web.json_response(info(request.app))
 
 
-@routes.get("/api/region.js")
-async def get_region(request):
-    try:
-        text = await request.app[R].region_js()
-    except Exception:
-        text = "// rxapp isn't running: the page uses its US defaults"
-    return web.Response(text=text, content_type="text/javascript")
-
-
-@routes.get("/api/channels")
+@routes.get("/both/api/channels")
 async def get_channels(request):
     return web.json_response(channels(request.app))
 
 
-@routes.post("/api/channels")
+@routes.post("/both/api/channels")
 async def post_channel(request):
     d = await request.json()
-    if d["band"] == "vhf":
-        return web.json_response((await request.app[B].create(d["freq_hz"], d["mode"])).to_dict())
-    return web.json_response(await request.app[R].create(d["freq_hz"], d["mode"]))
+    return web.json_response(await request.app[B if d["band"] == "vhf" else R].create(d["freq_hz"], d["mode"]))
 
 
-@routes.patch(r"/api/channels/{ssrc:\d+}")
+@routes.patch(r"/both/api/channels/{ssrc:\d+}")
 async def patch_channel(request):
-    ssrc, d, b, r = int(request.match_info["ssrc"]), await request.json(), request.app[B], request.app[R]
+    ssrc, d = int(request.match_info["ssrc"]), await request.json()
     d = {k: d[k] for k in ("freq_hz", "mode", "filter_hz", "stereo") if d.get(k) is not None}
-    if ssrc in b.channels:
-        flt = d.get("filter_hz", ...)
-        if flt is not ... and flt and not (len(flt) == 2 and -150e3 <= flt[0] < flt[1] <= 150e3):
-            raise ValueError("filter_hz is [low, high] in Hz")
-        ch = await b.tune(b.channels[ssrc], d.get("freq_hz"), d.get("mode"), flt, d.get("stereo"))
-        return web.json_response(ch.to_dict())
-    if ssrc in r.channels:                  # only ours: never another rxapp page's channel
-        return web.json_response(await r.tune(ssrc, d))
+    for radio in (request.app[B], request.app[R]):
+        if ssrc in radio.channels:          # only ours: never another page's channel
+            return web.json_response(await radio.tune(ssrc, d))
     raise Refused(404, "that channel is gone")
 
 
-@routes.post("/api/vhf/gain")
+@routes.post("/both/api/vhf/gain")
 async def post_gain(request):
-    await request.app[B].set_gain((await request.json())["gain_db"])
+    await request.app[B].call("POST", "/api/vhf/gain", {"gain_db": (await request.json())["gain_db"]})
     return web.json_response({"ok": True})
 
 
-@routes.get(r"/ws/audio/{ssrc:\d+}")
-async def ws_audio(request):
-    ws = await open_socket(request)
-    ssrc, b, r, client = int(request.match_info["ssrc"]), request.app[B], request.app[R], Client(ws, 100)
-    if ssrc in b.channels:
-        end = b.subscribe(ssrc, client)
-        try:
-            await serve(ws, client, nothing)
-        finally:
-            end()
-    elif ssrc in r.channels:
-        await serve(ws, client, nothing, r.audio(ssrc, client))
-    else:
-        await ws.close(code=4404)
-    return ws
-
-
-@routes.get("/ws/panels")
-async def ws_panels(request):
-    """As rxapp's: the page sends {"ranges": [[lo, hi], ...]}. HF ranges go to rxapp; the B210's window is feed 0."""
-    ws = await open_socket(request)
-    b, r, client, wanted, feeds = request.app[B], request.app[R], Client(ws, 24), asyncio.Queue(), []
-
-    def tell():
-        client.put({"coverage_hz": r.coverage, "scan": None, "vhf": b.info(), "feeds": feeds,
-                    "radios": {"hf": r.last, "vhf": b.health()}})
-
-    def on_info(f):
-        nonlocal feeds
-        if f != feeds:                      # before the frames that use the new ids
-            feeds = f
-            tell()
-
-    async def on_message(d):
-        ranges = [[float(lo), float(hi)] for lo, hi in d["ranges"]]
-        wanted.put_nowait([x for x in ranges if 0 <= x[0] < x[1] <= r.coverage])
-        tell()
-        for frame in list(b.history.values())[-16:]:
-            client.put(frame)
-
-    async def repeat():
-        seen = None
-        while True:
-            now = (b.center, b.ok, r.last["ok"], r.coverage)
-            if now != seen:
-                seen = now
-                tell()
-            await asyncio.sleep(0.2)
-    b.clients.add(client)
-    try:
-        await serve(ws, client, on_message, repeat(), r.panels(wanted, on_info, client.put))
-    finally:
-        b.clients.discard(client)
-    return ws
-
-
-@routes.get("/ws/status")
+@routes.get("/both/ws/status")
 async def ws_status(request):
     ws = await open_socket(request)
     client = Client(ws, 2)
@@ -208,23 +139,136 @@ async def ws_status(request):
     return ws
 
 
+# -- every page -----------------------------------------------------------------------------------------
+@routes.get("/both/ws/panels")
+@routes.get("/ws/panels")
+async def ws_panels(request):
+    """As rxapp's: the page sends {"ranges": [[lo, hi], ...]}. Those go to the RX888; feed 0 is the B210's window."""
+    ws = await open_socket(request)
+    b, r, client = request.app[B], request.app[R], Client(ws, 200)     # room for the last pictures, sent at once
+    ask_b, ask_r, said, asked = asyncio.Queue(), asyncio.Queue(), {"hf": {}, "vhf": {}}, None
+
+    def tell():
+        hf, vhf = said["hf"], said["vhf"]
+        client.put({"coverage_hz": r.coverage, "feeds": hf.get("feeds", []), "vhf": {**b.info(), **(vhf.get("vhf") or {})},
+                    "band": hf.get("band", "hf") if asked else "vhf", "scan": (hf if asked else vhf).get("scan"),
+                    "radios": {"hf": r.last, "vhf": b.last}})
+
+    def heard(band):
+        def on_info(d):
+            if d != said[band]:             # before the frames that use a new feed's id
+                said[band] = d
+                if asked is not None:
+                    tell()
+        return on_info
+
+    async def on_message(d):
+        nonlocal asked
+        ranges = [[float(lo), float(hi)] for lo, hi in d["ranges"]]
+        asked = [x for x in ranges if 0 <= x[0] < x[1] <= r.coverage]
+        ask_r.put_nowait(asked)
+        ask_b.put_nowait([])
+
+    async def repeat():
+        seen = None
+        while True:
+            now = (b.last["ok"], b.last["error"], r.last["ok"], r.coverage)
+            if now != seen and asked is not None:
+                seen = now
+                tell()
+            await asyncio.sleep(0.5)
+    await serve(ws, client, on_message, repeat(), r.panels(ask_r, heard("hf"), client.put),
+                b.panels(ask_b, heard("vhf"), client.put))
+    return ws
+
+
+SERVICES = "airband|safety|marine|aprs|uhf|p25"
+B210_CALLS = re.compile(rf"/(api|ws)/({SERVICES}|tv|survey|vhf|broadcast/fm|scan/(fm|air|2m|wx))(/|$)")
+B210_PAGES = {"airband", "aprs", "marine", "p25", "uhfvoice", "tv", "uhf", "lband", "safety", "both"}
+
+
+async def radio_for(request):
+    """Which radio's rxapp answers a page's call."""
+    app, path = request.app, request.path.removeprefix("/both")
+    asked = request.query.get("radio")                  # the mixed pages say: safety.html, broadcast.js
+    if asked in ("rx888", "b210"):
+        return app[R if asked == "rx888" else B]
+    if m := re.match(r"/(?:api/channels|ws/audio)/(\d+)", path):
+        return app[B if await app[B].owns(int(m[1])) else R]
+    if path == "/api/channels" and request.method == "POST":
+        return app[B if (await request.json()).get("band") == "vhf" else R]
+    if m := re.match(rf"/api/({SERVICES})(?:/clip/([^/]+)|/|$)", path):
+        session = m[2] or request.query.get("session")  # one recorded on the RX888 is still read from there
+        return app[R if session and not (DATA / m[1] / Path(session).name).is_dir() else B]
+    if m := re.match(r"/api/tv/recordings/([^/]+)", path):
+        return app[B if (DATA / "tv" / "recordings" / m[1]).exists() else R]
+    if path.startswith("/api/adsb"):                    # from the internet: fetched once, by rx888-radio if it runs
+        return app[R if app[R].health else B]
+    if B210_CALLS.match(path):
+        return app[B]
+    page = URL(request.headers.get("Referer", "")).path
+    return app[B if page.startswith("/both/") or Path(page).stem in B210_PAGES else R]
+
+
+async def rxapp(request):
+    """Every other call the pages make."""
+    radio = await radio_for(request)
+    if request.headers.get("Upgrade", "").lower() == "websocket":
+        return await proxy.socket(request, radio.http, open_socket, radio.offline)
+    return await proxy.http(request, radio.http, radio.offline)
+
+
+@routes.get(rf"/api/{{service:{SERVICES}}}")
+async def service_info(request):
+    """A service's session, with both radios' sessions in its list."""
+    radio, app = await radio_for(request), request.app
+    if request.query.get("radio") == "rx888":
+        return await rxapp(request)
+    d = await radio.call("GET", request.path_qs)
+    other = app[R] if radio is app[B] else app[B]
+    with contextlib.suppress(ConnectionError, Refused):
+        d["sessions"] = sorted({*d["sessions"], *(await other.call("GET", request.path))["sessions"]}, reverse=True)
+    return web.json_response(d)
+
+
+@routes.get("/api/tv/recordings")
+async def tv_recordings(request):
+    out = []
+    for radio in (request.app[B], request.app[R]):
+        with contextlib.suppress(ConnectionError, Refused):
+            out += await radio.call("GET", request.path)
+    return web.json_response(out)
+
+
+@routes.post("/api/region")
+async def region(request):
+    """Settings apply to both."""
+    with contextlib.suppress(ConnectionError, Refused):
+        await request.app[B].call("POST", "/api/region", await request.json())
+    return await proxy.http(request, request.app[R].http, request.app[R].offline, await request.read())
+
+
 @routes.get("/")
 async def page(request):
     return web.FileResponse(WEB / "index.html")
 
 
-def make_app(b210=None, rx888=None):
+def make_app(b210=None, rx888=None, services=None):
     app = web.Application(middlewares=[local_only])
-    app[B], app[R], app[SOCKETS] = b210 or B210(), rx888 or RX888(), weakref.WeakSet()
+    services = services or Services()
+    app[B], app[R], app[SOCKETS] = b210 or B210(services=services), rx888 or RX888(), weakref.WeakSet()
     app.on_shutdown.append(close_sockets)
 
     async def life(app):
+        await services.start()
         await app[R].start()
         await app[B].start()
         yield
         await app[B].stop()
         await app[R].stop()
+        await services.stop()
     app.cleanup_ctx.append(life)
     app.router.add_routes(routes)
+    app.router.add_route("*", "/{path:(?:both/)?(?:api|ws)/.*}", rxapp)
     app.router.add_static("/", WEB)
     return app

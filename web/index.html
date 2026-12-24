@@ -4,77 +4,196 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>SDR Monitor</title>
-<link rel="icon" href="data:,">
-<link rel="stylesheet" href="style.css?v=1">
+<title>rxapp</title>
 <style>
-.pgrid{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:8px}
-@media (max-width:900px){.pgrid{grid-template-columns:1fr}}
-.pnl{border:1px solid var(--spec-border,#1f2731);border-radius:6px;background:var(--spec-bg,#05070a);color:var(--spec-text,inherit);overflow:hidden;display:flex;flex-direction:column}
-.pnl-bar{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;padding:6px 8px;background:var(--spec-bar,#0c1117);border-bottom:1px solid var(--spec-border,#1f2731);font-size:12px}
-.pnl-bar select{font-size:12px;max-width:16em}
-.pnl-bar .custom{display:none;gap:4px;align-items:center}
-.pnl-bar .custom.on{display:inline-flex}
-.pnl-bar .custom input{width:7em;font-size:12px}
-.pnl-bar .fit,.pnl-bar .unzoom{font-size:11px;padding:2px 8px}
-.pnl-bar .unzoom{color:#ffd84a;border-color:#7a6a2a}
-.pnl-bar .fit.on{background:#4cc2ff;color:#05070a;border-color:#4cc2ff}
-.pnl-st{margin-left:auto;font:11px ui-monospace,Menlo,monospace;white-space:nowrap}
-.pnl-st.live{color:#6CC99A} .pnl-st.part{color:#E3A54B} .pnl-st.old{color:#93A2AE}
-.pnl canvas{display:block;width:100%;cursor:crosshair;background:var(--spec-bg,#05070a);border:0}
-.pnl .spec{height:140px} .pnl .wf{height:140px}
+:root{--bg:#F2F4EE;--bar:#FFFFFF;--ink:#1D2833;--muted:#5A6774;--line:#CBD3D8;--accent:#A3316F;--good:#2E7B57;--bad:#C0392B}
+@media (prefers-color-scheme: dark){:root:not([data-theme="light"]){color-scheme:dark;--bg:#0E151B;--bar:#151F27;--ink:#E4EAEE;--muted:#93A2AE;--line:#2B3843;--accent:#E07BB2;--good:#6CC99A;--bad:#FF6B6B}}
+:root[data-theme="dark"]{color-scheme:dark;--bg:#0E151B;--bar:#151F27;--ink:#E4EAEE;--muted:#93A2AE;--line:#2B3843;--accent:#E07BB2;--good:#6CC99A;--bad:#FF6B6B}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--ink);font:14px/1.4 -apple-system,BlinkMacSystemFont,"Segoe UI",system-ui,sans-serif}
+.bar{position:sticky;top:0;z-index:5;display:flex;align-items:center;gap:6px 18px;flex-wrap:wrap;padding:0 16px;background:var(--bar);border-bottom:1px solid var(--line);min-height:46px}
+nav{display:flex;gap:2px;flex-wrap:wrap}
+nav a{display:block;padding:13px 14px 11px;color:var(--muted);text-decoration:none;border-bottom:3px solid transparent;font-weight:600}
+nav a:hover{color:var(--ink)}
+nav a[aria-current="page"]{color:var(--ink);border-bottom-color:var(--accent)}
+nav a:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
+.spacer{flex:1}
+.health{font:12px ui-monospace,"SF Mono",Menlo,monospace;color:var(--muted);white-space:nowrap}
+.health i{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:6px;background:var(--muted)}
+.health.ok i{background:var(--good)} .health.bad i{background:var(--bad)}
+main{position:relative;height:calc(100vh - 47px)}
+iframe{position:absolute;inset:0;width:100%;height:100%;border:0;display:none;background:var(--bg)}
+iframe.on{display:block}
+@media (max-width:640px){.health{display:none} nav a{padding:12px 9px 10px}}
+.ctrlbtn{background:none;border:1px solid var(--line);color:var(--ink);border-radius:6px;padding:4px 9px;font:inherit;cursor:pointer}
+.ctrlbtn:hover{border-color:var(--accent)}
+#ctrlPanel{position:fixed;top:54px;right:16px;z-index:20;width:min(560px,calc(100vw - 32px));max-height:calc(100vh - 80px);overflow:auto;background:var(--bar);border:1px solid var(--line);border-radius:10px;box-shadow:0 10px 30px rgba(0,0,0,.25);padding:14px 16px}
+#ctrlPanel h2{margin:0 0 4px;font-size:16px}
+#ctrlPanel p{margin:4px 0 10px;color:var(--muted);font-size:13px}
+#ctrlPanel table{width:100%;border-collapse:collapse;font-size:13px}
+#ctrlPanel td{padding:5px 4px;border-top:1px solid var(--line);vertical-align:middle}
+#ctrlPanel td:last-child{text-align:right;white-space:nowrap}
+#ctrlPanel tr.learning td{background:color-mix(in srgb,var(--accent) 12%,transparent)}
+#ctrlPanel button{font:inherit;font-size:12px;padding:3px 9px;border-radius:5px;border:1px solid var(--line);background:var(--bg);color:var(--ink);cursor:pointer}
+.kbd{display:inline-flex;align-items:center;gap:4px;font:12px ui-monospace,"SF Mono",Menlo,monospace;border:1px solid var(--line);border-bottom-width:2px;border-radius:5px;padding:1px 2px 1px 6px;margin:1px 0}
+.kbd button{border:0!important;background:none!important;padding:0 4px!important;color:var(--muted)!important}
+.none{color:var(--muted)} .wait{color:var(--accent);font-weight:600}
+.ctrlfoot{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:10px;font-size:13px;color:var(--muted)}
+#ctrlWarn{color:var(--bad);font-size:13px;margin:6px 0 0}
+.dialst{font-size:13px;margin:0 0 10px;padding:6px 10px;border-radius:6px;border:1px solid var(--line)}
+.dialst.ok{color:var(--good)} .dialst.bad{color:var(--bad)}
+#ctrlHud{position:fixed;left:50%;bottom:28px;transform:translateX(-50%);z-index:30;background:rgba(20,28,36,.92);color:#fff;font:600 18px/1.3 -apple-system,system-ui,sans-serif;padding:10px 18px;border-radius:10px;opacity:0;transition:opacity .2s;pointer-events:none;white-space:nowrap}
+#ctrlHud.on{opacity:1}
+#setPanel{position:fixed;top:54px;right:16px;z-index:20;width:min(460px,calc(100vw - 32px));background:var(--bar);border:1px solid var(--line);border-radius:10px;box-shadow:0 10px 30px rgba(0,0,0,.25);padding:14px 16px}
+#setPanel h2{margin:0 0 10px;font-size:16px}
+#setPanel label{display:grid;gap:4px;margin:0 0 12px;font-weight:600;font-size:13px}
+#setPanel select,#setPanel input{font:inherit;font-weight:400;padding:6px 8px;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--ink)}
+#setPanel input{font-family:ui-monospace,"SF Mono",Menlo,monospace;width:9em}
+#setPanel .hint{font-weight:400;color:var(--muted);font-size:12px}
+#setPanel button{font:inherit;font-size:12px;padding:4px 10px;border-radius:5px;border:1px solid var(--line);background:var(--bg);color:var(--ink);cursor:pointer}
+#setMsg{font-size:13px;margin:4px 0 10px;padding:7px 10px;border-radius:6px;border:1px solid var(--line)}
+#setMsg.warn{border-color:var(--accent);color:var(--accent)} #setMsg.bad{border-color:var(--bad);color:var(--bad)}
 </style>
 </head>
 <body>
-<header>
-  <div class="brand">SDR Monitor <span class="dim">RX888 + USRP B210</span></div>
-  <div id="health" class="health">connecting…</div>
-</header>
+<div class="bar">
+  <nav id="tabs" aria-label="Features"></nav>
+  <div class="spacer"></div>
+  <div class="health" id="health"><i></i>…</div>
+  <button class="ctrlbtn" id="setBtn" title="Settings: region and the receiver's locator">⚙ Settings</button>
+  <button class="ctrlbtn" id="ctrlBtn" title="Controller: keys and the Ulanzi Dial">🎛 Controller</button>
+</div>
+<div id="setPanel" hidden>
+  <h2>Settings</h2>
+  <label>Region
+    <select id="setRegion"></select>
+    <span class="hint">Regional frequencies: APRS, band plans, broadcast rasters, airband spacing, SSTV, 60 m, TV.</span>
+  </label>
+  <label>Home locator
+    <input type="text" id="setQth" spellcheck="false" autocomplete="off" maxlength="6" placeholder="CM87">
+    <span class="hint">Your Maidenhead square (4 or 6 characters): distances, the maps' opening view, the ADS-B area.</span>
+  </label>
+  <div id="setMsg" hidden></div>
+  <div class="ctrlfoot"><span style="flex:1"></span><button id="setClose">Close</button></div>
+</div>
+<div id="ctrlPanel" hidden>
+  <h2>Controller</h2>
+  <p>Keys, a macro pad or a dial that sends keys control the radio from any tab.
+  Click <b>Assign</b>, then press the dial button (or turn the knob) you want for that action. Plain-letter keys are ignored while you type in a text box.</p>
+  <table><tbody id="ctrlRows"></tbody></table>
+  <div id="ctrlWarn" style="display:none">A plain scroll-wheel binding takes over scrolling on every page; give it a modifier
+  (e.g. set the dial to send Ctrl + wheel) or use keys instead.</div>
+  <div class="ctrlfoot">Last input: <span class="kbd" id="ctrlLast" style="padding-right:6px">—</span>
+    <span style="flex:1"></span><button id="ctrlReset">Defaults</button><button id="ctrlClear">Clear all</button><button id="ctrlClose">Close</button></div>
+</div>
+<div id="ctrlHud"></div>
+<main id="frames"></main>
+<script>
+'use strict';
+// One page per feature, each in its own frame. Frames are created on first visit and then kept, so a
+// tab playing audio keeps playing while you look at another one.
+const TABS = [
+  {id: 'both', label: 'RX888 + B210', src: 'both/index.html'},
+  {id: 'broadcast', label: 'Broadcast', src: 'broadcast.html'},
+  {id: 'ssb', label: 'SSB', src: 'ssb.html'},
+  {id: 'digital', label: 'HF Weak Signal', src: 'ft8.html'},
+  {id: 'airband', label: 'Airband', src: 'airband.html'},
+  {id: 'safety', label: 'Public safety', src: 'safety.html'},
+  {id: 'p25', label: 'P25 700', src: 'p25.html'},
+  {id: 'sstv', label: 'SSTV', src: 'sstv.html'},
+  {id: 'survey', label: 'Survey', src: 'uhf.html'},
+  {id: 'tv', label: 'TV', src: 'tv.html'},
+];
+const nav = document.getElementById('tabs'), frames = document.getElementById('frames');
+const made = {};
+for (const t of TABS) {
+  const a = document.createElement('a');
+  a.href = '#' + t.id; a.textContent = t.label; a.dataset.id = t.id;
+  nav.appendChild(a);
+}
+// tabs that were merged: old links still land, on the right page of the merged tab
+const ALIASES = {ft8: ['digital', 'ft8.html?proto=ft8'], ft4: ['digital', 'ft8.html?proto=ft4'], wspr: ['digital', 'wspr.html'], cw: ['digital', 'cw.html'],
+  uhf: ['survey', 'uhf.html'], lband: ['survey', 'lband.html'],
+  marine: ['safety', 'marine.html']};
+function ensureFrame(id) {
+  id = ALIASES[id] ? ALIASES[id][0] : id;
+  const t = TABS.find((x) => x.id === id) || TABS[0];
+  if (!made[t.id]) {
+    const f = document.createElement('iframe');
+    f.src = t.src; f.title = t.label; f.allow = 'autoplay';
+    if (typeof hookFrame === 'function') hookFrame(f);
+    frames.appendChild(f);
+    made[t.id] = f;
+  }
+  return made[t.id];
+}
+let shown = null;
+const current = () => shown;
+function show(id) {
+  if (ALIASES[id]) {
+    const [tab, page] = ALIASES[id], f = ensureFrame(tab);
+    if (!f.src.endsWith(page)) f.src = page;
+    history.replaceState(null, '', '#' + tab);
+    id = tab;
+  }
+  const t = TABS.find((x) => x.id === id) || TABS[0];
+  ensureFrame(t.id); shown = t.id;
+  for (const [k, f] of Object.entries(made)) f.classList.toggle('on', k === t.id);
+  for (const a of nav.querySelectorAll('a')) {
+    if (a.dataset.id === t.id) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
+  }
+  document.title = `${t.label} · rxapp`;
+}
+window.addEventListener('hashchange', () => show(location.hash.slice(1)));
 
-<section class="tuner">
-  <div class="seg" role="group" aria-label="Radio to tune">
-    <button id="bandHF" class="seg-btn active" title="Tune the RX888 (0–64 MHz)">RX888</button>
-    <button id="bandVHF" class="seg-btn" title="Tune the USRP B210 (50 MHz – 6 GHz)">B210</button>
-  </div>
-  <div class="freq-wrap">
-    <button id="stepDown" class="stepbtn" title="Tune down one step (←; Shift: 10 steps)">◀</button>
-    <input id="freq" class="freq" value="" spellcheck="false" aria-label="Frequency">
-    <button id="stepUp" class="stepbtn" title="Tune up one step (→; Shift: 10 steps)">▶</button>
-    <span id="unit" class="unit">kHz</span>
-  </div>
-  <label>Mode <select id="mode"></select></label>
-  <label title="Filter bandwidth (Command + dial)">BW <select id="bw"></select></label>
-  <label id="stereoWrap" style="display:none" title="FM stereo: needs a strong signal; mono is quieter on weak stations"><input type="checkbox" id="stereo"> Stereo <span id="stLive" style="font:11px ui-monospace,Menlo,monospace"></span></label>
-  <label>Step <select id="step">
-    <option value="10">10 Hz</option><option value="100">100 Hz</option><option value="500">500 Hz</option>
-    <option value="1000">1 kHz</option><option value="5000">5 kHz</option><option value="10000" selected>10 kHz</option>
-    <option value="12500">12.5 kHz</option><option value="25000">25 kHz</option><option value="100000">100 kHz</option>
-    <option value="200000">200 kHz</option>
-  </select></label>
-  <button id="listen" class="primary">▶ Listen</button>
-  <label class="vol">Vol <input id="volume" type="range" min="0" max="1" step="0.01" value="0.7"></label>
-  <div class="meter">
-    <div class="bar"><div id="meterfill"></div></div>
-    <div id="meterText" class="dim">—</div>
-  </div>
-</section>
+async function health() {
+  const el = document.getElementById('health');
+  try {
+    const d = await (await fetch('/both/api/info')).json(), {hf, vhf} = d.radios;      // both radios
+    el.className = 'health ' + (hf.ok && vhf.ok ? 'ok' : 'bad');
+    el.lastChild.textContent = `RX888 ${hf.ok ? (hf.overloads ? hf.overloads + ' overloads' : 'ok') : 'off HF or offline'} · B210 ${vhf.ok ? (d.vhf.center_hz / 1e6).toFixed(1) + ' MHz' : 'offline'}`;
+    el.title = [hf.error && 'RX888: ' + hf.error, vhf.error && 'B210: ' + vhf.error].filter(Boolean).join('\n');
+  } catch (e) { el.className = 'health bad'; el.lastChild.textContent = 'monitor not reachable'; }
+}
+health(); setInterval(health, 5000);
 
-<section class="scope">
-  <div class="scope-bar">
-    <span id="viewInfo" class="dim"></span>
-    <span class="spacer"></span>
-    <label title="B210 receive gain. Lower it if the header says the input is too strong">B210 gain
-      <input id="gain" type="range" min="0" max="76" step="1" style="width:110px;padding:0"> <span id="gainVal" class="dim"></span></label>
-    <label><input id="autoscale" type="checkbox" checked> auto levels</label>
-  </div>
-  <div id="grid" class="pgrid"></div>
-  <div class="hint dim">Click a panel to tune and listen · wheel or ← → to step (Option + ← → ×10) · Shift + wheel, Shift + ← →, Shift + dial or pinch to zoom (the panel under the pointer) <span id="flash" style="color:var(--text);margin-left:12px"></span></div>
-</section>
-
-<script src="audiofocus.js?v=1"></script>
-<script src="spectheme.js?v=1"></script>
-<script src="/api/region.js"></script>
-<script src="panels.js?v=1"></script>
-<script src="app.js?v=2"></script>
+// ---- Settings (rxapp/region.py, /api/region): one place for what applies to the whole app
+const setEl = (id) => document.getElementById(id);
+function setDraw(r) {
+  const sel = setEl('setRegion');
+  sel.innerHTML = Object.entries(r.regions).map(([k, v]) => `<option value="${k}">${v}</option>`).join('');
+  sel.value = r.saved;
+  sel.disabled = r.env;
+  if (document.activeElement !== setEl('setQth')) setEl('setQth').value = r.qth || '';
+  const m = setEl('setMsg'), in_use = r.regions[r.name], next = r.regions[r.next];
+  m.className = r.restart ? 'warn' : '';
+  m.textContent = r.env ? `Set by RXAPP_REGION (${in_use}); change it where rxapp is started.`
+    : r.restart ? (r.next !== r.name ? `In use: ${in_use}. ${next} applies after rxapp and the voice session are restarted.`
+                                     : 'The new locator moves the ADS-B area: it applies after rxapp and the voice session are restarted.')
+    : `In use: ${in_use}.`;
+  m.hidden = false;
+}
+async function setLoad() { try { setDraw(await (await fetch('/api/region')).json()); } catch (e) { /* rxapp restarting */ } }
+async function setSave(body) {
+  const m = setEl('setMsg');
+  try {
+    const r = await fetch('/api/region', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)});
+    const d = await r.json();
+    if (!r.ok) { m.className = 'bad'; m.textContent = d.detail || r.statusText; m.hidden = false; return; }
+    setDraw(d);
+    if (body.qth) m.textContent += ' Pages show the new locator after a reload.';
+  } catch (e) { m.className = 'bad'; m.textContent = 'rxapp not reachable'; m.hidden = false; }
+}
+setEl('setBtn').addEventListener('click', () => {
+  const p = setEl('setPanel'); p.hidden = !p.hidden;
+  if (!p.hidden) { setEl('ctrlPanel').hidden = true; setLoad(); }
+});
+setEl('ctrlBtn').addEventListener('click', () => { setEl('setPanel').hidden = true; });
+setEl('setClose').addEventListener('click', () => { setEl('setPanel').hidden = true; });
+setEl('setRegion').addEventListener('change', (e) => setSave({region: e.target.value}));
+setEl('setQth').addEventListener('change', (e) => setSave({qth: e.target.value.trim()}));
+</script>
+<script src="controller.js?v=11"></script>
+<script>show(location.hash.slice(1));</script>
 </body>
 </html>

@@ -35,7 +35,7 @@ const pfmt = (f) => f >= 1e6 ? (f / 1e6).toLocaleString(undefined, {maximumFract
 const pAgo = (t) => { const s = Date.now() / 1000 - t; return s < 90 ? `${Math.round(s)} s` : s < 5400 ? `${Math.round(s / 60)} min` : `${(s / 3600).toFixed(1)} h`; };
 const pInput = (r) => (r.hi <= (PG.info ? PG.info.coverage_hz : state.info.max_freq_hz) ? 'hf' : 'vhf');
 
-// What a panel shows: its range, or with Fit (VHF panels) the tuner's 8.4 MHz window: the live one when it is
+// What a panel shows: its range, or with Fit (VHF panels) the tuner's window (about 51 MHz): the live one when it is
 // in this panel's range, else the last window this panel saw.
 function viewOf(p) {
   const r = p.range;
@@ -71,10 +71,10 @@ function ensureView(p) {
 }
 
 function loadRanges() {
-  try { const v = JSON.parse(localStorage.getItem('rx.panels')); if (Array.isArray(v) && v.length === 4) return v; } catch (e) { /* defaults */ }
+  try { const v = JSON.parse(localStorage.getItem('both.panels')); if (Array.isArray(v) && v.length === 4) return v; } catch (e) { /* defaults */ }
   return PANEL_DEFAULTS.map((p) => ({...p}));
 }
-function saveRanges() { try { localStorage.setItem('rx.panels', JSON.stringify(PG.panels.map((p) => p.range))); } catch (e) { /* private window */ } }
+function saveRanges() { try { localStorage.setItem('both.panels', JSON.stringify(PG.panels.map((p) => p.range))); } catch (e) { /* private window */ } }
 
 // ------------------------------------------------------------------ building the grid
 function initPanels() {
