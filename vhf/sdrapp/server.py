@@ -1678,7 +1678,7 @@ async def tv_delete_recording(name: str):
 
 
 SURVEY_LAST = CONFIG.data_dir / "survey_last.json"
-SURVEY_PAGES = ("uhf", "lband")          # each survey page keeps its own last survey
+SURVEY_PAGES = ("vhf", "uhf", "lband", "sband", "cband")     # each keeps its own last survey (web/survey.js, uhf.js)
 
 
 def _survey_file(page: str) -> Path:
@@ -1689,7 +1689,7 @@ def _survey_file(page: str) -> Path:
 
 @app.post("/api/survey/stream")
 async def survey_stream(lo_mhz: float = 200.0, hi_mhz: float = 1000.0, secs: float = 1.5, page: str = "uhf"):
-    """A live VHF / UHF survey for a survey page (uhf: 200-1000 MHz, lband: 1000-1700 MHz), as NDJSON:
+    """A live VHF / UHF survey for a survey page (uhf: 200-1000 MHz; the others: web/survey.js), as NDJSON:
     {"partial": {start, av, mx, window, windows}} per tuner window (cells of 100 kHz from lo_mhz, dB above that
     window's floor), then {"done": the whole survey}, also kept as that page's last survey. It steps the tuner, so
     the voice session must be paused ("pause" focus)."""
@@ -1702,9 +1702,11 @@ async def survey_stream(lo_mhz: float = 200.0, hi_mhz: float = 1000.0, secs: flo
     if focus != "pause":
         raise HTTPException(409, "pause the voice session first (it would move the tuner during the survey)")
     secs = max(0.5, min(secs, 20.0))
+    was = await survey_last(page) or {}          # the noise floor found then helps a short sweep inside a wide signal
+    noise = was.get("noise_db") if hi_mhz - lo_mhz < 500 and was.get("gain_db") == S.radio.vhf.gain_db else None
 
     async def run(emit):
-        r = await S.scanner.survey(lo_mhz * 1e6, hi_mhz * 1e6, secs, on_window=emit)
+        r = await S.scanner.survey(lo_mhz * 1e6, hi_mhz * 1e6, secs, on_window=emit, noise_db=noise)
         out.write_text(json.dumps(r))
         return {k: v for k, v in r.items() if k not in ("av", "mx")}
     return _ndjson(run)

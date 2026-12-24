@@ -4,7 +4,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>L-band Survey</title>
+<title>Survey</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700&family=Barlow:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap">
 <style>
@@ -106,9 +106,10 @@ td.num{text-align:right}
 tr.k-spur td{color:var(--muted)}
 .chart .empty{font:500 14px "IBM Plex Mono",monospace;fill:var(--muted)}
 .titlerow{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px 20px}
-.seg.modes{display:inline-flex;border:1px solid var(--line);border-radius:4px;overflow:hidden}
+.seg.modes{display:inline-flex;flex-wrap:wrap;border:1px solid var(--line);border-radius:4px;overflow:hidden}
 .seg.modes a{display:inline-block;padding:9px 18px;color:var(--ink);text-decoration:none;font:600 14px/1 "Barlow Condensed",sans-serif;letter-spacing:.1em;text-transform:uppercase}
 .seg.modes a:hover{background:var(--bg)}
+.seg.modes a{white-space:nowrap;padding-left:8px;padding-right:8px}
 .seg.modes a.on{background:var(--ink);color:var(--bg)}
 .seg.modes a:focus-visible{outline:2px solid var(--magenta);outline-offset:-2px}
 </style>
@@ -116,19 +117,18 @@ tr.k-spur td{color:var(--muted)}
 <body>
 <div class="wrap">
   <header>
-    <div class="eyebrow"><a href="index.html" target="_top" style="color:inherit">sdrapp</a> · Survey · L-band · B210</div>
-    <div class="titlerow"><h1>What's on 1.0–1.7 GHz</h1>
-      <nav class="seg modes" aria-label="Survey range"><a href="uhf.html">200–1000 MHz</a><a href="lband.html" class="on" aria-current="page">1.0–1.7 GHz</a></nav></div>
-    <p class="sub">The B210 sweeps this range 48 MHz at a time: 15 tuner windows, 1.5 seconds each unless you pick another look;
-      levels in dB above the noise floor around them, the strongest in each 100 kHz. Below the chart:
-      what each band could give, what it would take, and what this antenna can't reach.</p>
+    <div class="eyebrow"><a href="index.html" target="_top" style="color:inherit">sdrapp</a> · Survey · <span id="name"></span> · <span id="radio">B210</span></div>
+    <div class="titlerow"><h1 id="head"></h1>
+      <nav class="seg modes" aria-label="Survey range"><a href="survey.html?range=hf" data-key="hf">0.1–64 MHz</a><a href="survey.html?range=vhf" data-key="vhf">64–200 MHz</a><a href="uhf.html">200–1000 MHz</a><a href="survey.html?range=lband" data-key="lband">1.0–1.7 GHz</a><a href="survey.html?range=sband" data-key="sband">1.7–2.7 GHz</a><a href="survey.html?range=cband" data-key="cband">2.7–6 GHz</a></nav></div>
+    <p class="sub" id="sub">The B210 sweeps this range 48 MHz at a time: <span id="windows"></span> tuner windows, 1.5 seconds each unless you pick
+      another look. Levels are dB above the noise floor, the strongest in each 100 kHz. Below the chart: what each band could give,
+      what it would take, and what isn't worth it (or isn't allowed).</p>
     <div class="facts" id="facts"></div>
   </header>
 
-  <p class="notice">“Survey live” sweeps the range on the chart: it needs the receiver, so it pauses the voice session (pages
-    listening on the B210, P25 included, lose their audio meanwhile) and puts the tuner back afterwards. The whole 1000–1700 MHz
-    takes about 40 seconds at 1.5 s per window; a zoomed range only its part. Most of
-    these signals come from satellites or aircraft, so a weak or empty sweep is expected without a dedicated antenna.</p>
+  <p class="notice" id="notice">“Survey live” sweeps the range on the chart: it needs the B210, so it pauses the voice session (pages listening
+    on it, P25 included, lose their audio meanwhile) and puts the tuner back afterwards. The whole range takes about
+    <span id="takes"></span> at 1.5 s per window; a zoomed range only its part. <span id="note"></span></p>
 
   <section class="panel" aria-labelledby="chartTitle">
     <div class="chartbar">
@@ -141,7 +141,7 @@ tr.k-spur td{color:var(--muted)}
     <div class="zoombtns" id="zooms" role="group" aria-label="Chart range"></div>
     <div class="livebar">
       <button type="button" id="survey">Survey live</button>
-      <label>look <select id="secs" aria-label="Seconds per tuner window"><option value="1">1 s</option><option value="1.5" selected>1.5 s</option><option value="3">3 s</option><option value="6">6 s</option></select> per window</label>
+      <label>look <select id="secs" aria-label="Seconds per tuner window"><option value="1">1 s</option><option value="1.5" selected>1.5 s</option><option value="3">3 s</option><option value="6">6 s</option></select> <span id="per">per window</span></label>
       <span id="surveyNote" class="note"></span>
       <span id="focusBox"></span>
     </div>
@@ -158,7 +158,7 @@ tr.k-spur td{color:var(--muted)}
     <div class="tablebar">
       <h2 id="sigTitle">Signals in the last survey</h2>
       <select id="fBand" aria-label="Band"></select>
-      <label class="chk"><input type="checkbox" id="fAll"> include likely tuner spurs</label>
+      <label class="chk" id="spurs"><input type="checkbox" id="fAll"> include likely tuner spurs</label>
       <span class="effort" id="nSig"></span>
     </div>
     <div class="tablewrap">
@@ -167,13 +167,13 @@ tr.k-spur td{color:var(--muted)}
         <tbody id="rows"></tbody>
       </table>
     </div>
-    <p class="caption">A signal: neighbouring 100 kHz cells whose peak stood 8 dB or more above the floor. “Likely tuner spur”:
-      within 100 kHz of a multiple of 40 MHz, the B210's own clock.</p>
+    <p class="caption" id="sigNote">A signal: neighbouring 100 kHz cells whose peak stood 8 dB or more above the floor. “Likely tuner spur”:
+      within 100 kHz of a multiple of 40 MHz, the B210's own clock, or a weak one within 1 MHz of where the tuner stopped.</p>
   </section>
 </div>
 <script src="ndjson.js?v=2"></script>
-<script src="lband.js?v=4"></script>
-<script src="focus.js?v=3" data-focus="pause" data-what="the L-band survey (the voice session paused)"></script>
+<script src="survey.js?v=5"></script>
+<script src="focus.js?v=3" data-focus="pause" data-what="this survey (the voice session paused)"></script>
 <script src="spectheme.js?v=3"></script>
 <script src="minispec.js?v=15"></script>
 </body>

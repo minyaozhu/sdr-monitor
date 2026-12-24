@@ -1,11 +1,15 @@
 # SDR_Monitor
 
-One monitor over two radios on an Apple-silicon Mac:
+One monitor for 100 kHz to 6 GHz on an Apple-silicon Mac. Two radios split the range at 64 MHz and work at the same time:
 
 | Radio | Covers | Run by |
 |---|---|---|
-| RX888 MkII | 0-64 MHz | `hf/`, with its own `radiod` |
-| USRP B210 | everything above 64 MHz | `vhf/`, with its own `radiod`, through SoapySDR and SoapyUHD |
+| RX888 MkII | 100 kHz - 64 MHz, all of it at once | `hf/`, with its own `radiod` |
+| USRP B210 | 64 MHz - 6 GHz, about 51 MHz at a time | `vhf/`, with its own `radiod`, through SoapySDR and SoapyUHD |
+
+The B210's chip is rated from 70 MHz; its wide view covers 64-70 MHz too.
+
+That is the tuning range. What you can hear in it depends on the antenna: no single one covers it all.
 
 ## Status (23 Dec 2026)
 
@@ -34,7 +38,8 @@ Ranges below 64 MHz use the RX888, everything above it the B210, and both work a
 | RX888 + B210 | HF panels | VHF / UHF panels |
 | Broadcast | AM, shortwave | FM |
 | SSB, HF Weak Signal, SSTV | all | |
-| Airband, P25 700, Survey (UHF, L-band), TV, UHF voice, APRS, Maritime | | all |
+| Survey | 0.1-64 MHz | 64 MHz to 6 GHz, in five ranges |
+| Airband, P25 700, TV, UHF voice, APRS, Maritime | | all |
 | Public safety | Low band | VHF-high (the BAND buttons pick which is shown) |
 
 How it fits together:
@@ -47,7 +52,7 @@ How it fits together:
   marine, P25 or UHF while their tab holds it.
 - `sdrmon/services.py` starts both, with their radiods and voice sessions, starts them again if they stop, and stops them.
 - The B210 shows about 51 MHz at once, so these ranges are each watched whole: airband 118-137 MHz, VHF-high
-  150.8-162, UHF 450-470, P25 769-775. A survey step covers 48 MHz (200-1000 MHz in about 40 s), and FM or airband is
+  150.8-162, UHF 450-470, P25 769-775. A survey step covers 48 MHz (200-1000 MHz in about 40 s, 2.7-6 GHz in about 3 minutes), and FM or airband is
   scanned without moving the tuner. A voice window can be up to about 24 MHz wide; they are in `sdrmon/services.py` (`127.5/20` is 20 MHz around 127.5).
 - The TV tab's strip (`web/tvband.js`) shows channels 2-36. The 7 or 8 in the tuner's view are live; the others are dimmed,
   with the last picture taken of them and its age. Click one to watch it. A station's name shows once it has been watched.

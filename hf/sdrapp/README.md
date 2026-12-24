@@ -96,7 +96,7 @@ places are the Bay's. 8.33 kHz channels are shown by frequency (118.0083), not b
 | **SSB voice** | Known HF voice channels (amateur nets and calling frequencies, Pacific aviation and VOLMET, USAF HFGCS, Coast Guard) with a voice-band signal check, and conversations found anywhere in the amateur phone bands. See [SSB voice](#ssb-voice). |
 | **Recovery** | A supervisor restarts radiod when it stops answering (USB unplug, crash) and re-creates every channel with the same SSRC; open pages reconnect and re-create their channel. |
 
-Every tab other than Listen has a **spectrum tile** in its top right corner (`web/minispec.js`), always on that tab's own range: airband 118–137 MHz, the voice windows a tab uses, the decoded bands for FT8 / FT4 / WSPR / CW / SSTV, a survey's whole sweep (UHF 200–1000, L-band 1000–1700 MHz), SSB's section (Amateur 160–10 m) when nothing plays. HF ranges are live from the RX888; a range the B210 isn't on keeps its last picture, greyed, with its age. Public safety's tile shows the band picked with its BAND buttons.
+Every tab other than Listen has a **spectrum tile** in its top right corner (`web/minispec.js`), always on that tab's own range: airband 118–137 MHz, the voice windows a tab uses, the decoded bands for FT8 / FT4 / WSPR / CW / SSTV, a survey's whole sweep (for example UHF 200–1000 MHz), SSB's section (Amateur 160–10 m) when nothing plays. HF ranges are live from the RX888; a range the B210 isn't on keeps its last picture, greyed, with its age. Public safety's tile shows the band picked with its BAND buttons.
 
 ## The B210 and radiod
 
@@ -226,8 +226,8 @@ listen on either radio), **Broadcast** (`broadcast.html`: AM / SW on the RX888, 
 **HF Weak Signal** (FT8, FT4, WSPR and CW: one tab with a four-way switch: `ft8.html?proto=ft8`, `ft8.html?proto=ft4`,
 `wspr.html`, `cw.html`; `#ft8`, `#ft4`, `#wspr` and `#cw` links land on the right one), **Airband** (`airband.html`),
 **Public safety** (`safety.html` for CHP low band and VHF-high, `marine.html` for maritime: AIS ships, marine radio, NOAA
-weather), **P25 700** (`p25.html`), **APRS** (`aprs.html`), **Survey** (what the B210 hears: `uhf.html` for 200–1000 MHz
-and `lband.html` for 1.0–1.7 GHz), **TV** (`tv.html`) and **SSTV** (`sstv.html`: the monitor's frequencies with a
+weather), **P25 700** (`p25.html`), **APRS** (`aprs.html`), **Survey** (what the radios hear: `uhf.html` for 200–1000 MHz
+and `survey.html` for 0.1–64 (the RX888), 64–200 MHz, 1.0–1.7, 1.7–2.7 and 2.7–6 GHz), **TV** (`tv.html`) and **SSTV** (`sstv.html`: the monitor's frequencies with a
 live detector meter and Listen, a *Receiving now* window where a picture builds up line by line while it's
 being received (the capture is decoded every 5 s), and the picture gallery with a full-size viewer). A page is loaded the first time its tab is opened and then
 kept, so audio playing in one tab keeps playing in another; the address names the tab (`/#airband`). The bar

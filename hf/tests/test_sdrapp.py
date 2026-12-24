@@ -1916,6 +1916,32 @@ def test_survey_steps_the_tuner_and_reports_100khz_cells(monkeypatch):
     assert moves[-1] == 773.45e6 and sc.state() is None                          # the tuner back home
 
 
+def test_hf_survey_cells_are_centred_on_the_channels(monkeypatch):
+    import asyncio
+    from sdrapp.jobs import Scanner
+    sc, parts, now, most = Scanner(SimpleNamespace(radio=SimpleNamespace(band="hf"), bins=2048, sweeping=False), None), [], [0], [0]
+
+    async def capture(center, bin_hz, secs):
+        now[0] += 1
+        most[0] = max(most[0], now[0])
+        await asyncio.sleep(0)
+        now[0] -= 1
+        f = center + (np.arange(2048) - 1024) * bin_hz
+        a = np.where(f < 30e6, -110.0, -130.0)                                  # the floor falls with frequency
+        for c in (740e3, 9.58e6, 63.99e6):
+            if abs(f - c).min() < bin_hz:
+                a[np.argmin(abs(f - c))] += 40
+        return f, a, a + 3
+    monkeypatch.setattr(sc, "_capture_peak", capture)
+    r = asyncio.run(sc.survey_hf(0.1e6, 64e6, 0.5, on_window=parts.append))
+    assert len(r["av"]) == 12780 and None not in r["mx"] and most[0] == 32 and len(parts) == r["windows"] == 1
+    assert [round(0.1 + i * 0.005, 3) for i, v in enumerate(r["av"]) if v == 40.0] == [0.74, 9.58, 63.99]
+    assert [v for p in parts for v in p["mx"]] == r["mx"] and [p["start"] for p in parts][0] == 0
+    assert sc.state() is None
+    r = asyncio.run(sc.survey_hf(9.4e6, 9.9e6, 0.5))
+    assert len(r["av"]) == 100 and r["av"][36] == 40.0
+
+
 def test_survey_needs_the_voice_session_paused(tmp_path, monkeypatch):
     import json
     from fastapi.testclient import TestClient

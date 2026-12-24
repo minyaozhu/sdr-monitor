@@ -184,7 +184,7 @@ async def ws_panels(request):
 
 SERVICES = "airband|safety|marine|aprs|uhf|p25"
 B210_CALLS = re.compile(rf"/(api|ws)/({SERVICES}|tv|survey|vhf|broadcast/fm|scan/(fm|air|2m|wx))(/|$)")
-B210_PAGES = {"airband", "aprs", "marine", "p25", "uhfvoice", "tv", "uhf", "lband", "safety", "both"}
+B210_PAGES = {"airband", "aprs", "marine", "p25", "uhfvoice", "tv", "uhf", "survey", "safety", "both"}
 
 
 async def radio_for(request):

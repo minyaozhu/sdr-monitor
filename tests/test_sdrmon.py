@@ -117,7 +117,7 @@ class Routing(unittest.IsolatedAsyncioTestCase):
                      "/api/broadcast/fm/stereo"):
             self.assertEqual(await self.who(path), "b210", path)
         for page in ("airband.html", "aprs.html", "marine.html", "p25.html?x=1", "uhfvoice.html", "tv.html", "uhf.html",
-                     "lband.html", "safety.html", "both/index.html"):
+                     "survey.html?range=lband", "safety.html", "both/index.html"):
             for path in ("/api/voice/focus", "/api/health", "/api/stats/reset"):
                 self.assertEqual(await self.who(path, page), "b210", (page, path))
 
@@ -127,6 +127,7 @@ class Routing(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(await self.who(path), "rx888", path)
         for page in ("ft8.html?proto=ft4", "wspr.html", "cw.html", "sstv.html", "ssb.html", ""):
             self.assertEqual(await self.who("/api/voice/focus", page), "rx888", page)
+        self.assertEqual(await self.who("/api/survey/last?page=hf&radio=rx888", "survey.html?range=hf"), "rx888")
 
     async def test_pages_with_both(self):
         self.assertEqual(await self.who("/api/voice/focus?radio=b210", "broadcast.html"), "b210")

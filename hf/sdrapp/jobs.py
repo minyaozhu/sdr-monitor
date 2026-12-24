@@ -330,6 +330,58 @@ class Scanner:
                 "secs_per_window": secs, "windows": len(centers), "stopped": self.survey_stop,
                 "took_sec": round(time.time() - t0, 1), "av": av, "mx": mx}
 
+    HF_SURVEY_BIN_HZ = 1000.0        # 2048 bins: 2.05 MHz per spectrum channel, 2 MHz of it used
+    HF_SURVEY_CELL_HZ = 5e3          # cells centred on the 5 kHz broadcast channels
+    HF_SURVEY_AT_ONCE = 32           # spectrum channels side by side: 64 MHz, all of the range in one step
+
+    async def survey_hf(self, lo_hz: float, hi_hz: float, secs: float = 3.0, on_window=None) -> dict:
+        """survey() for the RX888, which receives all of 0-64 MHz at once: no tuner to move and nothing to pause.
+        Cell i is centred on lo + i * 5 kHz; levels are dB above the 30th percentile of the 1 MHz around it."""
+        if self.spectrum.radio.band != "hf":
+            raise ValueError("this survey uses the RX888")
+        if not (0.05e6 <= lo_hz < hi_hz <= 64e6):
+            raise ValueError("survey range: 0.05-64 MHz, low < high")
+        cell, tile = self.HF_SURVEY_CELL_HZ, 2e6
+        cells = int(round((hi_hz - lo_hz) / cell))
+        av, mx = [None] * cells, [None] * cells
+        starts = [lo_hz - cell / 2 + i * tile for i in range(math.ceil((hi_hz - lo_hz) / tile))]
+        steps = [starts[i:i + self.HF_SURVEY_AT_ONCE] for i in range(0, len(starts), self.HF_SURVEY_AT_ONCE)]
+        self.survey_stop = False
+        async with self.lock:
+            self.band_range, t0 = (lo_hz, hi_hz), time.time()
+            try:
+                for k, step in enumerate(steps):
+                    if self.survey_stop:
+                        break
+                    self.active = (step[0], min(hi_hz, step[-1] + tile))
+                    tasks = [asyncio.create_task(self._capture_peak(a + tile / 2, self.HF_SURVEY_BIN_HZ, secs)) for a in step]
+                    try:
+                        got = await asyncio.gather(*tasks)
+                    except BaseException:
+                        for t in tasks:
+                            t.cancel()
+                        await asyncio.gather(*tasks, return_exceptions=True)     # each closes its spectrum channel
+                        raise
+                    first, last = int((step[0] - starts[0]) // cell), 0
+                    for a, (f, a_db, m_db) in zip(step, got):
+                        for lo in (a, a + tile / 2):
+                            sel = (f >= lo) & (f < lo + tile / 2) & (f < hi_hz - cell / 2)
+                            if not sel.any():
+                                continue
+                            floor = float(np.percentile(a_db[sel], 30))
+                            idx = ((f[sel] - starts[0]) // cell).astype(int)
+                            for i in np.unique(idx):
+                                av[i] = round(float(a_db[sel][idx == i].max()) - floor, 1)
+                                mx[i] = round(float(m_db[sel][idx == i].max()) - floor, 1)
+                            last = max(last, int(idx.max()))
+                    if on_window:
+                        on_window({"start": first, "av": av[first:last + 1], "mx": mx[first:last + 1],
+                                   "window": k + 1, "windows": len(steps)})
+            finally:
+                self.active = self.band_range = None
+        return {"made": time.time(), "range_mhz": [lo_hz / 1e6, hi_hz / 1e6], "step_hz": cell, "secs_per_window": secs,
+                "windows": len(steps), "stopped": self.survey_stop, "took_sec": round(time.time() - t0, 1), "av": av, "mx": mx}
+
     async def _capture_peak(self, center_hz: float, bin_hz: float, secs: float, timeout: float = 15.0):
         """Like _capture, for `secs` seconds, keeping the average and the peak (max hold) of every bin."""
         loop = asyncio.get_running_loop()

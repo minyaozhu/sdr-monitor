@@ -282,25 +282,40 @@ class Scanner:
     # -- the UHF / VHF survey (the UHF survey page's live chart) -----------------------------------------
     SURVEY_BIN_HZ = 4000.0           # 2048 bins: 8.2 MHz per spectrum channel, 8 MHz of it used
     SURVEY_TILE_HZ = 8e6
+    SETTLE_SEC = 0.2                 # after moving the tuner
     SURVEY_DC_HZ = 12e3              # left out either side of the tuner's own centre (its DC spike)
     SURVEY_CELL_HZ = 100e3           # what the chart shows: the strongest in each 100 kHz
+
+    # Above this the noise floor is the same everywhere (within 1 dB from 1.7 to 6 GHz, measured Dec 2026), so one floor
+    # serves the whole survey. Mobile, 5G and Wi-Fi signals fill 8 MHz, and against the floor beside them they'd vanish.
+    SURVEY_FLAT_HZ = 1.7e9
 
     def stop_survey(self):
         self.survey_stop = True
 
-    async def survey(self, lo_hz: float, hi_hz: float, secs: float = 1.5, on_window=None) -> dict:
+    async def survey(self, lo_hz: float, hi_hz: float, secs: float = 1.5, on_window=None, noise_db=None) -> dict:
         """Step the B210 across [lo, hi]; in each window keep the average and the peak of every bin over `secs`,
         in dB above the floor around it (the 30th percentile of its 8 MHz), the strongest per 100 kHz cell. on_window({start,
-        av, mx}) with each window's cells (start: the cell index from lo). The tuner goes back where it was.
+        av, mx}) with each window's cells (start: the cell index from lo). From SURVEY_FLAT_HZ up the floor is the quietest
+        fifth of all 8 MHz pieces instead, or noise_db (an earlier survey's) if lower; it settles as the survey goes on, so
+        the result can differ a little from what on_window got. The tuner goes back where it was.
         stop_survey() ends it after the window in progress."""
         radio = self.spectrum.radio
         if radio.band != "vhf":
             raise ValueError("the survey uses the B210")
-        if not (54e6 <= lo_hz < hi_hz <= 5990e6):
-            raise ValueError("survey range: 54-5990 MHz, low < high")
+        if not (54e6 <= lo_hz < hi_hz <= VHF_MAX_HZ):
+            raise ValueError("survey range: 54-6000 MHz, low < high")
         cells = int(round((hi_hz - lo_hz) / self.SURVEY_CELL_HZ))
         av = [None] * cells
         mx = [None] * cells
+        fl = [None] * cells                      # each cell's floor: levels are kept absolute until the end
+        flat, floors = lo_hz >= self.SURVEY_FLAT_HZ, []
+
+        def above(v, i):
+            if v is None:
+                return None
+            return round(v - (min(fl[i], noise_db) if flat else fl[i]), 1)
+
         self.survey_stop = False
         async with self.lock:
             if self.spectrum.sweeping:
@@ -319,7 +334,7 @@ class Scanner:
                     self.active = (max(lo_hz, c - use / 2), min(hi_hz, c + use / 2))
                     tuner = min(max(c, VHF_MIN_HZ), VHF_MAX_HZ)
                     await radio.move_tuner(tuner)
-                    await asyncio.sleep(0.2)            # PLL settle
+                    await asyncio.sleep(self.SETTLE_SEC)
                     n = max(1, math.ceil((self.active[1] - (c - use / 2)) / tile))     # the last stop may need fewer
                     parts = []
                     for f, a_db, m_db in await self._side_by_side(
@@ -330,31 +345,32 @@ class Scanner:
                             & (np.abs(f - tuner) > self.SURVEY_DC_HZ)
                         if keep.any():
                             floor = float(np.percentile(a_db[keep], 30))
-                            parts.append((f[keep], a_db[keep] - floor, m_db[keep] - floor))
+                            floors.append(floor)
+                            parts.append((f[keep], a_db[keep], m_db[keep], np.full(int(keep.sum()), floor)))
                     if not parts:
                         continue
-                    rf, a_up, m_up = (np.concatenate(x) for x in zip(*parts))
+                    rf, a_abs, m_abs, fl_abs = (np.concatenate(x) for x in zip(*parts))
                     idx = ((rf - lo_hz) // self.SURVEY_CELL_HZ).astype(int)
                     first, last = int(idx.min()), int(idx.max())
-                    out_a, out_m = [], []
                     for i in range(first, last + 1):
                         sel = idx == i
-                        if not sel.any():
-                            out_a.append(None)
-                            out_m.append(None)
-                            continue
-                        av[i] = round(float(a_up[sel].max()), 1)
-                        mx[i] = round(float(m_up[sel].max()), 1)
-                        out_a.append(av[i])
-                        out_m.append(mx[i])
+                        if sel.any():
+                            av[i], mx[i], fl[i] = float(a_abs[sel].max()), float(m_abs[sel].max()), float(fl_abs[sel][0])
+                    if flat:
+                        now = float(np.percentile(floors, 20))
+                        noise_db = now if noise_db is None else min(noise_db, now)
                     if on_window:
-                        on_window({"start": first, "av": out_a, "mx": out_m, "window": k + 1, "windows": len(centers)})
+                        span = range(first, last + 1)
+                        on_window({"start": first, "av": [above(av[i], i) for i in span], "mx": [above(mx[i], i) for i in span],
+                                   "window": k + 1, "windows": len(centers)})
             finally:
                 self.active = self.band_range = None
                 await radio.move_tuner(home)
         return {"made": time.time(), "range_mhz": [lo_hz / 1e6, hi_hz / 1e6], "step_hz": self.SURVEY_CELL_HZ,
                 "secs_per_window": secs, "windows": len(centers), "stopped": self.survey_stop,
-                "took_sec": round(time.time() - t0, 1), "av": av, "mx": mx}
+                "took_sec": round(time.time() - t0, 1), "noise_db": noise_db if flat else None,
+                "gain_db": radio.vhf.gain_db, "av": [above(v, i) for i, v in enumerate(av)],
+                "mx": [above(v, i) for i, v in enumerate(mx)]}
 
     async def _capture_peak(self, center_hz: float, bin_hz: float, secs: float, timeout: float = 15.0):
         """Like _capture, for `secs` seconds, keeping the average and the peak (max hold) of every bin."""

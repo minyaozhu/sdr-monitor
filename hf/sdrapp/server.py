@@ -1678,7 +1678,7 @@ async def tv_delete_recording(name: str):
 
 
 SURVEY_LAST = CONFIG.data_dir / "survey_last.json"
-SURVEY_PAGES = ("uhf", "lband")          # each survey page keeps its own last survey
+SURVEY_PAGES = ("uhf", "lband", "hf")    # each survey page keeps its own last survey
 
 
 def _survey_file(page: str) -> Path:
@@ -1692,19 +1692,19 @@ async def survey_stream(lo_mhz: float = 200.0, hi_mhz: float = 1000.0, secs: flo
     """A live VHF / UHF survey for a survey page (uhf: 200-1000 MHz, lband: 1000-1700 MHz), as NDJSON:
     {"partial": {start, av, mx, window, windows}} per tuner window (cells of 100 kHz from lo_mhz, dB above that
     window's floor), then {"done": the whole survey}, also kept as that page's last survey. It steps the tuner, so
-    the voice session must be paused ("pause" focus)."""
+    the voice session must be paused ("pause" focus). hf (0.1-64 MHz, cells of 5 kHz) moves nothing and needs no pause."""
     out = _survey_file(page)
     focus = None
     try:
         focus = json.loads(FOCUS_FILE.read_text()).get("focus")
     except (OSError, ValueError):
         pass
-    if focus != "pause":
+    if page != "hf" and focus != "pause":
         raise HTTPException(409, "pause the voice session first (it would move the tuner during the survey)")
     secs = max(0.5, min(secs, 20.0))
 
     async def run(emit):
-        r = await S.scanner.survey(lo_mhz * 1e6, hi_mhz * 1e6, secs, on_window=emit)
+        r = await (S.scanner.survey_hf if page == "hf" else S.scanner.survey)(lo_mhz * 1e6, hi_mhz * 1e6, secs, on_window=emit)
         out.write_text(json.dumps(r))
         return {k: v for k, v in r.items() if k not in ("av", "mx")}
     return _ndjson(run)
