@@ -29,6 +29,11 @@ That is the tuning range. What you can hear in it depends on the antenna: no sin
 ./run.sh                            # then open http://127.0.0.1:8091. Ctrl-C stops both radios
 ```
 
+**A genuine Ettus B210, or another clone?** `setup.sh` always installs the FPGA image for OpenSourceSDRLab's Kintex-7
+board, which isn't made for yours. After it, replace `firmware/uhd-images/usrp_b210_fpga.bin` with your board's own image
+(for an Ettus board, the one `uhd_images_downloader` fetches). `setup.sh` puts the Kintex-7 image back each time it runs.
+Only the Kintex-7 board has been tested.
+
 From your other devices, over [Tailscale](https://tailscale.com) (its HTTPS must be on for your account):
 
 ```bash

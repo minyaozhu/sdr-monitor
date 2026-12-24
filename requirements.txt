@@ -9,4 +9,5 @@ sstv
 mlx-whisper   # transcription (Apple Silicon)
 pyModeS       # ADS-B / Mode S decoding
 aprslib
+requests      # uhd's firmware downloader (setup.sh)
 pytest

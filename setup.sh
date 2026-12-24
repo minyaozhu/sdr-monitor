@@ -143,11 +143,16 @@ build AIS-catcher tools/AIS-catcher/build/AIS-catcher build_ais
 build mbelib tools/local/lib/libmbe.dylib build_mbelib
 build dsd-fme tools/dsd-fme/build/dsd-fme build_dsd
 
+say "Python packages (.venv)"
+[ -x .venv/bin/python ] || "${PY:-$HB/opt/python@3.13/bin/python3.13}" -m venv .venv
+.venv/bin/python -m pip install -q --disable-pip-version-check -r requirements.txt -c requirements.lock
+
 say "The B210's firmware"
 img=firmware/uhd-images     # FX3 firmware from files.ettus.com; the FPGA image from the board's maker (Kintex-7 XC7K325T)
 mkdir -p "$img"
 if [ ! -s "$img/usrp_b200_fw.hex" ]; then
-  python3 "$(brew --prefix uhd)/lib/uhd/utils/uhd_images_downloader.py" -t 'b2xx_common_fw_default' -i "$ROOT/$img"
+  # .venv's Python: it has the "requests" the downloader needs, which Homebrew's own lacks
+  .venv/bin/python "$(brew --prefix uhd)/lib/uhd/utils/uhd_images_downloader.py" -t 'b2xx_common_fw_default' -i "$ROOT/$img"
 fi
 fpga_sha=0595c6f991a8f0318d377a9125869f9428af90d3
 if [ "$(shasum "$img/usrp_b210_fpga.bin" 2>/dev/null | cut -d' ' -f1)" != "$fpga_sha" ]; then
@@ -158,10 +163,6 @@ if [ "$(shasum "$img/usrp_b210_fpga.bin" 2>/dev/null | cut -d' ' -f1)" != "$fpga
   [ ! -e "$img/usrp_b210_fpga.bin" ] || mv -n "$img/usrp_b210_fpga.bin" "$img/usrp_b210_fpga.previous.bin"
   mv "$tmp/usrp_b210_fpga.bin" "$img/usrp_b210_fpga.bin"; rm -r "$tmp"
 fi
-
-say "Python packages (.venv)"
-[ -x .venv/bin/python ] || "${PY:-$HB/opt/python@3.13/bin/python3.13}" -m venv .venv
-.venv/bin/python -m pip install -q --disable-pip-version-check -r requirements.txt -c requirements.lock
 
 say "Tests (no radio needed)"
 .venv/bin/python -m unittest discover tests
