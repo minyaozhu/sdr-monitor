@@ -79,6 +79,13 @@ def agc_seed(ch, channels) -> Optional[float]:
     return min(min(near, key=lambda c: abs(c.freq_hz - ch.freq_hz)).gain_db + SEED_MARGIN_DB, 100.0)   # radiod's limit
 
 
+def finite(d: dict) -> dict:
+    """radiod reports a level of zero as -inf dB, which JSON can't carry: one silent channel then failed the whole
+    channel list. Unknown (None) instead."""
+    return {k: finite(v) if isinstance(v, dict) else None if isinstance(v, float) and not math.isfinite(v) else v
+            for k, v in d.items()}
+
+
 def estimate_snr(status: dict) -> Optional[float]:
     """Channel SNR from radiod status: baseband power vs noise density over the filter width."""
     p, n0 = status.get("baseband_power"), status.get("noise_density")
@@ -377,7 +384,7 @@ class Radio:
         except Exception:
             return None
         self.last_status_ok = time.time()
-        return st.to_dict()
+        return finite(st.to_dict())
 
     async def refresh(self, ssrc: int) -> Optional[Channel]:
         ch = self.channels.get(ssrc)

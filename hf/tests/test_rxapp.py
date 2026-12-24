@@ -3260,3 +3260,10 @@ def test_watch_recordings_without_speech_never_wake_whisper(tmp_path, monkeypatc
     assert speech.transcribe_wav(p)["text"] == ""
     monkeypatch.setattr(speech, "voiced_share", lambda a, rate: 0.5)
     assert speech.transcribe_wav(p)["text"] == "heard 1 12000"    # stereo mixed down, the file's own rate
+
+
+def test_a_silent_channel_level_can_be_sent_as_json():
+    from rxapp.radio import finite
+    d = finite({"baseband_power": float("-inf"), "noise_density": -140.0, "frontend": {"if_power": float("nan"), "id": 3}})
+    assert d == {"baseband_power": None, "noise_density": -140.0, "frontend": {"if_power": None, "id": 3}}
+    assert estimate_snr({**d, "low_edge": -5e3, "high_edge": 5e3}) is None
