@@ -91,7 +91,7 @@ header.mini>.mini-left{display:grid;gap:6px;flex:1 1 auto;min-width:0}
 #spec{height:120px} #wf{height:105px}
 .minispec.band{width:100%}
 .band .scroll{overscroll-behavior-x:contain}
-.band .slots{position:relative;display:flex;height:150px;min-width:1120px}
+.band .slots{position:relative;display:flex;height:105px;min-width:1120px}
 .band .slots canvas{position:absolute;inset:0;height:100%}
 .band .slots button{position:relative;flex:1 1 0;min-width:0;padding:4px 1px 3px;border:0;border-radius:0;display:flex;flex-direction:column;
   align-items:center;gap:3px;color:var(--spec-muted);overflow:hidden}
@@ -134,23 +134,22 @@ header.mini>.mini-left{display:grid;gap:6px;flex:1 1 auto;min-width:0}
   <div class="grid">
     <section class="panel" aria-labelledby="h-watch">
       <h2 id="h-watch">Watch</h2>
+      <div><video id="video" controls playsinline muted></video></div>
+      <div class="facts" id="facts"></div>
+    </section>
+
+    <section class="panel" aria-labelledby="h-st">
+      <h2 id="h-st">Stations</h2>
       <div class="row">
         <label class="mono" for="chan">Channel</label>
         <select id="chan"></select>
         <button class="primary" id="watch">Watch</button>
         <button id="stop" disabled>Stop</button>
-        <span style="flex:1"></span>
         <button class="rec" id="rec" disabled aria-pressed="false">● Record</button>
         <span class="rectime" id="rectime"></span>
       </div>
       <div class="progs" id="progs" aria-label="Programs on this channel"></div>
-      <div style="margin-top:12px"><video id="video" controls playsinline muted></video></div>
-      <div class="facts" id="facts"></div>
       <div class="msg" id="msg" role="status"></div>
-    </section>
-
-    <section class="panel" aria-labelledby="h-st">
-      <h2 id="h-st">Stations</h2>
       <div class="row">
         <button id="scan">Find stations</button>
         <span class="mono empty" id="scanNote"></span>
@@ -177,6 +176,6 @@ header.mini>.mini-left{display:grid;gap:6px;flex:1 1 auto;min-width:0}
 <script src="spectheme.js"></script>
 <script src="/api/region.js"></script>
 <script src="tvband.js"></script>
-<script src="tv.js?v=5"></script>
+<script src="tv.js?v=6"></script>
 </body>
 </html>

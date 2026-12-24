@@ -5,6 +5,7 @@
 (function () {
   const $ = (id) => document.getElementById(id);
   const chanSel = $('chan'), video = $('video');
+  const MIN_DB = 15;            // stations weaker than this aren't listed: they don't decode reliably
   let st = {}, hls = null, playing = null, scanning = false;
 
   const mhz = (n) => ((tvBand.lowHz(n) + 3e6) / 1e6).toFixed(0);
@@ -137,8 +138,8 @@
 
   function renderStations() {
     tvBand.update(st, scanning || st.state === 'scanning' || (st.missing || []).length > 0);
-    const tb = $('stations'), list = st.stations || [];
-    if (!list.length) {
+    const tb = $('stations'), all = st.stations || [], list = all.filter((s) => s.level_db >= MIN_DB), weak = all.length - list.length;
+    if (!all.length) {
       tb.innerHTML = `<tr><td colspan="5" class="empty">${scanning ? 'Searching…' : 'None found yet. Find stations takes about 15 seconds.'}</td></tr>`;
       return;
     }
@@ -156,6 +157,11 @@
       }
       return tr;
     }));
+    if (weak) {
+      const tr = document.createElement('tr');
+      tr.innerHTML = `<td colspan="5" class="empty">${weak} weaker than ${MIN_DB} dB not shown</td>`;
+      tb.append(tr);
+    }
   }
 
   let wasRecording = null;
