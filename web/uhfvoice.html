@@ -215,7 +215,7 @@ abbr.code{text-decoration:underline dotted var(--magenta);text-underline-offset:
   <header>
     <div class="eyebrow"><a href="/" target="_top" style="color:inherit">sdrapp</a> · UHF business &amp; public safety · 450–470 MHz · B210</div>
     <h1>UHF Business Radio, Live</h1>
-    <p class="sub">Two-way radio on 450–470 MHz: security, maintenance, transit, schools, utilities, hospitals and local agencies. The survey found at least 14 busy channels here (451.4–454.3 and 461.8–464.7 MHz). Each transmission is recorded and transcribed on this Mac; digital ones (DMR, NXDN, P25) are logged, not decoded. FRS/GMRS personal radios (462.55–462.725, 467.55–467.725 MHz) are left out. Recordings and transcripts are deleted after 7 days.</p>
+    <p class="sub">Two-way radio on 450–470 MHz: security, maintenance, transit, schools, utilities, hospitals and local agencies. The survey found at least 14 busy channels here (451.4–454.3 and 461.8–464.7 MHz). Each transmission is recorded and transcribed on this Mac; unencrypted DMR calls are decoded to speech first. Encrypted DMR, NXDN and P25 are logged, not decoded, and DMR control channels aren't kept. FRS/GMRS personal radios (462.55–462.725, 467.55–467.725 MHz) are left out. Recordings and transcripts are deleted after 7 days.</p>
     <div class="facts">
       <span><b>STATUS</b><em id="fLive" class="live off" style="font-style:normal"><i></i>–</em></span>
       <span><b>NOW</b><em id="fWin" style="font-style:normal">–</em></span>
@@ -287,7 +287,7 @@ abbr.code{text-decoration:underline dotted var(--magenta);text-underline-offset:
     <div class="tl tlscroll"><svg id="timeline" role="img" aria-label="Timeline of transmissions by channel"></svg></div>
   </div>
 
-  <p class="caveat">The whole band, 450–470 MHz, is watched at once. Like the Maritime and P25 tabs, UHF runs only while the receiver is held here. Transcripts are raw Whisper output from noisy FM audio. Digital detection is a heuristic (steady level and a flat spectrum). Listening is generally legal in the US; publishing or acting on what you hear is restricted, so this stays on this Mac.</p>
+  <p class="caveat">The whole band, 450–470 MHz, is watched at once. Like the Maritime and P25 tabs, UHF runs only while the receiver is held here. Transcripts are raw Whisper output from noisy FM or DMR audio. DMR is recognised by its sync words; other digital types by a heuristic (steady level and a flat spectrum). Listen plays FM live, and each unencrypted DMR call a few seconds after it ends. Listening is generally legal in the US; publishing or acting on what you hear is restricted, so this stays on this Mac.</p>
 </div>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
 <script src="bayps.js?v=3"></script>
@@ -295,7 +295,7 @@ abbr.code{text-decoration:underline dotted var(--magenta);text-underline-offset:
 <script src="clips.js?v=2"></script>
 <script src="statsreset.js?v=3" data-page="uhf"></script>
 <script src="/api/region.js"></script>
-<script src="safety.js?v=24"></script>
+<script src="safety.js?v=25"></script>
 <script src="focus.js?v=3" data-focus="uhf" data-what="the UHF windows (450–470 MHz)"></script>
 <script src="spectheme.js?v=3"></script>
 <script src="minispec.js?v=15"></script>

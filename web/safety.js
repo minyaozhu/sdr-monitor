@@ -24,6 +24,11 @@ const el = (tag, attrs = {}, parent) => {
 const hms = (t) => new Date(t * 1000).toLocaleTimeString([], {hour12: false});
 const mhz = (f) => (f / 1e6).toFixed(4);
 const esc = (x) => String(x ?? '').replace(/[&<>"]/g, (c) => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'})[c]);
+// DMR (UHF, sdrapp/dmr.py): calls in the clear are decoded to speech, encrypted ones only logged
+const digitalNote = (r) => (r.mode === 'DMR' ? (r.enc ? 'encrypted DMR call (not decoded)' : 'DMR call, not decoded: it never said whether it was encrypted')
+  : 'digital transmission (not decoded)');
+const secs = (r) => (r.voice_sec ?? r.t1 - r.t0).toFixed(1);
+const dmrName = (r) => (r.mode === 'DMR' ? ` · DMR${r.tg != null ? ' TG ' + r.tg : ''}` : '');
 const chName = (f) => `${mhz(f)}${psLabel(f) ? ' ' + psLabel(f) : ''}`;
 
 // The same page serves public safety (safety.html) and UHF business radio (uhfvoice.html): <html data-service>.
@@ -32,7 +37,7 @@ const INCIDENTS = SVC === 'safety';             // incidents: police and CHP cod
 const S = {session: null, raw: [], recs: [], after: -1, status: {}, live: false, sel: null};
 const clips = clipPlayer({
   url: (r) => `/api/${SVC}/clip/${S.session}/${r.clip}`,
-  next: (r) => S.recs.find((x) => x.t0 > r.t0 && visible(x)) || null,      // play on: the next one in time
+  next: (r) => S.recs.find((x) => x.t0 > r.t0 && visible(x) && !(x.mode === 'DMR' && x.kind === 'digital')) || null,      // play on: the next one in time
   onStart: () => listenOff(),
   list: '#log, #incTl',
   onState: (r) => { $('clip').textContent = r && S.sel && r.i === S.sel.i ? 'Stop' : 'Play clip'; },
@@ -57,10 +62,10 @@ function visible(r) {
 }
 function drawLog() {
   const items = S.recs.filter(visible).slice(-400).reverse();
-  $('log').innerHTML = items.map((r) => `<li data-i="${r.i}" class="${S.sel === r ? 'sel' : ''}">${clips.button(r)}
+  $('log').innerHTML = items.map((r) => `<li data-i="${r.i}" class="${S.sel === r ? 'sel' : ''}">${r.mode === 'DMR' && r.kind === 'digital' ? '<span></span>' : clips.button(r)}
       <span class="t">${hms(r.t0)}</span>
-      <span class="tx">${r.kind === 'digital' ? '<span class="dig">digital transmission (not decoded)</span>' : r.text ? marked(r.text) : '<span class="ns">no speech recognised</span>'}</span>
-      <span class="ch">${esc(chName(r.freq_hz))} · ${(r.t1 - r.t0).toFixed(1)} s</span></li>`).join('')
+      <span class="tx">${r.kind === 'digital' ? '<span class="dig">' + digitalNote(r) + '</span>' : r.text ? marked(r.text) : '<span class="ns">no speech recognised</span>'}</span>
+      <span class="ch">${esc(chName(r.freq_hz) + dmrName(r))} · ${secs(r)} s</span></li>`).join('')
     || '<li><span class="t">—</span><span class="tx ns">Nothing yet. The receiver also spends time on the airband, so public-safety calls arrive in bursts.</span></li>';
 }
 $('log').addEventListener('click', (e) => {
@@ -79,18 +84,18 @@ function select(r, pan) {
   $('dTime').textContent = hms(r.t0);
   const act = psActivity(r.text, r.text_atc);
   $('dCh').textContent = (act ? act + ' · ' : '') + chName(r.freq_hz);
-  $('dRaw').innerHTML = r.kind === 'digital' ? 'Digital transmission (P25/DMR/NXDN): logged, not decoded.'
+  $('dRaw').innerHTML = r.kind === 'digital' ? (r.mode === 'DMR' ? digitalNote(r) + '.' : 'Digital transmission (P25/DMR/NXDN): logged, not decoded.')
     : r.text ? `“${marked(r.text)}”` : '(no speech recognised)';
   $('dAtc').innerHTML = r.text_atc && r.text_atc !== r.text ? `with police vocabulary hint: “${marked(r.text_atc)}”` : '';
   const codes = [...new Map([...psCodes(r.text), ...psCodes(r.text_atc)].map((c) => [c[1], c])).values()];
-  $('dMeta').textContent = `${(r.t1 - r.t0).toFixed(1)} s · carrier +${r.peak_db} dB over the floor`
+  $('dMeta').textContent = `${secs(r)} s · ${r.tg != null ? `DMR talkgroup ${r.tg}, radio ${r.src}, slot ${r.slot} · ` : ''}carrier +${r.peak_db} dB over the floor`
     + (codes.length ? ' · ' + codes.map(([, k, m]) => `${k} = ${m}`).join(', ') : '');
   const inc = I.byI.get(r.i);
   if (inc) {
     $('dMeta').textContent += ` · incident: ${inc.label}${inc.place ? ' at ' + inc.place.label : ''}`;
     if (I.sel !== inc.id) selectIncident(inc.id, pan);
   }
-  $('clip').disabled = false;
+  $('clip').disabled = r.mode === 'DMR' && r.kind === 'digital';      // no recording kept
   $('clip').textContent = clips.playing && clips.playing.i === r.i ? 'Stop' : 'Play clip';
   document.querySelectorAll('#log li, #incTl li').forEach((li) => li.classList.toggle('sel', +li.dataset.i === r.i));
 }
@@ -181,15 +186,50 @@ function speechShare(f) {
     if (Math.abs(r.freq_hz - hz) > NEAR_HZ) continue;
     n++;
     const t = (r.text || '').trim();
-    if (r.kind !== 'digital' && t && !t.startsWith('(')) words++;
+    if (r.kind !== 'digital' && r.mode !== 'DMR' && t && !t.startsWith('(')) words++;   // DMR: a buzz live, see playCalls
   }
   return (words + 1) / (n + 3);             // a channel not heard yet starts below SPEECH_MIN: it earns its place
+}
+// DMR can't be played as it arrives (an FM receiver hears a buzz, and whether a call is encrypted is only known
+// once it has been read): each call in the clear plays when it has been decoded, a few seconds after it ends.
+const isDmr = (f) => (S.status.dmr || []).includes(f);
+const calls = {queue: [], src: null, rec: null};
+function queueCalls(recs) {
+  if (!audio.on) return;
+  const mode = $('chan').value, now = Date.now() / 1000;
+  for (const r of recs) {
+    if (r.mode !== 'DMR' || r.kind !== 'voice' || !(r.voice_sec > 0) || r.t1 < now - 60) continue;
+    if (mode === 'follow' ? r.text : String(Math.round(r.freq_hz)) === mode) calls.queue.push(r);
+  }
+  calls.queue = calls.queue.slice(-8);
+  playCalls();
+}
+async function playCalls() {
+  if (calls.rec || !audio.on || !calls.queue.length) return;
+  const cur = freqOf(audio.ssrc);
+  if (cur && keyedNear(cur, S.status.keyed || {})) return;      // someone is talking live: wait (followTick asks again)
+  const r = calls.rec = calls.queue.shift();
+  const done = () => { if (calls.rec === r) { calls.rec = calls.src = null; drawChans(); playCalls(); } };
+  try {
+    const got = await fetch(`/api/${SVC}/clip/${S.session}/${r.clip}`);
+    if (!got.ok) throw new Error(got.statusText);
+    const buf = await audio.ctx.decodeAudioData(await got.arrayBuffer());
+    if (calls.rec !== r || !audio.on) return;
+    calls.src = audio.ctx.createBufferSource();
+    calls.src.buffer = buf; calls.src.connect(audio.gain); calls.src.onended = done; calls.src.start();
+    drawChans();
+  } catch (e) { done(); }
+}
+function stopCalls() {
+  const s = calls.src;
+  calls.queue = []; calls.src = calls.rec = null;
+  if (s) { s.onended = null; s.stop(); }
 }
 const keyedNear = (f, keyed) => Object.keys(keyed).some((k) => Math.abs(+k - +f) <= SAME_HZ);
 function wantedSsrc() {
   const ch = S.status.channels || {};
   const mode = $('chan').value;
-  if (mode !== 'follow') return ch[mode];
+  if (mode !== 'follow') return isDmr(mode) ? null : ch[mode];
   const keyed = S.status.keyed || {}, cur = freqOf(audio.ssrc);
   // someone else, on the air long enough and on a channel that usually carries words: the most talkative first
   const on = Object.keys(keyed).filter((f) => ch[f] && keyedLongEnough(f) && speechShare(f) >= SPEECH_MIN
@@ -243,7 +283,7 @@ function connect(ssrc, since) {
 }
 function listenOff() {                    // another page started playing
   if (!audio.on) return;
-  audio.on = false; connect(null);
+  audio.on = false; connect(null); stopCalls();
   $('listen').textContent = 'Listen'; $('listen').classList.remove('on');
 }
 // Listen switches the receiver here (focus.js), unless it's already on one of this page's windows
@@ -263,16 +303,23 @@ $('listen').addEventListener('click', () => {
     if (!audio.ctx) { audio.ctx = new AudioContext(); audio.gain = audio.ctx.createGain(); audio.gain.connect(audio.ctx.destination); }
     audio.ctx.resume(); audio.gain.gain.value = +$('vol').value;
     connect(wantedSsrc());
-  } else connect(null);
+  } else { connect(null); stopCalls(); }
   $('listen').textContent = audio.on ? 'Stop' : 'Listen';
   $('listen').classList.toggle('on', audio.on);
   drawChans();
 });
 $('vol').addEventListener('input', () => { if (audio.gain) audio.gain.gain.value = +$('vol').value; });
-$('chan').addEventListener('change', () => { $('chan').blur(); if (audio.on) connect(wantedSsrc()); drawChans(); });
+$('chan').addEventListener('change', () => { $('chan').blur(); stopCalls(); if (audio.on) connect(wantedSsrc()); drawChans(); });
 function followTick() {
   trackKeys();
-  if (!audio.on || $('chan').value !== 'follow') return;
+  if (!audio.on) return;
+  playCalls();
+  if ($('chan').value !== 'follow') {                       // picked, then found to be DMR (or not, after all)
+    const want = wantedSsrc() || null;
+    if (want !== (audio.ssrc || null)) { connect(want); drawChans(); }
+    return;
+  }
+  if (calls.rec) return;                                    // a decoded call is playing: don't talk over it
   const want = wantedSsrc();
   if (want !== audio.ssrc) { connect(want, want ? keyStart(want) : null); drawChans(); }
 }
@@ -289,8 +336,9 @@ function drawChans() {
   setOptions($('chan'), '<option value="follow">Follow activity</option>' + freqs.map((f) => `<option value="${f}">${esc(chName(+f))}</option>`).join(''));
   if (!$('chan').value) $('chan').value = 'follow';
   const cur = freqOf(audio.ssrc);
-  $('now').textContent = !audio.on ? '' : cur ? `playing ${mhz(+cur)}${keyed[cur] != null ? ' · on air' : ''}`
-    : $('chan').value === 'follow' ? 'waiting for a channel with speech (digital ones are skipped)' : '';
+  $('now').textContent = !audio.on ? '' : calls.rec ? `playing ${mhz(calls.rec.freq_hz)}${dmrName(calls.rec)} · ${hms(calls.rec.t0)}`
+    : isDmr($('chan').value) ? 'DMR: each unencrypted call plays when it ends' : cur ? `playing ${mhz(+cur)}${keyed[cur] != null ? ' · on air' : ''}`
+    : $('chan').value === 'follow' ? (SVC === 'uhf' ? 'waiting for speech (DMR calls play when they end)' : 'waiting for a channel with speech (digital ones are skipped)') : '';
   $('chans').innerHTML = freqs.map((f) => `<li data-f="${f}" class="${keyed[f] != null ? 'on' : ''} ${ch[f] === audio.ssrc && audio.on ? 'sel' : ''}">
       <b>${mhz(+f)}</b>${psLabel(+f) ? ' ' + esc(psLabel(+f)) : ''} · ${counts[f] || 0}${keyed[f] != null ? ' · ON AIR' : ''}</li>`).join('')
     || `<li>${S.status.listening === false ? `not listening to ${SVC === 'safety' ? 'public safety' : 'UHF'} right now` : 'no channels yet'}</li>`;
@@ -298,6 +346,7 @@ function drawChans() {
 $('chans').addEventListener('click', (e) => {
   const li = e.target.closest('li[data-f]'); if (!li) return;
   $('chan').value = li.dataset.f;
+  stopCalls();
   if (!audio.on) $('listen').click(); else connect(wantedSsrc());
   drawChans();
 });
@@ -500,6 +549,7 @@ async function poll(full) {
       const freqs = [...new Set(S.recs.map((r) => Math.round(r.freq_hz)))].sort((a, b) => a - b);
       setOptions($('fCh'), '<option value="">all channels</option>' + freqs.map((f) => `<option value="${f}">${esc(chName(f))}</option>`).join(''));
       drawLog(); drawCodes();
+      if (!full) queueCalls(add);
     }
     followTick(); drawChans(); drawTimeline();
   } catch (e) {

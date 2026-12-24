@@ -9,8 +9,9 @@ once: a slice of its window, up to about 24 MHz. (CHP's 39-46 MHz low band is on
   * gives each channel that keys up its own sdrapp channel (AM for airband, FM for public safety), and
     records its audio;
   * cuts out each transmission by its carrier, saves it as a WAV, and transcribes it on-device with
-    Whisper (mlx-whisper, large-v3-turbo). Public-safety transmissions that look digital (P25, DMR) are
-    logged but not transcribed;
+    Whisper (mlx-whisper, large-v3-turbo). Transmissions that look digital (P25, DMR) are logged but not
+    transcribed, except UHF's DMR: calls sent in the clear are decoded (sdrapp/dmr.py), encrypted ones only
+    logged, and control channels and idle repeaters not kept;
   * drops channels whose carrier never goes away (receiver spurs, not voice), and never opens --ignore ones.
 
 Output per service: data/vhf/airband/<stamp>/ and data/vhf/safety/<stamp>/ (one WAV per transmission,
@@ -103,6 +104,7 @@ class Profile:
     sideband_hz: float = 0.0     # a carrier this close to one sideband_db stronger is that one's sideband
     sideband_db: float = 10.0
     voiced_check: bool = False   # skip Whisper when too little of it is voiced (digital_check does this too)
+    dmr: bool = False            # decode DMR calls that aren't encrypted (sdrapp/dmr.py)
 
 
 # Airband AM on the region's raster: 25 kHz in the US, 8.33 kHz (25 / 3: every 25 kHz channel is on it too) in
@@ -142,7 +144,7 @@ UHF_PROMPT = ("Business and industrial two-way radio, San Francisco Bay Area: se
 # points; a 25 kHz-wide one (4+) is data.
 UHF = Profile("uhf", "nfm", 6.25e3, 2, 5, 10.0, 3e3,
               ((450.0e6, 462.53e6), (462.74e6, 467.53e6), (467.74e6, 470.0e6)), UHF_PROMPT, "UHF", True,
-              min_frames=3, sideband_hz=25e3)
+              min_frames=3, sideband_hz=25e3, dmr=True)
 # P25: the 700 MHz trunked system, decoded by dsd-fme (sdrapp/p25.py); no spectrum-found voice channels either
 P25_PROMPT = ("Police, fire and EMS dispatch, San Francisco Bay Area. Engine, Medic, Truck, Battalion, unit, "
               "copy, 10-4, en route, on scene, medical aid, welfare check, cross streets, Boulevard, Avenue.")
@@ -296,6 +298,36 @@ class Transcriber(threading.Thread):
         super().__init__(daemon=True)
         self.q = queue.Queue()
         self.done = 0
+        self.dmr_hz = set()           # channels whose last transmission was DMR (the pages don't play their raw buzz)
+
+    def dmr(self, rec, a, rate, prof):
+        """A DMR recording -> the rows to log for it, one per call; None if it isn't DMR. The recording becomes
+        the decoded speech. An encrypted call keeps its row but not its recording; with no voice in it (a control
+        channel, an idle repeater) neither is kept."""
+        from sdrapp import dmr
+        wav = Path(rec["wav"])
+        if not dmr.is_dmr(a, rate):
+            self.dmr_hz.discard(rec["freq_hz"])
+            return None
+        self.dmr_hz.add(rec["freq_hz"])
+        got = dmr.decode(a, rate)
+        rows = []
+        for c in got["calls"]:
+            speech = c["audio"]
+            path = wav if not rows else wav.with_name(f"{wav.stem}_s{c['slot']}.wav")
+            row = {**rec, "wav": str(path), "rate": dmr.RATE, "kind": "voice", "mode": "DMR", "slot": c["slot"],
+                   "tg": c["tg"], "src": c["src"], "voice_sec": round(len(speech) / dmr.RATE, 1), "text": "", "text_atc": ""}
+            if voiced_share(speech, dmr.RATE) >= VOICED_MIN:
+                row.update(transcribe(speech, dmr.RATE, prof.prompt))
+            with wave.open(str(path), "wb") as w:
+                w.setparams((1, 2, dmr.RATE, 0, "NONE", ""))
+                w.writeframes(speech.tobytes())
+            rows.append(row)
+        if not rows:
+            if got["encrypted"] or got["unknown"]:
+                rows = [{**rec, "kind": "digital", "mode": "DMR", "enc": bool(got["encrypted"]), "text": "", "text_atc": ""}]
+            wav.unlink(missing_ok=True)
+        return rows
 
     def run(self):
         while True:
@@ -303,10 +335,13 @@ class Transcriber(threading.Thread):
             if job is None:
                 return
             rec, out, prof, rate = job
+            rows = None
             try:
                 with wave.open(rec["wav"]) as w:
                     a = np.frombuffer(w.readframes(w.getnframes()), "<i2")
-                if prof.digital_check and rec["freq_hz"] >= DIGITAL_FROM_HZ and looks_digital(a, rate):
+                if prof.dmr and (rows := self.dmr(rec, a, rate, prof)) is not None:
+                    pass
+                elif prof.digital_check and rec["freq_hz"] >= DIGITAL_FROM_HZ and looks_digital(a, rate):
                     rec.update(kind="digital", text="", text_atc="")
                 elif (prof.digital_check or prof.voiced_check) and (v := voiced_share(a, rate)) < VOICED_MIN:
                     rec.update(kind="voice", text="", text_atc="", voiced=round(v, 3))   # no speech: Whisper would invent some
@@ -314,12 +349,16 @@ class Transcriber(threading.Thread):
                     rec.update(kind="voice", **transcribe(a, rate, prof.prompt))
             except Exception as e:
                 rec["text"], rec["error"] = "", str(e)
-            with open(out, "a") as f:
-                f.write(json.dumps(rec) + "\n")
+                if prof.dmr and rec["freq_hz"] in self.dmr_hz:    # dsd-fme missing or stuck: still a digital one
+                    rec["kind"] = "digital"
+            for rec in ([rec] if rows is None else rows):
+                with open(out, "a") as f:
+                    f.write(json.dumps(rec) + "\n")
+                log.info("[%s] %s %.4f %4.1fs %+.0fdB  %s", time.strftime("%H:%M:%S", time.localtime(rec["t0"])),
+                         prof.label, rec["freq_hz"] / 1e6, rec["t1"] - rec["t0"], rec["peak_db"],
+                         "(encrypted)" if rec.get("enc") else "(digital)" if rec.get("kind") == "digital"
+                         else rec["text"] or "(no speech)")
             self.done += 1
-            log.info("[%s] %s %.4f %4.1fs %+.0fdB  %s", time.strftime("%H:%M:%S", time.localtime(rec["t0"])),
-                     prof.label, rec["freq_hz"] / 1e6, rec["t1"] - rec["t0"], rec["peak_db"],
-                     "(digital)" if rec.get("kind") == "digital" else rec["text"] or "(no speech)")
 
 
 # ---- retention ---------------------------------------------------------------------------
@@ -1263,6 +1302,8 @@ class Session:
                   "keyed": {f"{f:.0f}": round(self.peak.get(f, 0), 1) for f in self.keyed_since if f in mine},
                   "keyed_t0": {f"{f:.0f}": round(t0, 2) for f, t0 in self.keyed_since.items() if f in mine},
                   "spurs": [f"{f:.0f}" for f in sorted(self.spurs)], "end": self.end}
+            if service == "uhf":
+                st["dmr"] = [f"{f:.0f}" for f in list(self.tx.dmr_hz)]
             if service == "aprs":
                 st["aprs"] = {"running": bool(self.aprs.running), "error": self.aprs.error,
                               "packets": self.aprs.stations.packets, "stations": len(self.aprs.stations.s)}

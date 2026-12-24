@@ -21,13 +21,13 @@ const bandOf = (mhz) => (BANDS.find(([lo, hi]) => mhz >= lo && mhz < hi) || [0, 
 
 // What each band would give as a tab. verdict: go | check | legal | no.  zoom: a close-up in the data, or a range.
 const OPPS = [
-  {id: 'p25', title: '700 MHz public safety (P25 trunked)', freq: '769–775 MHz', verdict: 'go', label: 'On the P25 700 tab',
+  {id: 'p25', title: '700 MHz public safety (P25 trunked)', freq: '769–775 MHz', verdict: 'go', label: 'On the P25 700 MHz tab',
    zoom: 'p25',
    measured: ['772.30 MHz on all the time at +26 dB: a trunking control channel',
      '773.18, 772.60 and 774.40 MHz on 70–85% of the time; several more come and go',
      'Pattern of a P25 system: one channel that never stops, plus busy voice channels (likely the regional EBRCS / SVRCS / BayRICS networks)'],
    shows: 'Who is talking (talkgroup, radio ID), live audio, transcripts and incidents on the map: the Public safety tab, for the regional digital systems.',
-   needs: 'Done: the P25 700 tab.',
+   needs: 'Done: the P25 700 MHz tab.',
    caveats: 'Many police talkgroups are encrypted and can\'t be heard; fire, EMS and public works are often in the clear. Biggest build of these.',
    effort: 'effort: high'},
   {id: 'uhf', title: 'UHF business and public safety', freq: '450–470 MHz (and 483–490)', verdict: 'go', label: 'On the UHF voice tab',

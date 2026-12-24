@@ -11,7 +11,7 @@ from types import SimpleNamespace as NS
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "vhf"))
-from sdrapp import jobs, panels, tv  # noqa: E402
+from sdrapp import dmr, jobs, panels, sessions, tv  # noqa: E402
 
 
 class Survey(unittest.TestCase):
@@ -80,6 +80,67 @@ class TvNames(unittest.TestCase):
             t._remember([{"program": 3, "name": "KABC-DT", "major": 7, "minor": 1, "kind": "tv"}])
             again = tv.Tv(None, None, Path(d), lambda: None, lambda f: None)
             self.assertEqual(again.info()["names"], {"36": [{"major": 7, "minor": 1, "name": "KABC-DT"}]})
+
+
+class Dmr(unittest.TestCase):
+    """UHF's DMR: only calls known to be in the clear are kept as speech."""
+    VOICE = "01:02:03 Sync: +DMR  [SLOT1]  slot2  | Color Code=01 | VC1\n" * 12
+    NAMED = " SLOT 1 TGT=100 SRC=200 Group Call   {RAS Skip}\n"
+
+    def fm(self, words):
+        rng, level = np.random.default_rng(1), {0: 1, 1: 3, 2: -1, 3: -3}
+        sym = []
+        for _ in range(12):
+            sym += list(rng.choice([-3, -1, 1, 3], 120))
+            sym += [level[(int(words, 16) >> i) & 3] for i in range(46, -1, -2)]
+        return (np.repeat(sym, 5) * 3000 + rng.normal(0, 300, len(sym) * 5)).astype(np.int16)
+
+    def test_dmr_is_told_from_other_signals(self):
+        self.assertTrue(dmr.is_dmr(self.fm("755FD7DF75F7"), 24000))
+        self.assertFalse(dmr.is_dmr(self.fm("5575F5FF77FF"), 24000))      # P25
+        self.assertFalse(dmr.is_dmr(np.random.default_rng(2).normal(0, 3000, 72000).astype(np.int16), 24000))
+
+    def test_what_counts_as_in_the_clear(self):
+        s = dmr.read_log(self.VOICE + self.NAMED)[1]
+        self.assertEqual((s["voice"], s["clear"], s["enc"], s["tg"], s["src"]), (12, True, False, 100, 200))
+        for sign in (" SLOT 1 TGT=100 SRC=200 Group Encrypted Call", " Slot 1 DMR PI H- ALG ID: 21; KEY ID: 01;", " EMB LC Encrypted;"):
+            self.assertTrue(dmr.read_log(self.VOICE + self.NAMED + sign)[1]["enc"], sign)
+        self.assertFalse(dmr.read_log(self.VOICE + self.NAMED + " Slot 2 DMR PI H- ALG ID: 21;")[1]["enc"])
+        self.assertFalse(dmr.read_log(self.VOICE + " SLOT 1 TGT=1 SRC=2 Group Call (CRC ERR)")[1]["clear"])
+
+    def rows(self, got):
+        import wave
+
+        import voice_session as vs
+        with tempfile.TemporaryDirectory() as d:
+            wav = Path(d) / "120000_451975.wav"
+            with wave.open(str(wav), "wb") as w:
+                w.setparams((1, 2, 24000, 0, "NONE", ""))
+                w.writeframes(bytes(4800))
+            old = dmr.is_dmr, dmr.decode
+            dmr.is_dmr, dmr.decode = lambda a, r: True, lambda a, r: {"calls": [], "encrypted": [], "unknown": [], **got}
+            try:
+                rows = vs.Transcriber().dmr({"t0": 1.0, "t1": 3.0, "freq_hz": 451.975e6, "peak_db": 20, "wav": str(wav)}, None, 24000, vs.UHF)
+            finally:
+                dmr.is_dmr, dmr.decode = old
+            for r in rows:
+                with open(Path(d) / "transmissions.jsonl", "a") as f:
+                    f.write(__import__("json").dumps(r) + "\n")
+            return rows, sorted(p.name for p in Path(d).glob("*.wav")), sessions.transmissions(Path(d))
+
+    def test_a_control_channel_leaves_nothing(self):
+        self.assertEqual(self.rows({}), ([], [], []))
+
+    def test_an_encrypted_call_is_logged_without_its_recording(self):
+        for key, enc in (("encrypted", True), ("unknown", False)):
+            rows, wavs, page = self.rows({key: [1]})
+            self.assertEqual((wavs, rows[0]["kind"], page[0]["enc"], page[0]["mode"]), ([], "digital", enc, "DMR"))
+
+    def test_two_calls_at_once_are_two_recordings(self):
+        quiet = np.zeros(8000, np.int16)
+        rows, wavs, page = self.rows({"calls": [{"slot": s, "tg": 10 * s, "src": 5, "audio": quiet} for s in (1, 2)]})
+        self.assertEqual(wavs, ["120000_451975.wav", "120000_451975_s2.wav"])
+        self.assertEqual([(p["tg"], p["kind"], p["voice_sec"]) for p in page], [(10, "voice", 1.0), (20, "voice", 1.0)])
 
 
 if __name__ == "__main__":

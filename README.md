@@ -56,7 +56,7 @@ Ranges below 64 MHz use the RX888, everything above it the B210, and both work a
 | Broadcast | AM, shortwave | FM |
 | SSB, HF Weak Signal, SSTV | all | |
 | Survey | 0.1-64 MHz | 64 MHz to 6 GHz, in five ranges |
-| Airband, P25 700, TV, UHF voice, APRS, Maritime | | all |
+| Airband, P25 700 MHz, TV, UHF voice, APRS, Maritime | | all |
 | Public safety | Low band | VHF-high (the BAND buttons pick which is shown) |
 
 How it fits together:
@@ -66,7 +66,8 @@ How it fits together:
   low-band public safety. The FT8, WSPR, CW and SSTV monitors run beside it.
 - `vhf/` is the same backend for the B210, on port 8092: `vhf/sdrapp/vhf.py` drives its tuner. Only the files
   that differ are there; the rest are links to `hf/`. Its voice session takes airband, public safety and APRS in turn, and
-  marine, P25 or UHF while their tab holds it.
+  marine, P25 or UHF while their tab holds it. UHF's DMR calls are decoded to speech with dsd-fme if they aren't encrypted; encrypted calls
+  are only logged, and DMR control channels aren't kept (`vhf/sdrapp/dmr.py`).
 - `sdrmon/services.py` starts both, with their radiods and voice sessions, starts them again if they stop, and stops them.
 - The B210 shows about 51 MHz at once, so these ranges are each watched whole: airband 118-137 MHz, VHF-high
   150.8-162, UHF 450-470, P25 769-775. A survey step covers 48 MHz (200-1000 MHz in about 40 s, 2.7-6 GHz in about 3 minutes), and FM or airband is

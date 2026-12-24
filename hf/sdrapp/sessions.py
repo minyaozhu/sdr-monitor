@@ -55,6 +55,7 @@ def transmissions(d: Path) -> List[dict]:
     better = {r["wav"]: r for r in later}
     merged = sorted((better.get(r["wav"], r) for r in recs), key=lambda r: r["t0"])
     out = [{"i": i, **{k: r.get(k) for k in ("t0", "t1", "freq_hz", "peak_db", "text", "text_atc", "kind", "band")},
+            **{k: r[k] for k in ("mode", "tg", "src", "slot", "enc", "voice_sec") if k in r},      # DMR calls
             "clip": Path(r["wav"]).name} for i, r in enumerate(merged)]
     _MERGED[d] = (key, out)
     return out
