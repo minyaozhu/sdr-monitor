@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // UHF survey: the 200-1000 MHz sweep (uhf_survey.json), what each band would give as a tab, and the signals measured.
 // "Survey live" sweeps the chart's range again (POST /api/survey/stream, rxapp/jobs.py Scanner.survey) and redraws the
-// chart window by window; the last live survey (GET /api/survey/last) is laid over the morning's on load.
+// chart window by window; the last live survey (GET /api/survey/last) is laid over that older one on load.
 'use strict';
 
 const $ = (id) => document.getElementById(id);
@@ -21,22 +21,22 @@ const bandOf = (mhz) => (BANDS.find(([lo, hi]) => mhz >= lo && mhz < hi) || [0, 
 
 // What each band would give as a tab. verdict: go | check | legal | no.  zoom: a close-up in the data, or a range.
 const OPPS = [
-  {id: 'p25', title: '700 MHz public safety (P25 trunked)', freq: '769–775 MHz', verdict: 'go', label: 'Worth a tab: biggest',
+  {id: 'p25', title: '700 MHz public safety (P25 trunked)', freq: '769–775 MHz', verdict: 'go', label: 'On the P25 700 tab',
    zoom: 'p25',
    measured: ['772.30 MHz on all the time at +26 dB: a trunking control channel',
      '773.18, 772.60 and 774.40 MHz on 70–85% of the time; several more come and go',
      'Pattern of a P25 system: one channel that never stops, plus busy voice channels (likely the regional EBRCS / SVRCS / BayRICS networks)'],
    shows: 'Who is talking (talkgroup, radio ID), live audio, transcripts and incidents on the map: the Public safety tab, for the regional digital systems.',
-   needs: 'A P25 decoder (OP25 or dsd-fme; SDRTrunk for Phase II TDMA voice) fed with IQ from radiod, plus the talkgroup list.',
+   needs: 'Done: the P25 700 tab.',
    caveats: 'Many police talkgroups are encrypted and can\'t be heard; fire, EMS and public works are often in the clear. Biggest build of these.',
    effort: 'effort: high'},
-  {id: 'uhf', title: 'UHF business and public safety', freq: '450–470 MHz (and 483–490)', verdict: 'go', label: 'Worth a tab: quickest',
+  {id: 'uhf', title: 'UHF business and public safety', freq: '450–470 MHz (and 483–490)', verdict: 'go', label: 'On the UHF voice tab',
    zoom: 'uhf',
    measured: ['At least 8 channels active 10–23% of the time, up to +20 dB: 451.85, 452.73, 453.99, 461.89, 461.92, 462.05, 462.14 MHz',
      'T-band 483.31 and 490.21 MHz come and go (6–11%)',
      '454.34 MHz is on all the time: a control or data channel'],
    shows: 'Business, schools, transit and some public-safety voice, recorded and transcribed like the existing public-safety bands.',
-   needs: 'Plain FM voice works today: a new recorder window in voice_session.py (safety profile, up to ~24 MHz per window). Digital channels (DMR / NXDN) would need dsd-fme later.',
+   needs: 'Done for FM voice: the UHF voice tab records 450–470 MHz. Digital channels (DMR / NXDN) would need dsd-fme later.',
    caveats: 'Part of it is digital and won\'t transcribe until a decoder is added.',
    effort: 'effort: low'},
   {id: 'sonde', title: 'Weather balloons (radiosondes)', freq: '400–406 MHz', verdict: 'check', label: 'Check at 4 pm',
@@ -47,10 +47,10 @@ const OPPS = [
    needs: 'A radiosonde decoder for the Vaisala RS41 (e.g. the open-source rs41 demodulator, which takes audio or IQ). Confirm reception first: a 4:15 pm sweep of 400–406 MHz.',
    caveats: 'Only a few hours a day; reception depends on the balloon\'s distance and height (they\'re easy to hear once up).',
    effort: 'effort: medium'},
-  {id: 'adsb', title: 'Aircraft positions (ADS-B)', freq: '1090 MHz', verdict: 'check', label: 'Not measured yet',
+  {id: 'adsb', title: 'Aircraft positions (ADS-B)', freq: '1090 MHz', verdict: 'check', label: 'See 1.0–1.7 GHz',
    zoom: null,
-   measured: ['Outside this sweep (200–1000 MHz), but within the tuner\'s range (to 1700 MHz)',
-     'Not yet tested from this antenna'],
+   measured: ['Outside this sweep (200–1000 MHz), but within the B210\'s range: see the 1.0–1.7 GHz page',
+     'The 1.0–1.7 GHz survey shows what this antenna gets there'],
    shows: 'Live aircraft positions, altitude and call signs on the Airband map, matched to the controllers\' transmissions.',
    needs: 'A 2+ MHz IQ channel at 1090 MHz into an ADS-B decoder (readsb or dump1090 reading IQ from stdin), like AIS-catcher today. First a sweep of 1080–1100 MHz.',
    caveats: 'Ground-level antennas lose distant aircraft; nearby SFO / OAK / SJC traffic should still come through.',
@@ -80,7 +80,7 @@ const OPPS = [
    caveats: 'Busier in the evening; worth another look then.', effort: ''},
   {id: 'tv', title: 'TV and mobile phone signals', freq: '470–894 MHz', verdict: 'no', label: 'Not for listening',
    zoom: [470, 900], measured: ['Digital TV pilots on channels 12, 19, 20, 28, 29, 30 and 35; LTE carriers at 617 and 734–756 MHz'],
-   shows: '—', needs: '—', caveats: 'ATSC TV can\'t be decoded with this setup; cellular is private (and illegal to intercept).', effort: ''},
+   shows: '—', needs: '—', caveats: 'ATSC 1.0 stations play on the TV tab; cellular is private (and illegal to intercept).', effort: ''},
 ];
 const VERDICT = {go: 'v-go', check: 'v-check', legal: 'v-legal', no: 'v-no'};
 const KIND = {signal: 'signal', spur: 'tuner spur (16 MHz harmonic)', tv: 'TV pilot', local: 'steady local carrier'};
@@ -263,9 +263,9 @@ function drawTable() {
     return;
   }
   const real = D.signals.filter((s) => s.kind === 'signal').length;
-  $('facts').innerHTML = `<span><b>swept</b>${new Date(D.made * 1000).toLocaleString([], {dateStyle: 'medium', timeStyle: 'short'})}</span>
+  $('facts').innerHTML = `<span><b>older survey</b>${new Date(D.made * 1000).toLocaleString([], {dateStyle: 'medium', timeStyle: 'short'})}</span>
     <span><b>range</b>200–1000 MHz</span><span><b>look</b>${D.first_pass_secs} s per window, 20 s on 5 bands</span>
-    <span><b>signals</b>${real} (+${D.signals.length - real} spurs, pilots, local)</span><span id="liveFact"></span>`;
+    <span><b>its signals</b>${real} (+${D.signals.length - real} spurs, pilots, local)</span><span id="liveFact"></span>`;
   try {                                                       // the last live survey, over the morning's
     const l = await (await fetch('/api/survey/last')).json();
     if (l && l.av) { merge(l.range_mhz[0], 0, l.av, l.mx); LIVE.last = l; liveFacts(); }

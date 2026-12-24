@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// L-band survey: 1000-1700 MHz, the top of the VHF/UHF tuner. Unlike the UHF survey there is no stored morning sweep:
+// L-band survey: 1000-1700 MHz on the B210. Unlike the UHF survey there is no stored morning sweep:
 // the chart is the last live survey of this page (GET /api/survey/last?page=lband), and "Survey live" sweeps the
 // chart's range again (POST /api/survey/stream?page=lband, rxapp/jobs.py Scanner.survey), redrawing window by window.
 // The cards' "Measured" lines and the signals table are worked out from that survey.
@@ -140,9 +140,9 @@ function signals() {
     if (D.mx[i] == null || D.mx[i] < SIG_DB) continue;
     let j = i, best = i;
     while (j + 1 < N && D.mx[j + 1] != null && D.mx[j + 1] >= SIG_DB) { j++; if (D.mx[j] > D.mx[best]) best = j; }
-    const peak = fMhz(best), near16 = Math.abs(peak - Math.round(peak / 16) * 16) <= 0.1;
+    const peak = fMhz(best), ownClock = Math.abs(peak - Math.round(peak / 40) * 40) <= 0.1;   // the B210's 40 MHz
     out.push({mhz: peak, width: (j - i + 1) * 100, max: D.mx[best], avg: Math.max(...D.av.slice(i, j + 1).filter((v) => v != null)),
-              kind: near16 ? 'spur' : 'signal'});
+              kind: ownClock ? 'spur' : 'signal'});
     i = j;
   }
   return out;
@@ -183,7 +183,7 @@ function drawTable() {
   $('nSig').textContent = `${rows.length} of ${all.length}`;
   $('rows').innerHTML = rows.map((s) => `<tr class="k-${s.kind}"><td>${s.mhz.toFixed(1)}</td><td>${esc(bandOf(s.mhz))}</td>
       <td class="num">${s.width}</td><td class="num">+${s.max}</td><td class="num">${s.avg > 0 ? '+' : ''}${s.avg}</td>
-      <td>${s.kind === 'spur' ? 'likely tuner spur (16 MHz harmonic)' : 'signal'}</td></tr>`).join('')
+      <td>${s.kind === 'spur' ? 'likely tuner spur (40 MHz harmonic)' : 'signal'}</td></tr>`).join('')
     || `<tr><td colspan="6" style="color:var(--muted)">${hasData() ? 'No signals above the noise.' : 'Not surveyed yet.'}</td></tr>`;
 }
 $('fBand').addEventListener('change', drawTable); $('fAll').addEventListener('change', drawTable);
