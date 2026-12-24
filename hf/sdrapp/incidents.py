@@ -279,6 +279,15 @@ def analyze(rec: dict, jx: Junctions, near: Optional[Tuple[float, float]] = None
     return {"kinds": kinds, "status": status(text), "units": units(rec.get("text") or ""), "places": places}
 
 
+def places(recs: List[dict], jx: Junctions) -> List[dict]:
+    """Every place named in these transmissions, for a page without incidents (UHF business radio): [{clip, t0,
+    kind, label, lat, lon, radius_km}], one per place and transmission."""
+    keep = ("kind", "label", "lat", "lon", "radius_km")
+    return [{"clip": r["clip"], "t0": r["t0"], **{k: p[k] for k in keep}}
+            for r in recs if r.get("kind") != "digital" and (r.get("text") or "").strip()
+            for p in locate(r["text"], jx, r.get("freq_hz") or 0)]
+
+
 # ------------------------------------------------------------------ incidents: transmissions grouped, with a timeline
 
 # Channels that share a dispatcher (a call and its follow-ups can be on either)

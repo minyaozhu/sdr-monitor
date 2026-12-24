@@ -314,7 +314,10 @@ async function poll() {
       : '';
     $('notice').textContent = notice; $('notice').style.display = notice ? '' : 'none';
     const add = await api(`/api/marine/transmissions?session=${S.session}&after=${S.after}`);
-    if (add.length) { S.raw.push(...add); S.after = S.raw[S.raw.length - 1].i; }
+    if (add.length) {                 // a long call arrives after shorter ones that began later
+      S.raw = [...S.raw, ...add.filter((r) => r.i > S.after)].sort((a, b) => a.t0 - b.t0);
+      S.after = add.reduce((m, r) => Math.max(m, r.i), S.after);
+    }
     S.recs = afterReset(S.raw, 't0');
     drawCounts();
     drawLog();

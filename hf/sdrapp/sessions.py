@@ -44,7 +44,8 @@ def jsonl(path: Path) -> list:
 
 
 def transmissions(d: Path) -> List[dict]:
-    """A session's transmissions in time order, as the pages get them (index i = position); a later transcript
+    """A session's transmissions in time order, as the pages get them; i = the order they were logged in, which is
+    not the same: a long call is logged after shorter ones that began later. A later transcript
     (transcripts.jsonl) replaces a transmission's first one. Kept until either file grows: don't change it."""
     d = Path(d)
     recs, later = jsonl(d / "transmissions.jsonl"), jsonl(d / "transcripts.jsonl")
@@ -53,9 +54,17 @@ def transmissions(d: Path) -> List[dict]:
     if got and got[0] == key:
         return got[1]
     better = {r["wav"]: r for r in later}
-    merged = sorted((better.get(r["wav"], r) for r in recs), key=lambda r: r["t0"])
+    merged = sorted(((i, better.get(r["wav"], r)) for i, r in enumerate(recs)), key=lambda x: x[1]["t0"])
     out = [{"i": i, **{k: r.get(k) for k in ("t0", "t1", "freq_hz", "peak_db", "text", "text_atc", "kind", "band")},
             **{k: r[k] for k in ("mode", "tg", "src", "slot", "enc", "voice_sec") if k in r},      # DMR calls
-            "clip": Path(r["wav"]).name} for i, r in enumerate(merged)]
+            "clip": Path(r["wav"]).name} for i, r in merged]
     _MERGED[d] = (key, out)
     return out
+
+
+def since(d: Path, after: int) -> List[dict]:
+    """The transmissions logged after number `after` (-1: all), in time order: what a polling page hasn't seen. By
+    position in time instead, a call that began before the page's newest one never reached it (Dec 2026: 26 of 31
+    decoded DMR calls, and a third of the airband's)."""
+    recs = transmissions(d)
+    return recs if after < 0 else [] if after >= len(recs) - 1 else [r for r in recs if r["i"] > after]

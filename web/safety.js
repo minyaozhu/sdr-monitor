@@ -88,13 +88,14 @@ function select(r, pan) {
     : r.text ? `“${marked(r.text)}”` : '(no speech recognised)';
   $('dAtc').innerHTML = r.text_atc && r.text_atc !== r.text ? `with police vocabulary hint: “${marked(r.text_atc)}”` : '';
   const codes = [...new Map([...psCodes(r.text), ...psCodes(r.text_atc)].map((c) => [c[1], c])).values()];
-  $('dMeta').textContent = `${secs(r)} s · ${r.tg != null ? `DMR talkgroup ${r.tg}, radio ${r.src}, slot ${r.slot} · ` : ''}carrier +${r.peak_db} dB over the floor`
+  $('dMeta').textContent = `${secs(r)} s · ${r.tg != null ? `DMR talkgroup ${r.tg}, radio ${r.src}, slot ${r.slot} · ` : ''}+${r.peak_db} dB over the floor`
     + (codes.length ? ' · ' + codes.map(([, k, m]) => `${k} = ${m}`).join(', ') : '');
   const inc = I.byI.get(r.i);
   if (inc) {
     $('dMeta').textContent += ` · incident: ${inc.label}${inc.place ? ' at ' + inc.place.label : ''}`;
     if (I.sel !== inc.id) selectIncident(inc.id, pan);
   }
+  if (!INCIDENTS) drawPlaces(pan);
   $('clip').disabled = r.mode === 'DMR' && r.kind === 'digital';      // no recording kept
   $('clip').textContent = clips.playing && clips.playing.i === r.i ? 'Stop' : 'Play clip';
   document.querySelectorAll('#log li, #incTl li').forEach((li) => li.classList.toggle('sel', +li.dataset.i === r.i));
@@ -112,7 +113,7 @@ if (window.statsReset) statsReset.onChange(() => {
   S.recs = afterReset(S.raw);
   if (S.sel && !S.recs.includes(S.sel)) S.sel = null;
   drawCounts(); drawCodes(); drawLog(); drawChans(); drawTimeline();
-  if (INCIDENTS) drawIncidents();
+  if (INCIDENTS) drawIncidents(); else drawPlaces();
 });
 function drawCodes() {
   const seen = new Map();
@@ -123,19 +124,23 @@ function drawCodes() {
 }
 
 // ------------------------------------------------------------------ timeline (lanes = channels)
-const tl = $('timeline');
+const tl = $('timeline'), axis = $('tlAxis');
+const TL_ROWS = 20;                         // channels shown at once; the rest by scrolling
 function drawTimeline() {
   const W = 1000, LEFT = 210, RIGHT = 20, LANE = 30, TOP = 26;
   const freqs = [...new Set(S.recs.map((r) => Math.round(r.freq_hz)))].sort((a, b) => a - b);
   const t1 = Date.now() / 1000, t0 = S.recs.length ? Math.max(Math.min(S.recs[0].t0 - 30, t1 - 600), t1 - 3 * 3600) : t1 - 600;
   const H = TOP + Math.max(1, freqs.length) * LANE + 10;
-  tl.setAttribute('viewBox', `0 0 ${W} ${H}`);
-  tl.innerHTML = '';
+  axis.setAttribute('viewBox', `0 0 ${W} ${TOP}`);          // the time scale stays put above the scrolling rows
+  tl.setAttribute('viewBox', `0 ${TOP} ${W} ${H - TOP}`);
+  axis.innerHTML = tl.innerHTML = '';
+  const px = axis.getBoundingClientRect().width / W;
+  $('tlBox').style.maxHeight = px && freqs.length > TL_ROWS ? `${Math.round((TOP + TL_ROWS * LANE) * px) + 4}px` : '';
   const x = (s) => LEFT + (s - t0) / (t1 - t0) * (W - LEFT - RIGHT);
   const stepMin = [1, 2, 5, 10, 15, 30, 60].find((m) => (t1 - t0) / 60 / m <= 14) || 60;
   for (let s = Math.ceil(t0 / 60 / stepMin) * stepMin * 60; s <= t1; s += stepMin * 60) {
     el('line', {x1: x(s), x2: x(s), y1: TOP - 6, y2: H - 6, stroke: 'var(--line)', 'stroke-width': 1}, tl);
-    el('text', {x: x(s), y: 14, class: 'tick', 'text-anchor': 'middle'}, tl).textContent = hms(s).slice(0, 5);
+    el('text', {x: x(s), y: 14, class: 'tick', 'text-anchor': 'middle'}, axis).textContent = hms(s).slice(0, 5);
   }
   freqs.forEach((f, li) => {
     const y = TOP + li * LANE + LANE / 2;
@@ -339,10 +344,21 @@ function drawChans() {
   $('now').textContent = !audio.on ? '' : calls.rec ? `playing ${mhz(calls.rec.freq_hz)}${dmrName(calls.rec)} · ${hms(calls.rec.t0)}`
     : isDmr($('chan').value) ? 'DMR: each unencrypted call plays when it ends' : cur ? `playing ${mhz(+cur)}${keyed[cur] != null ? ' · on air' : ''}`
     : $('chan').value === 'follow' ? (SVC === 'uhf' ? 'waiting for speech (DMR calls play when they end)' : 'waiting for a channel with speech (digital ones are skipped)') : '';
-  $('chans').innerHTML = freqs.map((f) => `<li data-f="${f}" class="${keyed[f] != null ? 'on' : ''} ${ch[f] === audio.ssrc && audio.on ? 'sel' : ''}">
-      <b>${mhz(+f)}</b>${psLabel(+f) ? ' ' + esc(psLabel(+f)) : ''} · ${counts[f] || 0}${keyed[f] != null ? ' · ON AIR' : ''}</li>`).join('')
-    || `<li>${S.status.listening === false ? `not listening to ${SVC === 'safety' ? 'public safety' : 'UHF'} right now` : 'no channels yet'}</li>`;
+  chanRows(freqs.map((f) => `<li data-f="${f}" tabindex="0" class="${keyed[f] != null ? 'on' : ''} ${(ch[f] === audio.ssrc || $('chan').value === f) && audio.on ? 'sel' : ''}"
+      title="${esc(`${mhz(+f)} ${psLabel(+f) || ''}`)} · ${counts[f] || 0} transmissions${keyed[f] != null ? ' · on the air now' : ''}"><i></i><b>${mhz(+f)}</b><span>${esc(psLabel(+f) || '')}</span>${counts[f] || 0}</li>`),
+    freqs.filter((f) => keyed[f] != null).length, S.status.listening === false ? `not listening to ${SVC === 'safety' ? 'public safety' : 'UHF'} right now` : 'no channels yet');
 }
+// The channels as two lists side by side; written only when something changed, so a click or a scroll isn't lost
+function chanRows(rows, onAir, none) {
+  const html = rows.join('') || `<li class="none">${none}</li>`, ul = $('chans');
+  $('chanHead').innerHTML = rows.length ? `<span>${rows.length} channel${rows.length > 1 ? 's' : ''} · click one to listen</span>${onAir ? `<b>${onAir} on the air</b>` : ''}` : '';
+  if (ul.dataset.html === html) return;
+  const at = document.activeElement?.closest?.('#chans li')?.dataset.f;
+  ul.style.setProperty('--rows', Math.max(1, Math.ceil(rows.length / 2)));
+  ul.innerHTML = html; ul.dataset.html = html;
+  if (at) ul.querySelector(`li[data-f="${at}"]`)?.focus({preventScroll: true});
+}
+$('chans').addEventListener('keydown', (e) => { if ((e.key === 'Enter' || e.key === ' ') && e.target.dataset.f) { e.preventDefault(); e.target.click(); } });
 $('chans').addEventListener('click', (e) => {
   const li = e.target.closest('li[data-f]'); if (!li) return;
   $('chan').value = li.dataset.f;
@@ -435,6 +451,41 @@ function drawIncidents() {
     || '<li><span class="t">—</span><span class="w">No incidents recognised in this window yet.</span></li>');
   $('incCount').textContent = xs.length ? `· ${xs.length}` : '';
 }
+// UHF: no incidents (its calls carry no police codes), just the places they name (/api/uhf/places), one pin each
+const P = {list: []};
+async function pollPlaces() {
+  if (!S.session) return;
+  try {
+    const res = await api(`/api/uhf/places?session=${S.session}`);
+    if (res.session === S.session) { P.list = res.places; drawPlaces(); }
+  } catch (e) { $('mapStatus').textContent = 'places: ' + e.message; }
+}
+function drawPlaces(pan) {
+  const h = $('incWin').value, byClip = new Map(S.recs.map((r) => [r.clip, r]));
+  const ref = S.live ? Date.now() / 1000 : Math.max(0, ...P.list.map((p) => p.t0));
+  const pins = new Map();
+  for (const p of P.list) {
+    const r = byClip.get(p.clip);
+    if (!r || !(h === 'all' || p.t0 >= ref - +h * 3600 || r === S.sel)) continue;
+    const k = `${p.lat.toFixed(3)},${p.lon.toFixed(3)}`;
+    if (!pins.has(k)) pins.set(k, {p, recs: []});
+    if (!pins.get(k).recs.includes(r)) pins.get(k).recs.push(r);
+  }
+  incLayer.clearLayers();
+  let calls = 0;
+  for (const {p, recs} of pins.values()) {
+    const sel = recs.includes(S.sel), last = recs[recs.length - 1], ll = [p.lat, p.lon];
+    calls += recs.length;
+    L.circle(ll, {radius: p.radius_km * 1000, color: '#2E5FA8', weight: 1, opacity: 0.6, fillOpacity: 0.08, interactive: false}).addTo(incLayer);
+    L.circleMarker(ll, {radius: sel ? 10 : 7, color: sel ? 'var(--ink)' : '#fff', weight: sel ? 3 : 2, fillColor: '#2E5FA8', fillOpacity: 0.9})
+      .bindTooltip(`<b>${esc(p.label)}</b><br>${recs.length} call${recs.length > 1 ? 's' : ''} · last ${hm(last.t0)} on ${mhz(last.freq_hz)}`, {className: 'pin-tip', direction: 'top'})
+      .on('click', () => select(last, false)).addTo(incLayer);
+    L.tooltip({permanent: true, direction: 'right', offset: [9, 0], className: 'pin-lab'})
+      .setLatLng(ll).setContent(`<b>${hm(last.t0)}</b> ${esc(p.label)}`).addTo(incLayer);
+    if (sel && pan) map.setView(ll, Math.max(map.getZoom(), 12));
+  }
+  $('mapStatus').textContent = pins.size ? `${pins.size} place${pins.size > 1 ? 's' : ''} · ${calls} call${calls > 1 ? 's' : ''}` : 'no place named in these calls yet';
+}
 function setHTML(node, html) { if (node.dataset.html !== html) { node.innerHTML = html; node.dataset.html = html; } }
 
 function selectIncident(id, pan) {
@@ -480,7 +531,7 @@ $('incTl').addEventListener('click', (e) => {
   select(r, false);
 });
 $('incClose').addEventListener('click', () => { I.sel = null; drawIncidents(); drawIncident(); });
-$('incWin').addEventListener('change', () => { $('incWin').blur(); drawIncidents(); });
+$('incWin').addEventListener('change', () => { $('incWin').blur(); if (INCIDENTS) drawIncidents(); else drawPlaces(); });
 
 // ------------------------------------------------------------------ data
 async function loadSession(name) {
@@ -542,8 +593,8 @@ async function poll(full) {
       : `<span class="away">away on ${esc(st.window)} (${esc(st.window_service)})${clock ? ' · next switch in ' + clock : ''}</span>`;
     const add = await api(`/api/${SVC}/transmissions?session=${S.session}&after=${S.after}`);
     if (add.length || full) {
-      S.raw.push(...add);
-      S.after = S.raw.length ? S.raw[S.raw.length - 1].i : -1;
+      S.raw = [...S.raw, ...add.filter((r) => r.i > S.after)].sort((a, b) => a.t0 - b.t0);      // a long call arrives after shorter ones that began later
+      S.after = add.reduce((m, r) => Math.max(m, r.i), S.after);
       S.recs = afterReset(S.raw);
       drawCounts();
       const freqs = [...new Set(S.recs.map((r) => Math.round(r.freq_hz)))].sort((a, b) => a - b);
@@ -556,13 +607,9 @@ async function poll(full) {
     $('log').innerHTML = `<li><span class="t">—</span><span class="tx ns">No ${SVC === 'safety' ? 'public-safety' : 'UHF'} session yet (${esc(e.message)}). Start voice_session.py with a ${SVC} window.</span></li>`;
   }
 }
-if (!INCIDENTS) {                                  // no incidents map: the transcript side gets the room
-  for (const q of ['.panel.map', '#incCount']) { const e = document.querySelector(q); if (e) (q === '#incCount' ? e.parentElement : e).hidden = true; }
-  $('incs').hidden = true;
-  const m = document.querySelector('.main2'); if (m) m.style.gridTemplateColumns = 'minmax(0,1fr)';
-}
-$('session').addEventListener('change', () => { S.picked = $('session').selectedIndex > 0; I.sel = null; I.list = []; drawIncident(); loadSession($('session').value).then(() => INCIDENTS && pollIncidents()); });
-loadSession().catch(() => poll(true)).finally(() => { setInterval(poll, 2000); if (INCIDENTS) { pollIncidents(); setInterval(pollIncidents, 8000); } });
+if (!INCIDENTS) $('incCount').parentElement.hidden = $('incs').hidden = true;      // UHF: places on the map, no incidents
+$('session').addEventListener('change', () => { S.picked = $('session').selectedIndex > 0; I.sel = null; I.list = []; P.list = []; drawIncident(); loadSession($('session').value).then(() => (INCIDENTS ? pollIncidents() : pollPlaces())); });
+loadSession().catch(() => poll(true)).finally(() => { setInterval(poll, 2000); const f = INCIDENTS ? pollIncidents : pollPlaces; f(); setInterval(f, 8000); });
 
 // the spectrum tile (minispec.js): this page's window, the channels on the air, the one listened to shaded
 window.miniSpecRange = () => {

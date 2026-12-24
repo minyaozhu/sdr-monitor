@@ -33,7 +33,7 @@ from .vhf import GAIN_DB, WINDOW_HZ
 from .bandfall import Fall, Falls
 from .ft8 import FT4, Ft8, conversations
 from . import sessions
-from .incidents import build_session
+from .incidents import build_session, places
 from .junctions import Junctions
 from .wspr import WsprMonitor, grid_ll, km_between
 from .cw import CwMonitor
@@ -670,8 +670,8 @@ def _session_info(base: Path, session: Optional[str]):
 
 
 def _session_transmissions(base: Path, session: Optional[str], after: int):
-    """Transmissions in order (index = position); later transcripts (transcripts.jsonl) win."""
-    return sessions.transmissions(_session_dir(base, session))[max(after + 1, 0):]
+    """Transmissions logged after number `after`, in time order; later transcripts (transcripts.jsonl) win."""
+    return sessions.since(_session_dir(base, session), after)
 
 
 def _session_clip(base: Path, session: str, name: str):
@@ -780,6 +780,21 @@ async def uhf_info(session: Optional[str] = None):
 @app.get("/api/uhf/transmissions")
 async def uhf_transmissions(session: Optional[str] = None, after: int = -1):
     return _session_transmissions(UHF_DIR, session, after)
+
+
+_UHF_PLACES: Dict[str, tuple] = {}        # session -> (clips already read, places found)
+
+
+@app.get("/api/uhf/places")
+async def uhf_places(session: Optional[str] = None):
+    """Highway junctions and towns named in a session's UHF calls, for the page's map (sdrapp/incidents.py)."""
+    d = _session_dir(UHF_DIR, session)
+    done, found = _UHF_PLACES.get(d.name, (frozenset(), []))
+    new = [r for r in sessions.transmissions(d) if r["clip"] not in done]
+    if new:
+        found = found + await asyncio.to_thread(places, new, S.jx)
+        _UHF_PLACES[d.name] = (done | {r["clip"] for r in new}, found)
+    return {"session": d.name, "places": found}
 
 
 @app.get("/api/uhf/clip/{session}/{name}")

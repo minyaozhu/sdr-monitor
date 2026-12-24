@@ -3079,6 +3079,21 @@ def test_waterfall_rows_wait_for_late_audio_instead_of_leaving_a_gap():
     assert np.diff(t).max() < 1.01 * fall.hop                # ... and none of it was skipped
 
 
+def test_a_polling_page_gets_every_transmission(tmp_path):
+    """A long call is logged after shorter ones that began later: the page must still get it, once."""
+    from sdrapp import sessions
+    tx, seen, after = tmp_path / "transmissions.jsonl", [], -1
+    for wav, t0 in (("a", 10), ("b", 14), ("long", 3), ("c", 20), ("d", 12)):
+        with open(tx, "a") as f:
+            f.write(_json.dumps({"wav": wav + ".wav", "t0": t0}) + "\n")
+        new = sessions.since(tmp_path, after)
+        seen += [r["clip"] for r in new]
+        after = max([after] + [r["i"] for r in new])
+    assert seen == ["a.wav", "b.wav", "long.wav", "c.wav", "d.wav"]
+    assert sessions.since(tmp_path, after) == []
+    assert [r["clip"] for r in sessions.since(tmp_path, -1)] == ["long.wav", "a.wav", "d.wav", "b.wav", "c.wav"]
+
+
 # ---------------------------------------------------------------- session files read once (sdrapp/sessions.py)
 def test_session_files_are_read_once_then_only_what_is_appended(tmp_path):
     from sdrapp import sessions
@@ -3090,7 +3105,7 @@ def test_session_files_are_read_once_then_only_what_is_appended(tmp_path):
     with open(tx, "a") as f:
         f.write(', "text": "two"}\n')
     got = sessions.transmissions(d)
-    assert [(r["i"], r["clip"], r["text"]) for r in got] == [(0, "b.wav", "two"), (1, "a.wav", "one")]
+    assert [(r["i"], r["clip"], r["text"]) for r in got] == [(1, "b.wav", "two"), (0, "a.wav", "one")]   # i: as logged
     assert sessions.transmissions(d) is got                                   # unchanged files: kept
     (d / "transcripts.jsonl").write_text(_json.dumps({"wav": "a.wav", "t0": 2, "text": "ONE"}) + "\n")
     assert [r["text"] for r in sessions.transmissions(d)] == ["two", "ONE"]   # a later transcript wins

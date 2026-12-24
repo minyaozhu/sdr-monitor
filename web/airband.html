@@ -43,7 +43,7 @@ h1{font:700 clamp(34px,5vw,54px)/1 "Barlow Condensed","Arial Narrow",sans-serif;
 .sub{color:var(--muted);max-width:70ch;margin:0}
 .facts{display:flex;flex-wrap:wrap;gap:8px 22px;margin-top:6px;font:500 14px/1.3 "IBM Plex Mono",ui-monospace,monospace;color:var(--ink)}
 .facts span b{font-weight:500;color:var(--muted);margin-right:6px}
-.main{display:grid;grid-template-columns:minmax(0,1.7fr) minmax(0,1fr);gap:18px;align-items:start}
+.main{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,1fr);gap:18px;align-items:start}
 @media (max-width:860px){.main{grid-template-columns:1fr}}
 .panel{background:var(--panel);border:1px solid var(--line);border-radius:6px;box-shadow:var(--shadow)}
 .map{padding:10px}
@@ -63,7 +63,7 @@ h1{font:700 clamp(34px,5vw,54px)/1 "Barlow Condensed","Arial Narrow",sans-serif;
 .raw{font:400 14px/1.45 "IBM Plex Mono",monospace;background:var(--bg);border-left:3px solid var(--line);padding:10px 12px;margin:0;overflow-wrap:anywhere}
 .meaning{margin:0;font-size:16px}
 .meta{font:400 13px "IBM Plex Mono",monospace;color:var(--muted);margin:0}
-.flights{display:grid;gap:4px;margin:4px 0 0;padding:0;list-style:none;font-size:14px}
+.flights{overflow-y:auto;overscroll-behavior:contain;display:grid;gap:4px;margin:4px 0 0;padding:0;list-style:none;font-size:14px}
 .flights li{display:flex;justify-content:space-between;gap:10px;border-top:1px solid var(--line);padding-top:5px}
 .flights li span:last-child{color:var(--muted);text-align:right}
 .controls{display:flex;flex-wrap:wrap;align-items:center;gap:12px 16px;padding:12px 16px}
@@ -73,8 +73,9 @@ button:focus-visible,input:focus-visible{outline:2px solid var(--magenta);outlin
 #clock{font:500 18px "IBM Plex Mono",monospace;font-variant-numeric:tabular-nums;min-width:8ch}
 .legend{display:flex;flex-wrap:wrap;gap:6px 14px;font:600 13px "Barlow Condensed",sans-serif;letter-spacing:.06em;text-transform:uppercase;color:var(--muted)}
 .legend i{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:6px;vertical-align:-1px}
-.tl{padding:8px 0 4px}
-.tlscroll{overflow-x:auto}
+.tl{margin-top:8px;padding-bottom:4px}
+.tlscroll{overflow:auto;overscroll-behavior:contain}
+.tl #tlAxis{position:sticky;top:0;z-index:1;background:var(--panel)}
 .tl svg{display:block;min-width:760px;width:100%;height:auto}
 .lane{font:600 13px "Barlow Condensed",sans-serif;letter-spacing:.05em;fill:var(--ink)}
 .lanesub{font:400 11px "IBM Plex Mono",monospace;fill:var(--muted)}
@@ -94,24 +95,47 @@ button:focus-visible,input:focus-visible{outline:2px solid var(--magenta);outlin
 .live i{width:9px;height:9px;border-radius:50%;background:currentColor;display:inline-block;animation:pulse 1.4s infinite}
 .live.off{color:var(--muted)} .live.off i{animation:none}
 @keyframes pulse{50%{opacity:.25}}
-.chans{display:flex;flex-wrap:wrap;gap:6px;margin:2px 0 0;padding:0;list-style:none}
-.chans li{font:500 12px/1 "IBM Plex Mono",monospace;border:1px solid var(--line);border-radius:3px;padding:5px 7px;cursor:pointer;color:var(--muted)}
+.chanhead{display:flex;justify-content:space-between;gap:10px;font:500 12px/1.2 "IBM Plex Mono",monospace;color:var(--muted);margin-top:2px}
+.chanhead b{font-weight:600;color:var(--magenta)}
+/* two lists side by side, read down the first and then the second (--rows is set by the page) */
+.chans{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));grid-template-rows:repeat(var(--rows,1),auto);grid-auto-flow:column;column-gap:14px;
+  max-height:264px;overflow-y:auto;overscroll-behavior:contain;margin:0;padding:0 6px 0 0;list-style:none;border-block:1px solid var(--line)}
+.chans li{display:grid;grid-template-columns:8px 8ch minmax(0,1fr) auto;align-items:center;gap:7px;min-width:0;box-sizing:border-box;height:26px;padding:0 6px 0 4px;
+  border-bottom:1px solid var(--line);font:500 12px/1 "IBM Plex Mono",monospace;color:var(--muted);cursor:pointer}
+.chans li:hover{background:var(--bg)}
+.chans li:focus-visible{outline:2px solid var(--magenta);outline-offset:-2px}
+.chans li i{width:7px;height:7px;border-radius:50%;background:var(--line)}
 .chans li b{font-weight:500;color:var(--ink)}
-.chans li.on{border-color:var(--magenta);color:var(--magenta);box-shadow:0 0 0 1px var(--magenta) inset}
-.chans li.sel{background:var(--bg)}
+.chans li span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;line-height:1.3}
+.chans li.on i{background:var(--magenta)}
+.chans li.on b,.chans li.on span{color:var(--magenta)}
+.chans li.sel{background:var(--bg);box-shadow:inset 3px 0 0 var(--magenta)}
+.chans li.none{grid-column:1 / -1;display:block;height:auto;padding:8px 4px;border:0;cursor:default}
 .player{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px}
 .player select{font:500 13px "IBM Plex Mono",monospace;background:var(--panel);color:var(--ink);border:1px solid var(--line);border-radius:4px;padding:7px 8px}
 .player input[type=range]{width:110px;accent-color:var(--magenta)}
 button.on{background:var(--magenta)}
 .clipbtn{min-width:0;padding:6px 10px;font-size:12px}
 .atc{font:400 13px/1.45 "IBM Plex Mono",monospace;color:var(--muted);margin:0}
+/* the selected transmission, kept short: title, time and channel on one line, long text scrolls */
+.txsel{display:grid;grid-template-columns:minmax(0,1fr);gap:4px;margin-top:4px}
+.txsel .dhead,.txfoot{display:flex;flex-wrap:wrap;align-items:center;gap:4px 10px}
+.txsel h2{margin-right:4px}
+.txsel .dtime{font-size:15px} .txsel .dflight{font-size:17px}
+.txsel .chip{font-size:11px;padding:3px 6px}
+.txsel .clipbtn{padding:4px 9px;margin-left:auto}
+.txsel .raw{font-size:13px;line-height:1.4;padding:4px 10px;max-height:calc(2.8em + 8px);overflow-y:auto}
+.txsel .atc{font-size:12px;line-height:1.35;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:pointer}
+.txsel .atc.open{white-space:normal}
+.txsel .meta{font-size:12px;line-height:1.35;flex:1 1 0;min-width:240px;max-height:2.7em;overflow-y:auto}
+.txsel p:empty{display:none}
 .log{max-height:340px;overflow:auto;margin:0;padding:0;list-style:none;font:400 13px/1.45 "IBM Plex Mono",monospace}
 .log li{display:grid;grid-template-columns:22px 8ch 8ch 1fr;gap:10px;align-items:start;border-top:1px solid var(--line);padding:4px 2px;cursor:pointer}
 .log li:hover{background:var(--bg)} .log li .f{color:var(--muted)} .log li.sel{background:var(--bg)}
 .log li .t{color:var(--muted)}
 .planes-tag{font:600 12px "IBM Plex Mono",monospace;fill:var(--ink);paint-order:stroke;stroke:var(--land);stroke-width:3px}
 #onair circle{fill:none;stroke:var(--magenta);stroke-width:2}
-#map{height:676px;border-radius:4px;background:var(--water)}
+#map{height:575px;border-radius:4px;background:var(--water)}
 @media (prefers-color-scheme: dark){:root:not([data-theme="light"]) #map .leaflet-tile-pane{filter:invert(1) hue-rotate(180deg) brightness(.85) contrast(.9)}}
 :root[data-theme="dark"] #map .leaflet-tile-pane{filter:invert(1) hue-rotate(180deg) brightness(.85) contrast(.9)}
 .leaflet-container{font:500 12px "IBM Plex Mono",monospace;background:var(--water)}
@@ -179,17 +203,17 @@ button.on{background:var(--magenta)}
         <span id="now" class="lanesub"></span>
         <label class="lanesub" style="display:inline-flex;gap:6px;align-items:center">vol <input id="vol" type="range" min="0" max="3" step="0.05" value="1"></label>
       </div>
-      <ul class="chans" id="chans"></ul>
-      <h2 style="margin-top:6px">Selected transmission</h2>
-      <div class="dhead"><span class="dtime" id="dTime">–</span><span class="dflight" id="dFlight">–</span><span class="chip" id="dPhase">–</span></div>
-      <p class="raw" id="dRaw">Waiting for the first transmission…</p>
-      <p class="atc" id="dAtc"></p>
-      <p class="meta" id="dMeta"></p>
-      <div><button id="clip" class="clipbtn" type="button" disabled>Play clip</button>
-        <button id="ignoreF" class="clipbtn" type="button" disabled title="Stop recording and transcribing this frequency (e.g. a carrier that keys up with no voice)">Ignore this frequency</button></div>
-      <p class="meta" id="ignored"></p>
+      <div class="chanhead" id="chanHead"></div>
+      <ul class="chans" id="chans" aria-label="Channels: click one to listen"></ul>
+      <div class="txsel">
+        <div class="dhead"><h2>Selected transmission</h2><span class="dtime" id="dTime">–</span><span class="dflight" id="dFlight">–</span><span class="chip" id="dPhase">–</span><button id="clip" class="clipbtn" type="button" disabled>Play clip</button></div>
+        <p class="raw" id="dRaw">Waiting for the first transmission…</p>
+        <p class="atc" id="dAtc" title="Click to show all of it" onclick="this.classList.toggle('open')"></p>
+        <div class="txfoot"><p class="meta" id="dMeta"></p><button id="ignoreF" class="clipbtn" type="button" disabled title="Stop recording and transcribing this frequency (e.g. a carrier that keys up with no voice)">Ignore this frequency</button></div>
+        <p class="meta" id="ignored"></p>
+      </div>
       <h2 style="margin-top:6px">Arrival line</h2>
-      <ul class="flights" id="flightList"></ul>
+      <ul class="flights" id="flightList" tabindex="0" aria-label="Flights heard in the last 20 minutes, latest first"></ul>
     </div>
   </div>
 
@@ -200,7 +224,7 @@ button.on{background:var(--magenta)}
       <span id="clock">–</span>
       <div class="legend" id="legend"></div>
     </div>
-    <div class="tl tlscroll"><svg id="timeline" role="img" aria-label="Timeline of transmissions by flight"></svg></div>
+    <div class="tl tlscroll" id="tlBox" tabindex="0"><svg id="tlAxis" aria-hidden="true"></svg><svg id="timeline" role="img" aria-label="Timeline of transmissions by flight"></svg></div>
   </div>
 
   <div class="panel" style="padding:14px 18px;display:grid;gap:8px">
@@ -219,7 +243,7 @@ button.on{background:var(--magenta)}
 <script src="clips.js?v=2"></script>
 <script src="statsreset.js?v=3" data-page="airband"></script>
 <script src="/api/region.js"></script>
-<script src="airband.js?v=30"></script>
+<script src="airband.js?v=35"></script>
 <script src="focus.js?v=3" data-focus="air" data-what="the airband (118–137 MHz)"></script>
 <script src="spectheme.js?v=3"></script>
 <script src="minispec.js?v=15"></script>

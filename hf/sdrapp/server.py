@@ -670,8 +670,8 @@ def _session_info(base: Path, session: Optional[str]):
 
 
 def _session_transmissions(base: Path, session: Optional[str], after: int):
-    """Transmissions in order (index = position); later transcripts (transcripts.jsonl) win."""
-    return sessions.transmissions(_session_dir(base, session))[max(after + 1, 0):]
+    """Transmissions logged after number `after`, in time order; later transcripts (transcripts.jsonl) win."""
+    return sessions.since(_session_dir(base, session), after)
 
 
 def _session_clip(base: Path, session: str, name: str):

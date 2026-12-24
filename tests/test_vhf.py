@@ -11,7 +11,7 @@ from types import SimpleNamespace as NS
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "vhf"))
-from sdrapp import dmr, jobs, panels, sessions, tv  # noqa: E402
+from sdrapp import dmr, incidents, jobs, panels, sessions, tv  # noqa: E402
 
 
 class Survey(unittest.TestCase):
@@ -80,6 +80,13 @@ class TvNames(unittest.TestCase):
             t._remember([{"program": 3, "name": "KABC-DT", "major": 7, "minor": 1, "kind": "tv"}])
             again = tv.Tv(None, None, Path(d), lambda: None, lambda f: None)
             self.assertEqual(again.info()["names"], {"36": [{"major": 7, "minor": 1, "name": "KABC-DT"}]})
+
+
+class Places(unittest.TestCase):
+    def test_uhf_calls_are_placed_by_what_they_name(self):
+        rec = {"clip": "a.wav", "t0": 5.0, "freq_hz": 452e6, "kind": "voice", "text": "Bus 12 is heading over to Fremont."}
+        got = incidents.places([rec, {**rec, "clip": "b.wav", "text": "Copy, on my way."}, {**rec, "clip": "c.wav", "kind": "digital"}], None)
+        self.assertEqual([(p["clip"], p["kind"], p["label"]) for p in got], [("a.wav", "city", "Fremont")])
 
 
 class Dmr(unittest.TestCase):

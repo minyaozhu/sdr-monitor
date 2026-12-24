@@ -97,12 +97,11 @@ function derive() {
   for (const r of S.recs) {
     if (r.cs && r.cs.id === r.cs.num && named.has(r.cs.num)) r.cs = named.get(r.cs.num);
     r.f = r.cs ? r.cs.id : '?';
-    if (!flights.has(r.f)) flights.set(r.f, {id: r.f, name: r.cs ? r.cs.name : 'Unattributed', first: r.t0, n: 0, freqs: new Set()});
+    if (!flights.has(r.f)) flights.set(r.f, {id: r.f, name: r.cs ? r.cs.name : 'Unattributed', first: r.t0, last: r.t0, n: 0, freqs: new Set()});
     const f = flights.get(r.f);
-    f.n++; f.freqs.add(r.freq_hz);
+    f.n++; f.last = r.t0; f.freqs.add(r.freq_hz);
   }
-  const list = [...flights.values()].filter((f) => f.id !== '?').sort((a, b) => a.first - b.first);
-  if (flights.has('?')) list.push(flights.get('?'));
+  const list = [...flights.values()].sort((a, b) => b.last - a.last);     // the latest heard on top
   S.flights = list;
   S.fIndex = new Map(list.map((f, i) => [f.id, i]));
   drawCounts();
@@ -121,7 +120,8 @@ if (window.statsReset) statsReset.onChange(() => {
 });
 
 // ------------------------------------------------------------------ timeline
-const tl = $('timeline');
+const tl = $('timeline'), axis = $('tlAxis');
+const TL_ROWS = 20, LIST_ROWS = 10;        // shown at once; the rest by scrolling
 const LEFT = 150, RIGHT = 20, LANE = 32, TOP = 26, W = 1000;
 function range() {
   const now = Date.now() / 1000;
@@ -132,19 +132,22 @@ function range() {
 function drawTimeline() {
   const [T0, T1] = range();
   const H = TOP + Math.max(1, S.flights.length) * LANE + 10;
-  tl.setAttribute('viewBox', `0 0 ${W} ${H}`);
-  tl.innerHTML = '';
+  axis.setAttribute('viewBox', `0 0 ${W} ${TOP}`);          // the time scale stays put above the scrolling rows
+  tl.setAttribute('viewBox', `0 ${TOP} ${W} ${H - TOP}`);
+  axis.innerHTML = tl.innerHTML = '';
+  const px = axis.getBoundingClientRect().width / W;
+  $('tlBox').style.maxHeight = px && S.flights.length > TL_ROWS ? `${Math.round((TOP + TL_ROWS * LANE) * px) + 4}px` : '';
   const x = (s) => LEFT + (s - T0) / (T1 - T0) * (W - LEFT - RIGHT);
   const stepMin = [1, 2, 5, 10, 15, 30, 60].find((m) => (T1 - T0) / 60 / m <= 14) || 60;
   for (let s = Math.ceil(T0 / 60 / stepMin) * stepMin * 60; s <= T1; s += stepMin * 60) {
     el('line', {x1: x(s), x2: x(s), y1: TOP - 6, y2: H - 6, stroke: 'var(--line)', 'stroke-width': 1}, tl);
-    el('text', {x: x(s), y: 14, class: 'tick', 'text-anchor': 'middle'}, tl).textContent = hms(s).slice(0, 5);
+    el('text', {x: x(s), y: 14, class: 'tick', 'text-anchor': 'middle'}, axis).textContent = hms(s).slice(0, 5);
   }
   S.flights.forEach((f, li) => {
     const y = TOP + li * LANE + LANE / 2;
     el('line', {x1: LEFT, x2: W - RIGHT, y1: y, y2: y, stroke: 'var(--line)', 'stroke-width': 1, 'stroke-dasharray': '2 3'}, tl);
     el('text', {x: 12, y: y - 2, class: 'lane'}, tl).textContent = f.name;
-    el('text', {x: 12, y: y + 12, class: 'lanesub'}, tl).textContent = `${f.n} calls · ${[...f.freqs].map(mhz).join(' ')}`;
+    el('text', {x: 12, y: y + 12, class: 'lanesub'}, tl).textContent = `${f.n} calls · ${f.freqs.size > 2 ? f.freqs.size + ' channels' : [...f.freqs].map(mhz).join(' ')}`;
   });
   for (const r of S.recs) {
     const li = S.fIndex.get(r.f);
@@ -468,7 +471,7 @@ function select(r, moveTime) {
   $('dPhase').textContent = PH[r.ph].label; $('dPhase').style.color = `var(${PH[r.ph].c})`;
   $('dRaw').textContent = r.text ? `“${r.text}”` : '(no speech recognised)';
   $('dAtc').textContent = r.text_atc && r.text_atc !== r.text ? `with ATC hint: “${r.text_atc}”` : '';
-  $('dMeta').textContent = `${mhz(r.freq_hz)} MHz${freqInfo(r.freq_hz) ? ' (' + freqInfo(r.freq_hz).label + ')' : ''} · ${(r.t1 - r.t0).toFixed(1)} s · carrier +${r.peak_db} dB over the floor`;
+  $('dMeta').textContent = `${mhz(r.freq_hz)} MHz${freqInfo(r.freq_hz) ? ' (' + freqInfo(r.freq_hz).label + ')' : ''} · ${(r.t1 - r.t0).toFixed(1)} s · +${r.peak_db} dB over the floor`;
   const real = r.f ? adsbFor(r.f) : null, st = real ? acAt(real, r.t0) : null;
   if (st) $('dMeta').textContent += `\nADS-B (${real.a.only_here ? 'this receiver' : 'adsb.fi'}): ${acLine(real, st)}${real.a.heard_here ? '; ' + heardLine(real.a) : ''}`;
   $('dMeta').style.whiteSpace = 'pre-line';
@@ -527,6 +530,8 @@ pollIgnored(); setInterval(pollIgnored, 15000);
 function render() {
   if (S.follow && S.live) S.cursor = Date.now() / 1000;
   drawTimeline(); drawMap(); drawAircraft();
+  const li = $('flightList').children;
+  $('flightList').style.maxHeight = li.length > LIST_ROWS ? `${li[LIST_ROWS].offsetTop - li[0].offsetTop}px` : '';
 }
 
 // ------------------------------------------------------------------ channels + live audio
@@ -640,10 +645,21 @@ function drawChans() {
   if (!$('chan').value) $('chan').value = 'follow';
   const cur = freqOf(audio.ssrc);
   $('now').textContent = audio.on && cur ? `playing ${mhz(+cur)}${keyed[cur] != null ? ' · on air' : ''}` : '';
-  $('chans').innerHTML = freqs.map((f) => `<li data-f="${f}" class="${keyed[f] != null ? 'on' : ''} ${ch[f] === audio.ssrc && audio.on ? 'sel' : ''}"
-      title="${keyed[f] != null ? 'on the air now' : 'quiet'}"><b>${mhz(+f)}</b>${freqInfo(+f) ? ' ' + esc(freqInfo(+f).label) : ''} · ${counts[f] || 0}${keyed[f] != null ? ' · ON AIR' : ''}</li>`).join('')
-    || '<li>no channels yet</li>';
+  chanRows(freqs.map((f) => `<li data-f="${f}" tabindex="0" class="${keyed[f] != null ? 'on' : ''} ${ch[f] === audio.ssrc && audio.on ? 'sel' : ''}"
+      title="${esc(`${mhz(+f)} ${freqInfo(+f) ? freqInfo(+f).label : ''}`)} · ${counts[f] || 0} transmissions${keyed[f] != null ? ' · on the air now' : ''}"><i></i><b>${mhz(+f)}</b><span>${esc(freqInfo(+f) ? freqInfo(+f).label : '')}</span>${counts[f] || 0}</li>`),
+    freqs.filter((f) => keyed[f] != null).length, 'no channels yet');
 }
+// The channels as two lists side by side; written only when something changed, so a click or a scroll isn't lost
+function chanRows(rows, onAir, none) {
+  const html = rows.join('') || `<li class="none">${none}</li>`, ul = $('chans');
+  $('chanHead').innerHTML = rows.length ? `<span>${rows.length} channel${rows.length > 1 ? 's' : ''} · click one to listen</span>${onAir ? `<b>${onAir} on the air</b>` : ''}` : '';
+  if (ul.dataset.html === html) return;
+  const at = document.activeElement?.closest?.('#chans li')?.dataset.f;
+  ul.style.setProperty('--rows', Math.max(1, Math.ceil(rows.length / 2)));
+  ul.innerHTML = html; ul.dataset.html = html;
+  if (at) ul.querySelector(`li[data-f="${at}"]`)?.focus({preventScroll: true});
+}
+$('chans').addEventListener('keydown', (e) => { if ((e.key === 'Enter' || e.key === ' ') && e.target.dataset.f) { e.preventDefault(); e.target.click(); } });
 $('chans').addEventListener('click', (e) => {
   const li = e.target.closest('li[data-f]'); if (!li) return;
   $('chan').value = li.dataset.f;
@@ -676,8 +692,8 @@ async function poll(full) {
     }
     const add = await api(`/api/airband/transmissions?session=${S.session}&after=${S.after}`);
     if (add.length || full) {
-      S.raw.push(...add);
-      S.after = S.raw.length ? S.raw[S.raw.length - 1].i : -1;
+      S.raw = [...S.raw, ...add.filter((r) => r.i > S.after)].sort((a, b) => a.t0 - b.t0);      // a long call arrives after shorter ones that began later
+      S.after = add.reduce((m, r) => Math.max(m, r.i), S.after);
       S.recs = shown(S.raw);
       derive(); drawLog();
       if (S.follow && add.length) select(add[add.length - 1]);
