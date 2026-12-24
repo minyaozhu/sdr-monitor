@@ -190,7 +190,7 @@ async def lifespan(app):
 
 
 app = FastAPI(title="sdrapp", lifespan=lifespan)
-app.add_middleware(AuthMiddleware, auth=Auth(CONFIG.data_dir / "auth.json"))   # remote (proxied) requests need a login
+app.add_middleware(AuthMiddleware, auth=Auth(CONFIG.data_dir.parent / "hf" / "auth.json"))   # remote (proxied) requests need a login: hf/'s
 
 
 @app.middleware("http")

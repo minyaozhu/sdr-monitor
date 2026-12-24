@@ -14,6 +14,7 @@ from aiohttp import WSMsgType, web
 from yarl import URL
 
 from . import proxy
+from .login import Gate
 from .radios import B210, GAIN, HF_MODES, RX888, VHF_MODES, VHF_RANGE, Refused
 from .services import DATA, Services
 from .wire import Client
@@ -22,18 +23,17 @@ log = logging.getLogger(__name__)
 WEB = Path(__file__).resolve().parent.parent / "web"
 B, R = web.AppKey("b210", B210), web.AppKey("rx888", RX888)
 SOCKETS = web.AppKey("sockets", set)
+GATE = web.AppKey("gate", Gate)
 routes = web.RouteTableDef()
 
 
 @web.middleware
-async def local_only(request, handler):
-    """Only pages served from here may use the radios: refuse other sites' scripts and rebound host names.
+async def gate(request, handler):
+    """Only pages served from here may use the radios, and from another device only after signing in (login.py).
     Errors go back the way the page reads them, {"detail": ...}."""
-    host = request.headers.get("Host", "")
-    if host.rsplit(":", 1)[0] not in ("127.0.0.1", "localhost"):
-        raise web.HTTPForbidden(text="Open this page at http://127.0.0.1")
-    if request.headers.get("Origin", f"http://{host}") != f"http://{host}":
-        raise web.HTTPForbidden(text="Requests from other sites are refused.")
+    answer = request.app[GATE].check(request)
+    if answer is not None:
+        return await answer if asyncio.iscoroutine(answer) else answer
     try:
         r = await handler(request)
     except Refused as e:
@@ -253,9 +253,10 @@ async def page(request):
     return web.FileResponse(WEB / "index.html")
 
 
-def make_app(b210=None, rx888=None, services=None):
-    app = web.Application(middlewares=[local_only])
+def make_app(b210=None, rx888=None, services=None, gate_=None):
+    app = web.Application(middlewares=[gate])
     services = services or Services()
+    app[GATE] = gate_ or Gate()
     app[B], app[R], app[SOCKETS] = b210 or B210(backend=services.vhf), rx888 or RX888(backend=services.hf), weakref.WeakSet()
     app.on_shutdown.append(close_sockets)
 

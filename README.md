@@ -29,6 +29,18 @@ That is the tuning range. What you can hear in it depends on the antenna: no sin
 ./run.sh                            # then open http://127.0.0.1:8091. Ctrl-C stops both radios
 ```
 
+From your other devices, over [Tailscale](https://tailscale.com) (its HTTPS must be on for your account):
+
+```bash
+(cd hf && ../.venv/bin/python -m sdrapp.auth set-password)            # once; one password for both radios
+tailscale serve --bg 8091                                             # your own devices only, not the internet
+```
+
+Then open the address it prints and sign in; it lasts 30 days on each device, or until you open `/logout` there. On this
+Mac no password is asked. To open it in any browser, without Tailscale on that device, use `tailscale funnel --bg 8091`
+instead: the sign-in page is then on the public internet, so use a strong password. `tailscale funnel --https=443 off`
+ends either. The sign-in is checked in `sdrmon/login.py`, and again by each sdrapp.
+
 Only one program can use a radio. If another one has the RX888, HF waits here until that program is stopped.
 
 Ranges below 64 MHz use the RX888, everything above it the B210, and both work at the same time:

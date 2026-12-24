@@ -2,12 +2,14 @@
 """No radio needed: .venv/bin/python -m unittest discover tests"""
 import asyncio
 import re
+import tempfile
 import unittest
 from pathlib import Path
 
 from aiohttp import web
 from aiohttp.test_utils import TestClient, TestServer
 
+from sdrmon.login import Gate
 from sdrmon.radios import B210, RX888
 from sdrmon.server import make_app
 
@@ -32,9 +34,9 @@ class NoServices:
         pass
 
 
-def monitor(rx, b):
+def monitor(rx, b, gate=None):
     s = NoServices()
-    return TestClient(TestServer(make_app(B210(b, s.vhf), RX888(rx, s.hf), s)))
+    return TestClient(TestServer(make_app(B210(b, s.vhf), RX888(rx, s.hf), s, gate or Gate())))
 
 
 class NoRadios(unittest.IsolatedAsyncioTestCase):
@@ -65,7 +67,8 @@ class NoRadios(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await self.c.patch("/both/api/channels/12345", json={"freq_hz": 1e6})).status, 404)   # not ours
 
     async def test_other_sites_are_refused(self):
-        self.assertEqual((await self.c.get("/", headers={"Host": "evil.example"})).status, 403)
+        r = await self.c.get("/", headers={"Host": "evil.example"}, allow_redirects=False)
+        self.assertEqual((r.status, r.headers["Location"]), (303, "/login?next=%2F"))
         self.assertEqual((await self.c.get("/both/ws/panels", headers={"Origin": "http://evil.example"})).status, 403)
 
 
@@ -153,9 +156,9 @@ class Routing(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(ws.close_code, 4404)
 
     async def test_a_call_arrives_unchanged_and_streams(self):
-        await self.c.post("/api/echo/a%2Fb?x=1%202", data=b"{}", headers={"X-Forwarded-For": "9.9.9.9"})
+        await self.c.post("/api/echo/a%2Fb?x=1%202", data=b"{}", headers={"X-Test": "9.9.9.9"})
         _, path, headers, body = next(x for x in self.seen if "echo" in x[1])
-        self.assertEqual((path, body, headers["X-Forwarded-For"]), ("/api/echo/a%2Fb?x=1%202", b"{}", "9.9.9.9"))
+        self.assertEqual((path, body, headers["X-Test"]), ("/api/echo/a%2Fb?x=1%202", b"{}", "9.9.9.9"))
         r = await self.c.post("/api/stream")
         self.assertEqual(await asyncio.wait_for(r.content.readline(), 2), b"one\n")
         self.go.set()
@@ -164,6 +167,79 @@ class Routing(unittest.IsolatedAsyncioTestCase):
     async def test_other_sites_cannot_reach_either(self):
         r = await self.c.post("/api/echo/x", headers={"Origin": "http://evil.example"})
         self.assertEqual((r.status, [x for x in self.seen if "echo" in x[1]]), (403, []))
+
+
+class FromElsewhere(Routing):
+    """Another device, through tailscale serve on this Mac."""
+    NAME = "my-mac.tail1234.ts.net"
+    VIA = {"Host": NAME, "X-Forwarded-For": "100.64.0.9", "X-Forwarded-Proto": "https"}
+
+    async def asyncSetUp(self):
+        self.seen, self.go = [], asyncio.Event()
+        d = tempfile.TemporaryDirectory()
+        self.addCleanup(d.cleanup)
+        self.gate = Gate(Path(d.name) / "auth.json")
+        self.c = monitor(await self.stand_in("rx888", 1), await self.stand_in("b210", 2), self.gate)
+        await self.c.start_server()
+
+    async def ask(self, path, method="GET", cookie=None, **headers):
+        h = self.VIA | {k.replace("_", "-"): v for k, v in headers.items()} | ({"Cookie": cookie} if cookie else {})
+        return await self.c.request(method, path, headers=h, allow_redirects=False)
+
+    async def sign_in(self, password, go="/"):
+        r = await self.c.post("/login", data={"password": password, "next": go}, allow_redirects=False,
+                              headers=self.VIA | {"Origin": f"https://{self.NAME}"})
+        return r, r.headers.get("Set-Cookie", "").split(";")[0]
+
+    async def test_nothing_without_the_password(self):
+        async def refused(**kw):
+            for path, status in (("/", 303), ("/tv.html", 303), ("/both/index.html", 303), ("/survey.js", 303), ("/api/tv", 401),
+                                 ("/api/voice/focus", 401), ("/both/api/info", 401), ("/ws/audio/1", 401), ("/both/ws/panels", 401)):
+                self.assertEqual((await self.ask(path, **kw)).status, status, path)
+            self.assertEqual((await self.ask("/api/tv/start", "POST", **kw)).status, 401)
+        await refused()                                                       # no password set yet
+        self.assertEqual((await self.sign_in(""))[0].status, 200)
+        self.gate.auth.set_password("correct horse")
+        await refused()
+        await refused(cookie="sdrapp_session=99999999999.00")
+        r, cookie = await self.sign_in("wrong horse")
+        self.assertEqual((r.status, cookie), (200, ""))
+        self.assertEqual([x for x in self.seen if "X-Forwarded-For" in x[2]], [])   # neither radio heard of it
+        self.assertEqual((await self.c.get("/api/tv", headers={"Tailscale-User-Login": "x"})).status, 401)
+
+    async def test_one_sign_in_for_both_radios(self):
+        self.gate.auth.set_password("correct horse")
+        r, cookie = await self.sign_in("correct horse", "/tv.html?x=1")
+        self.assertEqual((r.status, r.headers["Location"]), (303, "/tv.html?x=1"))
+        for part in ("Secure", "HttpOnly", "SameSite=Lax"):
+            self.assertIn(part, r.headers["Set-Cookie"])
+        self.assertEqual((await self.ask("/tv.html", cookie=cookie)).status, 200)
+        for path, name in (("/api/tv", "b210"), ("/api/ft8", "rx888")):
+            self.assertEqual((await (await self.ask(path, cookie=cookie)).json())["radio"], name)
+            self.assertIn(cookie, self.seen[-1][2]["Cookie"])                 # the sdrapps check it again
+            self.assertEqual(self.seen[-1][2]["X-Forwarded-For"], "100.64.0.9")
+        ws = await self.c.ws_connect("/ws/audio/2", headers=self.VIA | {"Cookie": cookie, "Origin": f"https://{self.NAME}"})
+        self.assertEqual(await ws.receive_str(), "b210")
+        await ws.send_bytes(b"\x02")
+        self.assertEqual(await ws.receive_bytes(), b"\x01\x02")
+        await ws.close()
+        r = await self.ask("/logout", cookie=cookie)
+        self.assertEqual((r.status, r.headers["Location"]), (303, "/login"))
+        self.assertRegex(r.headers["Set-Cookie"], r'^sdrapp_session="";.*Max-Age=0')
+        self.gate.auth.set_password("a new password")                         # signs every device out
+        self.gate.auth._mtime = None
+        self.assertEqual((await self.ask("/api/tv", cookie=cookie)).status, 401)
+
+    async def test_other_sites_get_nothing(self):
+        self.gate.auth.set_password("correct horse")
+        _, cookie = await self.sign_in("correct horse")
+        self.assertEqual((await self.c.get("/api/tv", headers={"Host": "evil.example"})).status, 401)     # a rebound name
+        self.assertEqual((await self.ask("/api/tv", cookie=cookie, Origin="https://evil.example")).status, 403)
+        for go in ("//evil.example", "/\\evil.example", "https://evil.example", "/\r\nX: y"):
+            self.assertEqual((await self.sign_in("correct horse", go))[0].headers["Location"], "/", go)
+        for _ in range(10):
+            await self.sign_in("wrong horse")
+        self.assertEqual((await self.sign_in("correct horse"))[0].status, 200)    # locked for ten minutes
 
 
 class Names(unittest.TestCase):
