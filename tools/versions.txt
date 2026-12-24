@@ -1,0 +1,3 @@
+# folder      repository                                     commit                                    patch
+ka9q-radio    https://github.com/ka9q/ka9q-radio.git         0970874d93c8de6c8b9571930ec6c945b55b562c  patches/ka9q-radio-macos.patch
+SoapyUHD      https://github.com/pothosware/SoapyUHD.git     af1c0210039258e9b5fc9279684c8d9728a931b3  patches/soapyuhd-homebrew-uhd-4.11.patch

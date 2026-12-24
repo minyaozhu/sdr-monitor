@@ -1,0 +1,24 @@
+diff --git a/SoapyUHDDevice.cpp b/SoapyUHDDevice.cpp
+index 4a7399e..12c38d0 100644
+--- a/SoapyUHDDevice.cpp
++++ b/SoapyUHDDevice.cpp
+@@ -12,7 +12,19 @@
+ #include <SoapySDR/Logger.hpp>
+ #include <uhd/version.hpp>
+ #include <uhd/device.hpp>
++#include <uhd/version.hpp>
++#if UHD_VERSION >= 4110000 && !__has_include(<uhd/utils/log_add_impl.hpp>)
++//Homebrew's UHD 4.11 ships log_add.hpp without the log_add_impl.hpp it includes; the function is in libuhd
++#include <uhd/config.hpp>
++#include <uhd/utils/log.hpp>
++#include <functional>
++#include <string>
++namespace uhd { namespace log {
++UHD_API void add_logger(const std::string &key, std::function<void(const uhd::log::detail::logging_info &)> logger_fn);
++}}
++#else
+ #include <uhd/utils/log_add.hpp>
++#endif
+ #include <uhd/usrp/multi_usrp.hpp>
+ #include <uhd/property_tree.hpp>
+ #include <uhd/version.hpp>

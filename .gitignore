@@ -1,0 +1,10 @@
+.venv/
+__pycache__/
+*.pyc
+.DS_Store
+# fetched and built by setup.sh
+tools/*/
+firmware/uhd-images/
+# generated at run time
+radiod/state/
+data/
