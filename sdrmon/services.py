@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Each radio has a backend, from rx888-radio: an rxapp, which starts the radio's radiod, and a voice session. The
+"""Each radio has a backend, from rx888-radio: an sdrapp, which starts the radio's radiod, and a voice session. The
 RX888's (hf/, port 8093) has everything below 64 MHz; the B210's (vhf/, port 8092) everything above. This starts them,
 starts them again if they stop, and stops them, and radiod, with the monitor. Their recordings are in data/hf/ and
 data/vhf/."""
@@ -32,7 +32,7 @@ async def _pids(pattern):
 
 
 class Backend:
-    """One radio's rxapp and voice session."""
+    """One radio's sdrapp and voice session."""
 
     def __init__(self, name, folder, port, radiod, voice):
         self.name, self.folder, self.port, self.radiod, self.voice = name, folder, port, radiod, voice
@@ -44,7 +44,7 @@ class Backend:
         self.data.mkdir(parents=True, exist_ok=True)
         self.settings()
         self.http = aiohttp.ClientSession(f"http://127.0.0.1:{self.port}", timeout=aiohttp.ClientTimeout(total=3))
-        self.tasks = [asyncio.create_task(self._keep("backend", ["-m", "rxapp"])),
+        self.tasks = [asyncio.create_task(self._keep("backend", ["-m", "sdrapp"])),
                       asyncio.create_task(self._keep("voice", ["voice_session.py", "--dwell", "300", *self.voice], self._ready))]
 
     def settings(self):

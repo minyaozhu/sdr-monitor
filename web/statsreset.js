@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // "Reset stats": a page shows and counts only what came after the reset: counts, timelines, transcripts, logs,
-// maps and galleries alike. Nothing is deleted; the reset time is kept in rxapp (POST /api/stats/reset), so every
+// maps and galleries alike. Nothing is deleted; the reset time is kept in sdrapp (POST /api/stats/reset), so every
 // browser sees the same thing, and "show all" undoes it.
 // Include before the page's script: <script src="statsreset.js" data-page="ft8"></script>. The button goes at the
 // end of the page's .facts row (or into #statsBox). The page reads statsReset.since() (unix s, 0 = no reset) and
@@ -43,13 +43,13 @@
       const r = await fetch('/api/stats/reset', {method: 'POST', headers: {'Content-Type': 'application/json'},
                                                  body: JSON.stringify({page, on})});
       if (r.ok) set((await r.json())[page]);
-    } catch (e) { /* rxapp restarting */ }
+    } catch (e) { /* sdrapp restarting */ }
     btn.disabled = false;
   }
   btn.addEventListener('click', () => post(true));
   undo.addEventListener('click', (e) => { e.preventDefault(); post(false); });
   async function refresh() {
-    try { set((await (await fetch('/api/stats/reset')).json())[page]); } catch (e) { /* rxapp restarting */ }
+    try { set((await (await fetch('/api/stats/reset')).json())[page]); } catch (e) { /* sdrapp restarting */ }
   }
   function mount() {
     const host = document.getElementById('statsBox') || document.querySelector('.facts');

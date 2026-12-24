@@ -1,26 +1,25 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Record and transcribe every voice channel in the receiver's window, across a rotation of windows.
 
-Runs next to rxapp (which must be running). Each *window* is a piece of spectrum the RX-888 can see at
-once: an 8.4 MHz slice through the VHF tuner, or a slice of the HF input (direct sampling, so no tuner;
-CHP's 39-46 MHz low band is there). The session visits the windows in turn and, in each one:
+Runs next to sdrapp (which must be running). Each *window* is a piece of spectrum the radio can see at
+once. This copy runs for the RX888, so its windows are slices of HF (direct sampling, so no tuner; CHP's 39-46 MHz low band is there). The session visits the windows in turn and, in each one:
 
   * watches radiod's spectrum of the window (a private spectrum stream; the page's view is untouched)
     for carriers keying up on the window's channel grid;
-  * gives each channel that keys up its own rxapp channel (AM for airband, FM for public safety), and
+  * gives each channel that keys up its own sdrapp channel (AM for airband, FM for public safety), and
     records its audio;
   * cuts out each transmission by its carrier, saves it as a WAV, and transcribes it on-device with
     Whisper (mlx-whisper, large-v3-turbo). Public-safety transmissions that look digital (P25, DMR) are
     logged but not transcribed;
   * drops channels whose carrier never goes away (receiver spurs, not voice), and never opens --ignore ones.
 
-Output per service: rxapp_data/airband/<stamp>/ and rxapp_data/safety/<stamp>/ (one WAV per transmission,
+Output per service: data/vhf/airband/<stamp>/ and data/vhf/safety/<stamp>/ (one WAV per transmission,
 transmissions.jsonl, status.json for the live pages). Public-safety recordings and transcripts are deleted
-after SAFETY_KEEP_DAYS. At the end the session removes its channels and puts rxapp back on its input.
+after SAFETY_KEEP_DAYS. At the end the session removes its channels and puts sdrapp back on its input.
 
     .venv/bin/python voice_session.py --windows approach:vhf:135.7,towers:vhf:120.6,lowband:hf:42.6:safety,vhfhigh:vhf:155.0:safety
     .venv/bin/python voice_session.py --windows approach:135.7 --minutes 60        # one airband window
-    .venv/bin/python voice_session.py --retranscribe rxapp_data/airband/<stamp>
+    .venv/bin/python voice_session.py --retranscribe data/vhf/airband/<stamp>
 
 Window syntax: name:band:centre_MHz[:service[:hold]], band = vhf | hf, service = air (default) | safety | marine | aprs | p25 | uhf;
 "hold" = visit this window only while the receiver is held on its service (the page's button).
@@ -49,18 +48,18 @@ from typing import Dict, List, Tuple
 import numpy as np
 from ka9q import RadiodControl
 
-from rxapp.addr import maddr
-from rxapp.config import CONFIG, RUNTIME
-from rxapp.region import REGION, centre as region_centre
-from rxapp.spectrum import LeasedSpectrumStream
-from rxapp.speech import (COMPRESSION_MAX, HALLUCINATIONS, VOICED_MIN, WHISPER, prepare,  # noqa: F401
+from sdrapp.addr import maddr
+from sdrapp.config import CONFIG, RUNTIME
+from sdrapp.region import REGION, centre as region_centre
+from sdrapp.spectrum import LeasedSpectrumStream
+from sdrapp.speech import (COMPRESSION_MAX, HALLUCINATIONS, VOICED_MIN, WHISPER, prepare,  # noqa: F401
                           transcribe, voiced_share)
 
 log = logging.getLogger("voice")
 API = f"http://{CONFIG.host}:{CONFIG.port}/api"
 
 BIN_HZ = 2050.0
-BINS = 4096                      # 8.4 MHz: the tuner's usable window (and the same slice of HF)
+BINS = 4096                      # 8.4 MHz, the slice of HF one window watches
 OPEN_DB = 12.0                   # carrier this far above the window's median floor = keyed
 HANG_SEC = 0.7                   # carrier gone this long = transmission over
 MIN_TX_SEC = 0.6
@@ -88,8 +87,8 @@ SAFETY_PROMPT = ("Police and CHP dispatch radio, San Francisco Bay Area. 10-4, 1
 @dataclass(frozen=True)
 class Profile:
     """How one kind of radio service is found, demodulated and transcribed."""
-    service: str                 # air | safety: output folder, page, rxapp channel kind
-    mode: str                    # rxapp mode
+    service: str                 # air | safety: output folder, page, sdrapp channel kind
+    mode: str                    # sdrapp mode
     grid: float                  # channel raster to look on (Hz)
     neighbours: int              # grid points either side a carrier can spill into (only the strongest counts)
     wide_min: int                # this many grid points lit with no clear peak = a wide non-voice signal
@@ -106,7 +105,7 @@ class Profile:
 
 
 # Airband AM on the region's raster: 25 kHz in the US, 8.33 kHz (25 / 3: every 25 kHz channel is on it too) in
-# Europe (rxapp/region.py). The spill and wide-signal spans stay 75 kHz whatever the raster (3 points on the
+# Europe (sdrapp/region.py). The spill and wide-signal spans stay 75 kHz whatever the raster (3 points on the
 # 25 kHz grid, 9 on the 8.33 one), so a carrier's spill is judged the same way in both.
 # Known limit of the 8.33 grid: an offset carrier on a 25 kHz channel (climax, remote transmitters +-5 / +-7.5
 # kHz off, on en-route sectors) is 0.8 kHz from the next 8.33 point, finer than the 2 kHz bins tell apart, so it
@@ -143,7 +142,7 @@ UHF_PROMPT = ("Business and industrial two-way radio, San Francisco Bay Area: se
 UHF = Profile("uhf", "nfm", 6.25e3, 2, 5, 10.0, 3e3,
               ((450.0e6, 462.53e6), (462.74e6, 467.53e6), (467.74e6, 470.0e6)), UHF_PROMPT, "UHF", True,
               min_frames=3, sideband_hz=25e3)
-# P25: the 700 MHz trunked system, decoded by dsd-fme (rxapp/p25.py); no spectrum-found voice channels either
+# P25: the 700 MHz trunked system, decoded by dsd-fme (sdrapp/p25.py); no spectrum-found voice channels either
 P25_PROMPT = ("Police, fire and EMS dispatch, San Francisco Bay Area. Engine, Medic, Truck, Battalion, unit, "
               "copy, 10-4, en route, on scene, medical aid, welfare check, cross streets, Boulevard, Avenue.")
 P25 = Profile("p25", "nfm", 25e3, 1, 3, 10.0, 0.0, (), P25_PROMPT, "P25", False, voiced_check=True)
@@ -152,7 +151,7 @@ PROFILES = {"air": AIR, "safety": SAFETY, "marine": MARINE, "aprs": APRS, "p25":
 APRS_HZ = REGION.aprs_hz      # 144.390 MHz in the US, 144.800 in Europe
 MULTIMON = Path(__file__).resolve().parent / "tools" / "multimon-ng" / "build" / "multimon-ng"
 NOAA_HZ = list(REGION.weather_hz)   # NOAA weather radio: US only
-# ADS-B: short hops of the VHF tuner to 1090 MHz in the middle of any VHF window (see AdsbHopper)
+# ADS-B (the B210's copy only): short hops of the tuner to 1090 MHz in the middle of any VHF window (see AdsbHopper)
 ADSB_HZ = 1090e6
 ADSB_TUNE_OFFSET = 1.0e6      # tune 1 MHz above, so 1090 MHz sits away from the tuner's DC spike
 ADSB_PLAN = "off"             # no hops unless --adsb-plan asks: each one takes the tuner off the window
@@ -196,7 +195,7 @@ def call(method, path, body=None, timeout=60):
 
 
 class Audio:
-    """rxapp's RTP audio for our channels: per SSRC, recent (arrival time, samples)."""
+    """sdrapp's RTP audio for our channels: per SSRC, recent (arrival time, samples)."""
 
     def __init__(self, group, keep_sec=60.0):
         self.keep = keep_sec
@@ -305,7 +304,7 @@ class Transcriber(threading.Thread):
 
 # ---- retention ---------------------------------------------------------------------------
 def prune_p25(days: float, now: float = None):
-    """P25 call recordings (rxapp_data/p25/<session>/calls/) older than `days`: the same retention as the
+    """P25 call recordings (data/vhf/p25/<session>/calls/) older than `days`: the same retention as the
     public-safety recordings."""
     cut = (now or time.time()) - days * 86400
     gone = 0
@@ -358,7 +357,7 @@ class AisReceiver:
     AIS-catcher (-r CF32 . -o 5); its JSON messages update the vessel list."""
 
     def __init__(self, out_dir: Path):
-        from rxapp.ais import Vessels
+        from sdrapp.ais import Vessels
         self.out = out_dir
         self.vessels = Vessels()
         self.proc = None
@@ -486,7 +485,7 @@ class AprsReceiver:
     multimon-ng (AFSK1200, -A); its TNC2 lines are parsed with aprslib into stations."""
 
     def __init__(self, out_dir: Path):
-        from rxapp.aprs import Stations
+        from sdrapp.aprs import Stations
         self.out = out_dir
         self.stations = Stations()
         self.packets = 0                          # decoded this run (the session's "done" line)
@@ -608,9 +607,9 @@ class AprsReceiver:
 
 
 class AdsbHopper:
-    """ADS-B from the RX-888, in hops: during a VHF window the tuner goes to 1090 MHz for a few seconds, a
-    2 MS/s IQ channel records it, and the tuner comes back. Decoding (rxapp.modes + pyModeS) runs on a thread;
-    aircraft go to adsb.json in the airband session, which rxapp merges into /api/adsb.
+    """ADS-B in hops (only in the B210's copy, vhf/): during a VHF window the tuner goes to 1090 MHz for a few seconds, a
+    2 MS/s IQ channel records it, and the tuner comes back. Decoding (sdrapp.modes + pyModeS) runs on a thread;
+    aircraft go to adsb.json in the airband session, which sdrapp merges into /api/adsb.
 
     The hops adapt to how busy voice is (plan()): the quieter the window has been over the last two minutes,
     the longer and more often they are. `points` is [(busy share, hop seconds, interval seconds)], interpolated
@@ -702,7 +701,7 @@ class AdsbHopper:
                 pass
             try:
                 call("POST", "/band", {"band": "vhf", "center_hz": home_hz})
-            except Exception as e:                   # rxapp restarting: heal() puts the tuner back
+            except Exception as e:                   # sdrapp restarting: heal() puts the tuner back
                 log.warning("ADS-B hop: tuner not returned (%s)", e)
         self.hops += 1
         if chunks and t_start:
@@ -713,7 +712,7 @@ class AdsbHopper:
 
     def _decode_loop(self):
         import pyModeS as pms
-        from rxapp import modes
+        from sdrapp import modes
         while True:
             t_start, raw = self.work.get()
             a = np.frombuffer(raw, "<f4")
@@ -810,13 +809,13 @@ class Session:
         self.stream = None
         self.spec_freq = None
         self.last_prune = 0.0
-        self.focus = None             # air | safety | marine | hf | pause | None (all windows), from rxapp
+        self.focus = None             # air | safety | marine | hf | pause | None (all windows), from sdrapp
         self.focus_checked = 0.0
         self.ais = AisReceiver(self.outs["marine"]) if "marine" in self.outs else None
         self.aprs = AprsReceiver(self.outs["aprs"]) if "aprs" in self.outs else None
-        from rxapp.p25 import P25Receiver
+        from sdrapp.p25 import P25Receiver
         self.p25 = P25Receiver(self.outs["p25"]) if "p25" in self.outs else None
-        self.weather = {}             # NOAA weather radio frequency -> rxapp channel (listen only)
+        self.weather = {}             # NOAA weather radio frequency -> sdrapp channel (listen only)
         air = self.outs.get("air") or CONFIG.data_dir / "airband" / stamp
         air.mkdir(parents=True, exist_ok=True)
         self.adsb = AdsbHopper(air, adsb_plan or None) if adsb_plan is not None else None
@@ -830,12 +829,12 @@ class Session:
         return self.windows[self.w]
 
     def transcribe_p25(self, now):
-        """Queue each finished, unencrypted P25 call for Whisper (rxapp_data/p25/<stamp>/transcripts.jsonl, by
-        clip name; rxapp's /api/p25/calls adds the text). Encrypted ones decode to noise: skipped."""
+        """Queue each finished, unencrypted P25 call for Whisper (data/vhf/p25/<stamp>/transcripts.jsonl, by
+        clip name; sdrapp's /api/p25/calls adds the text). Encrypted ones decode to noise: skipped."""
         if now - getattr(self, "_p25_scan", 0) < 2:
             return
         self._p25_scan = now
-        from rxapp.p25 import list_calls
+        from sdrapp.p25 import list_calls
         out = self.p25.out / "transcripts.jsonl"
         if not hasattr(self, "_p25_seen"):
             self._p25_seen = set()
@@ -868,7 +867,7 @@ class Session:
         self._set_window(first)                           # at start-up a failure should stop us
 
     def set_window(self, w):
-        """Move to window w. If rxapp refuses or fails (another page is moving the tuner, rxapp restarting),
+        """Move to window w. If sdrapp refuses or fails (another page is moving the tuner, sdrapp restarting),
         stay on the old window and try again in 5 s, rather than stop the whole session."""
         try:
             self._set_window(w)
@@ -878,8 +877,8 @@ class Session:
             self.pending_window = (w, time.time() + 5)
 
     def _set_window(self, w):
-        """Move to window w: switch rxapp's input (and tuner), re-aim the spectrum. Transmissions in
-        progress end here; rxapp parks the channels the new window can't hear and restores the others."""
+        """Move to window w: switch sdrapp's input (and tuner), re-aim the spectrum. Transmissions in
+        progress end here; sdrapp parks the channels the new window can't hear and restores the others."""
         now = time.time()
         for f in list(self.keyed_since):
             self.finish(f, self.keyed_since.pop(f), self.last_keyed.get(f, now))
@@ -928,7 +927,7 @@ class Session:
             else:
                 self.aprs.stop()
         if self.p25 is not None:
-            from rxapp.p25 import CC_HZ
+            from sdrapp.p25 import CC_HZ
             if prof.service == "p25" and win.band == "vhf" and lo <= CC_HZ <= hi:
                 self.p25.start(self.ctl, self.tuner_hz, info["vhf"]["if_hz"], maddr, CONFIG.rtp_port, CONFIG.iface_addr)
             else:
@@ -954,7 +953,7 @@ class Session:
         return w.profile.service == self.focus
 
     def read_focus(self, now):
-        """rxapp writes the focus to voice_control.json; check it once a second."""
+        """sdrapp writes the focus to voice_control.json; check it once a second."""
         if now - self.focus_checked < 1.0:
             return
         self.focus_checked = now
@@ -983,7 +982,7 @@ class Session:
             self.set_window((self.w + nxt) % len(self.windows))   # now, not at the next quiet moment
 
     def read_ignored(self, now):
-        """rxapp's ignore list (voice_ignore.json, the pages' "Ignore this frequency" button); checked once a
+        """sdrapp's ignore list (voice_ignore.json, the pages' "Ignore this frequency" button); checked once a
         second. A newly ignored frequency loses its channel and any transmission in progress (not saved); one
         taken off the list can be heard again (unless --ignore names it)."""
         if now - getattr(self, "ignore_checked", 0.0) < 1.0:
@@ -1040,7 +1039,7 @@ class Session:
 
     def busy(self, now) -> float:
         """Share of the last ACTIVITY_SEC (in this window) that any voice channel was on the air. Under
-        MIN_HISTORY_SEC of history (a window just started, or re-aimed after an rxapp restart) it counts as busy:
+        MIN_HISTORY_SEC of history (a window just started, or re-aimed after an sdrapp restart) it counts as busy:
         long hops wait until the window is known to be quiet."""
         a = self.activity
         while a and now - a[0][0] > self.ACTIVITY_SEC:
@@ -1129,7 +1128,7 @@ class Session:
     def ensure_channel(self, f):
         if f in self.channels or f in self.spurs:
             return
-        if not self.lo <= f <= self.hi:     # outside the window: on VHF rxapp would move the tuner for it
+        if not self.lo <= f <= self.hi:     # outside the window: on VHF sdrapp would move the tuner for it
             return
         if len(self.channels) >= MAX_CHANNELS and not self.close_quietest():
             return
@@ -1166,8 +1165,8 @@ class Session:
         return True
 
     def heal(self, now):
-        """rxapp restarted (it forgets every channel) or moved the receiver: put back what this session needs.
-        Checked every 10 s; quietly skipped while rxapp itself is down."""
+        """sdrapp restarted (it forgets every channel) or moved the receiver: put back what this session needs.
+        Checked every 10 s; quietly skipped while sdrapp itself is down."""
         if now - self.healed < 10:
             return
         self.healed = now
@@ -1175,7 +1174,7 @@ class Session:
             have = {c["ssrc"] for c in call("GET", "/channels")}
             info = call("GET", "/info")
         except Exception:
-            return                                         # rxapp restarting: try again in 10 s
+            return                                         # sdrapp restarting: try again in 10 s
         lost = [f for f, c in self.channels.items() if c["ssrc"] not in have]
         for f in lost:
             ch = self.channels.pop(f)
@@ -1187,7 +1186,7 @@ class Session:
         moved = info["band"] != win.band or (win.band == "vhf" and abs((info["vhf"]["center_hz"] or 0) - self.tuner_hz) > 1e3)
         moved, self.was_moved = moved and getattr(self, "was_moved", False), moved   # twice running: not a scan passing
         if lost or (moved and not self.idle):
-            log.info("rxapp lost %d channel(s)%s: restoring", len(lost), " and moved the receiver" if moved else "")
+            log.info("sdrapp lost %d channel(s)%s: restoring", len(lost), " and moved the receiver" if moved else "")
             if not self.idle:
                 self.set_window(self.w)                    # re-aims the input/tuner and preloads
                 for f in lost:
@@ -1465,7 +1464,7 @@ def plan_points(text: str):
 # ~0.4 s before the key-up was seen (Dec 2026).
 FM_SQUELCH_DB = (3.0, 1.0)
 
-IGNORE_FILE = CONFIG.data_dir / "voice_ignore.json"   # written by rxapp (POST /api/voice/ignore)
+IGNORE_FILE = CONFIG.data_dir / "voice_ignore.json"   # written by sdrapp (POST /api/voice/ignore)
 
 
 def ignored_set(hz) -> set:

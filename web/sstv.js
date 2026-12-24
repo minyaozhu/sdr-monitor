@@ -20,7 +20,7 @@ function drawRows() {
   $('fMon').className = 'live' + (i.running ? '' : ' off');
   $('fMon').lastChild.textContent = i.running ? 'running' : 'stopped';
   const hf = S.health && S.health.band === 'hf';
-  $('fRx').innerHTML = !S.health ? '–' : hf ? 'on HF: listening' : '<span class="away">on VHF: SSTV paused until the HF input is back</span>';
+  $('fRx').innerHTML = !S.health ? '–' : hf ? 'on HF: listening' : '<span class="away">not on HF: SSTV paused until the RX888 is back</span>';
   $('rows').innerHTML = i.channels.map((c) => {
     const l = c.last && c.last.video != null ? c.last : null;
     const cap = c.state.startsWith('capturing');
@@ -66,7 +66,7 @@ function startListen(ssrc, f) {
   };
   audio.ws = ws; S.listen = ssrc;
   audioFocus.claim(() => { stopListen(); drawRows(); });
-  if (window.receiverFocus) receiverFocus.ensure((f) => f === 'hf');   // Listen implies the receiver (HF input)
+  if (window.receiverFocus) receiverFocus.ensure((f) => f === 'hf');   // Listen implies the receiver (the RX888)
   $('now').textContent = `playing ${mhz(f)} MHz`; $('listen').disabled = false; $('listen').textContent = 'Stop listening';
 }
 $('rows').addEventListener('click', (e) => {
@@ -121,7 +121,7 @@ function drawGallery() {
       <img src="/api/sstv/pictures/${p.id}.png" alt="SSTV picture, ${esc(p.mode)}, ${when(p.t)}" loading="lazy">
       <figcaption><span>${when(p.t)}</span><span>${mhz(p.freq_hz)} · ${esc(p.mode.replace(/_/g, ' '))}${p.complete ? '' : ' · <span class="partial">partial</span>'}</span></figcaption>
     </figure>`).join('')
-    || '<p class="empty">No pictures yet. SSTV is busiest on weekend daytimes, mostly on 14.230 MHz (20 m). Pictures appear here as soon as they are decoded; the monitor also needs the receiver on the HF input (use “Switch receiver here” to keep it there).</p>';
+    || '<p class="empty">No pictures yet. SSTV is busiest on weekend daytimes, mostly on 14.230 MHz (20 m). Pictures appear here as soon as they are decoded; the monitor listens on the RX888 all the time.</p>';
 }
 $('fBand').addEventListener('change', drawGallery);
 $('gal').addEventListener('click', (e) => { const f = e.target.closest('figure[data-id]'); if (f) openPic(S.pics.find((p) => p.id === +f.dataset.id)); });
@@ -152,7 +152,7 @@ async function refresh() {
     const pics = await api('/api/sstv/pictures?limit=500');
     const ids = pics.map((p) => p.id).join();
     if (ids !== S.ids) { S.ids = ids; S.pics = pics; drawGallery(); }
-  } catch (e) { $('fMon').lastChild.textContent = 'rxapp not reachable'; }
+  } catch (e) { $('fMon').lastChild.textContent = 'sdrapp not reachable'; }
 }
 refresh(); setInterval(refresh, 3000);
 

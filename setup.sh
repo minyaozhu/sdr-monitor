@@ -55,7 +55,7 @@ fetch() {
       git -C "$dir" fetch -q --depth 1 origin "$sha"
     fi
     git -C "$dir" -c advice.detachedHead=false checkout -q "$sha"
-    rm -f "$dir/.rxapp-built"
+    rm -f "$dir/.sdrapp-built"
   fi
   want="$(cd "$ROOT"; [ "$patch" = - ] || cat $patch | shasum | cut -d' ' -f1)"      # patches are put on once, in order
   if [ "$patch" != - ] && [ "$(cat "$dir/.sdrmon-patched" 2>/dev/null || true)" != "$sha $want" ]; then
@@ -63,7 +63,7 @@ fetch() {
     git -C "$dir" clean -fdq                                # files a patch had added; ignored ones (builds) stay
     for p in $patch; do git -C "$dir" apply "$ROOT/$p" || die "$p doesn't apply to $dir"; done
     echo "$sha $want" > "$dir/.sdrmon-patched"
-    rm -f "$dir/.rxapp-built"
+    rm -f "$dir/.sdrapp-built"
   fi
 }
 
@@ -72,12 +72,12 @@ build() {
   local name="$1" out="$2" fn="$3" dir="tools/$1" want log
   fetch "$name"
   want="$(cat "$dir/.sdrmon-patched" 2>/dev/null || field "$name" 3) $ROOT"         # the folder: some have its path inside
-  if [ -e "$out" ] && [ "$(cat "$dir/.rxapp-built" 2>/dev/null || true)" = "$want" ]; then
+  if [ -e "$out" ] && [ "$(cat "$dir/.sdrapp-built" 2>/dev/null || true)" = "$want" ]; then
     echo "$name: built"
     return
   fi
   echo "$name: building"
-  log="$dir/.rxapp-build.log"
+  log="$dir/.sdrapp-build.log"
   # not "if ! $fn": bash ignores set -e inside a function whose result is tested
   ( set +e; ( set -e; "$fn" ) >"$log" 2>&1 </dev/null; echo $? >"$log.status" )
   if [ "$(cat "$log.status")" != 0 ] || [ ! -e "$out" ]; then
@@ -85,7 +85,7 @@ build() {
     die "$name didn't build; the full log is $log"
   fi
   rm -f "$log.status"
-  echo "$want" > "$dir/.rxapp-built"
+  echo "$want" > "$dir/.sdrapp-built"
 }
 
 build_ka9q() {                                      # radiod, with both radios' drivers; the RX888's firmware is in share/

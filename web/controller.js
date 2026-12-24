@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Controller support for the tab shell: keys (from the keyboard, the Ulanzi Dial or any macro pad) and,
 // optionally, the scroll wheel become radio actions on every tab. The bindings are learned in the
-// 🎛 panel (press the button you want, it is recorded) and kept by rxapp in rxapp_data/controller.json.
+// 🎛 panel (press the button you want, it is recorded) and kept by sdrapp in data/hf/controller.json.
 'use strict';
 
 const CTRL_ACTIONS = [

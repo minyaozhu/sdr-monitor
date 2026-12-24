@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// postStream(url, body, onPartial): POST to one of rxapp's streaming endpoints (…/stream, NDJSON) and call
+// postStream(url, body, onPartial): POST to one of sdrapp's streaming endpoints (…/stream, NDJSON) and call
 // onPartial with each partial result as it arrives (stations as a scan finds them); resolves to the final result.
 'use strict';
 async function postStream(url, body, onPartial) {

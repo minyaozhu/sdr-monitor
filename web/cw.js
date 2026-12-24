@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// CW Skimmer: every Morse signal the server-side skimmer (rxapp/cw.py) is decoding, its spots and its log;
+// CW Skimmer: every Morse signal the server-side skimmer (sdrapp/cw.py) is decoding, its spots and its log;
 // click a signal to listen to it in CW (radiod's cwu: a 400 Hz filter, heard as a 500 Hz tone).
 'use strict';
 
@@ -162,9 +162,9 @@ function drawMonitor() {
   $('fNow').textContent = i.running ? `${S.live.length} signal${S.live.length === 1 ? '' : 's'}` : '–';
   $('monBtn').textContent = i.running ? 'Stop CW skimmer' : 'Start CW skimmer';
   const h = S.health;
-  const notice = h && h.ok === false && h.fails ? 'The receiver isn’t answering (radiod can’t reach the RX-888: is it plugged in?). rxapp keeps retrying.'
+  const notice = h && h.ok === false && h.fails ? 'The receiver isn’t answering (radiod can’t reach the RX888: is it plugged in?). sdrapp keeps retrying.'
     : !i.running ? `The CW skimmer is stopped. Start it to decode every CW signal on ${i.available.length} bands at once.`
-    : i.bands.every((b) => b.parked) ? 'The receiver is on VHF right now, so the skimmer is paused; it decodes whenever the HF input is selected. “Switch receiver here” keeps it there.'
+    : i.bands.every((b) => b.parked) ? 'The RX888 isn’t receiving HF right now, so the skimmer is paused; it goes on by itself when it is back.'
     : '';
   $('notice').textContent = notice; $('notice').style.display = notice ? '' : 'none';
 }
@@ -175,7 +175,7 @@ $('monBtn').addEventListener('click', async () => {
 });
 
 // ------------------------------------------------------------------ listening
-// On HF already (the skimmer's input): just listen. On VHF: take the receiver over to HF.
+// The RX888 is always on HF (the skimmer's input), so this just listens.
 async function ensureHF() {
   const [h, f] = await Promise.all([api('/api/health'), api('/api/voice/focus')]);
   if (h.band === 'hf') return;
@@ -195,7 +195,7 @@ async function listen(freq) {
     if (!S.ssrc) S.ssrc = (await post('/api/channels', {freq_hz: freq, mode: 'cwu', band: 'hf', label: 'cw listen'})).ssrc;
     if (!audio.ctx) { audio.ctx = new AudioContext(); audio.gain = audio.ctx.createGain(); audio.gain.connect(audio.ctx.destination); }
     audio.ctx.resume(); audio.gain.gain.value = +$('vol').value;
-    if (!S.playing || audio.ssrc !== S.ssrc) connect(S.ssrc);   // the channel was re-created (rxapp restarted)
+    if (!S.playing || audio.ssrc !== S.ssrc) connect(S.ssrc);   // the channel was re-created (sdrapp restarted)
     audioFocus.claim(stop);
     S.playing = {freq};
     const s = S.live.find((x) => Math.abs(x.freq_hz - freq) < 60);
@@ -231,7 +231,7 @@ function connect(ssrc) {
     audio.retry = setTimeout(async () => {
       audio.retry = null;
       if (!S.playing || audio.ssrc !== ssrc) return;
-      try { if (e.code === 4404) { S.ssrc = (await post('/api/channels', {freq_hz: S.playing.freq, mode: 'cwu', band: 'hf', label: 'cw listen'})).ssrc; } } catch (err) { /* rxapp still starting: try again */ }
+      try { if (e.code === 4404) { S.ssrc = (await post('/api/channels', {freq_hz: S.playing.freq, mode: 'cwu', band: 'hf', label: 'cw listen'})).ssrc; } } catch (err) { /* sdrapp still starting: try again */ }
       connect(e.code === 4404 ? S.ssrc : ssrc);
     }, 1000);
   };
@@ -255,11 +255,11 @@ async function pollLive() {
 }
 async function pollInfo() {
   try { [S.info, S.health] = await Promise.all([api('/api/cw'), api('/api/health').catch(() => null)]); }
-  catch (e) { $('notice').textContent = 'rxapp not reachable: ' + e.message; $('notice').style.display = ''; return; }
+  catch (e) { $('notice').textContent = 'sdrapp not reachable: ' + e.message; $('notice').style.display = ''; return; }
   drawMonitor(); drawBands();
 }
 async function pollHome() {
-  try { S.qth = (await api('/api/wspr')).qth; S.home = gridLL(S.qth); } catch (e) { /* rxapp restarting */ }
+  try { S.qth = (await api('/api/wspr')).qth; S.home = gridLL(S.qth); } catch (e) { /* sdrapp restarting */ }
 }
 async function pollSpots() {
   try {

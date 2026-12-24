@@ -120,7 +120,7 @@ h2 small{font:400 12px "IBM Plex Mono",monospace;letter-spacing:0;text-transform
 <body>
 <div class="wrap">
   <header>
-    <div class="eyebrow"><a href="/" target="_top">rxapp</a> · CW · every HF band at once · RX-888</div>
+    <div class="eyebrow"><a href="/" target="_top">sdrapp</a> · CW · every HF band at once · RX888</div>
     <div class="titlerow"><h1>CW Skimmer</h1>
       <nav class="seg modes" aria-label="Mode"><a href="ft8.html?proto=ft8" data-mode="ft8">FT8</a><a href="ft8.html?proto=ft4" data-mode="ft4">FT4</a><a href="wspr.html" data-mode="wspr">WSPR</a><a href="cw.html" data-mode="cw" class="on" aria-current="page">CW</a></nav></div>
     <p class="sub">Every Morse signal in the busy bottom 24 kHz of each band, decoded at once: each line is one station, with its speed and its text as it sends. Calls heard after CQ, DE or TEST become spots, placed on the map by their prefix. Click a station or a line to listen.</p>
@@ -180,18 +180,18 @@ h2 small{font:400 12px "IBM Plex Mono",monospace;letter-spacing:0;text-transform
     </section>
   </div>
 
-  <p class="caveat">Each band is one 48 kHz-wide USB channel covering 160 m 1.817–1.841, 80 m 3.515–3.539, 40 m 7.010–7.034, 30 m 10.103–10.127, 20 m 14.010–14.034, 17 m 18.070–18.094, 15 m 21.010–21.034, 12 m 24.890–24.914, 10 m 28.010–28.034 and 6 m 50.080–50.104 MHz (6 m with the 0–64 MHz coverage). Stations are placed by call prefix (country, or US / Canadian / Australian call area), so a dot is good to a few hundred km at best and is drawn hollow, like FT8 stations that never sent a grid; a call moved elsewhere (W6ABC now in Texas) lands in its old area. Lines join home to stations spotted in the last 10 minutes; rings mark stations on the air now. Signals closer than about 100 Hz blur into one. The decoder learns each sender's speed from its dots and dashes, so the first few characters can be wrong; machine-sent CW decodes best. The skimmer runs only while the receiver is on its HF input. SNR is the key-down level over the noise in a 47 Hz bin.</p>
+  <p class="caveat">Each band is one 48 kHz-wide USB channel covering 160 m 1.817–1.841, 80 m 3.515–3.539, 40 m 7.010–7.034, 30 m 10.103–10.127, 20 m 14.010–14.034, 17 m 18.070–18.094, 15 m 21.010–21.034, 12 m 24.890–24.914, 10 m 28.010–28.034 and 6 m 50.080–50.104 MHz (6 m with the 0–64 MHz coverage). Stations are placed by call prefix (country, or US / Canadian / Australian call area), so a dot is good to a few hundred km at best and is drawn hollow, like FT8 stations that never sent a grid; a call moved elsewhere (W6ABC now in Texas) lands in its old area. Lines join home to stations spotted in the last 10 minutes; rings mark stations on the air now. Signals closer than about 100 Hz blur into one. The decoder learns each sender's speed from its dots and dashes, so the first few characters can be wrong; machine-sent CW decodes best. The skimmer runs on the RX888 all the time, whatever the B210 does. SNR is the key-down level over the noise in a 47 Hz bin.</p>
 </div>
 <script src="https://cdn.jsdelivr.net/npm/d3@7.9.0/dist/d3.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/topojson-client@3.1.0/dist/topojson-client.min.js"></script>
 <script src="prefixes.js?v=1"></script>
 <script src="worldmap.js?v=2"></script>
-<script src="audiofocus.js?v=2"></script>
+<script src="audiofocus.js?v=3"></script>
 <script src="time.js?v=1"></script>
-<script src="statsreset.js?v=2" data-page="cw"></script>
-<script src="cw.js?v=11"></script>
-<script src="focus.js?v=2" data-focus="hf" data-what="the HF input, so CW, FT8, FT4 and WSPR run all the time"></script>
+<script src="statsreset.js?v=3" data-page="cw"></script>
+<script src="cw.js?v=12"></script>
+<script src="focus.js?v=3" data-focus="hf" data-what="the RX888, so CW, FT8, FT4 and WSPR run all the time"></script>
 <script src="spectheme.js?v=3"></script>
-<script src="minispec.js?v=14"></script>
+<script src="minispec.js?v=15"></script>
 </body>
 </html>

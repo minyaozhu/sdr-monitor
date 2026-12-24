@@ -28,7 +28,7 @@
     note.textContent = mine ? '' : state.focus ? `now held on ${state.label}` : '';
   }
   async function refresh() {
-    try { state = await (await fetch('/api/voice/focus')).json(); render(); } catch (e) { /* rxapp restarting */ }
+    try { state = await (await fetch('/api/voice/focus')).json(); render(); } catch (e) { /* sdrapp restarting */ }
   }
   btn.addEventListener('click', async () => {
     btn.disabled = true;
@@ -48,7 +48,7 @@
       const r = await fetch('/api/voice/focus', {method: 'POST', headers: {'Content-Type': 'application/json'},
                                                   body: JSON.stringify({focus: want})});
       if (r.ok) state = await r.json();
-    } catch (e) { /* rxapp restarting: the next refresh shows the state */ }
+    } catch (e) { /* sdrapp restarting: the next refresh shows the state */ }
     render();
   }
   window.receiverFocus = {ensure, want};

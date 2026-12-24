@@ -307,7 +307,7 @@ function drawMap() {
 }
 
 // ------------------------------------------------------------------ aircraft (ADS-B, adsb.fi)
-// Real positions from the adsb.fi open-data feed (rxapp polls it while this page is open). Planes point
+// Real positions from the adsb.fi open-data feed (sdrapp polls it while this page is open). Planes point
 // along their track, coloured by altitude, with their recent track as a trail. When the timeline is
 // scrubbed back, planes sit where they were then. A flight named in a transcript ("American 2105") is
 // matched to its ADS-B call sign (AAL2105) and highlighted; its inferred position is dropped.
@@ -513,7 +513,7 @@ async function setIgnored(hz, ignore) {
   IGN.hz = new Set((await r.json()).hz.map(ignKey)); drawIgnored();
 }
 async function pollIgnored() {
-  try { IGN.hz = new Set((await api('/api/voice/ignore')).hz.map(ignKey)); drawIgnored(); } catch (e) { /* rxapp restarting */ }
+  try { IGN.hz = new Set((await api('/api/voice/ignore')).hz.map(ignKey)); drawIgnored(); } catch (e) { /* sdrapp restarting */ }
 }
 $('ignoreF').addEventListener('click', () => {
   const r = S.sel; if (!r) return;

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // UHF survey: the 200-1000 MHz sweep (uhf_survey.json), what each band would give as a tab, and the signals measured.
-// "Survey live" sweeps the chart's range again (POST /api/survey/stream, rxapp/jobs.py Scanner.survey) and redraws the
+// "Survey live" sweeps the chart's range again (POST /api/survey/stream, sdrapp/jobs.py Scanner.survey) and redraws the
 // chart window by window; the last live survey (GET /api/survey/last) is laid over that older one on load.
 'use strict';
 
@@ -220,7 +220,7 @@ async function startSurvey() {
 $('survey').addEventListener('click', async () => {
   if (!LIVE.running) { startSurvey(); return; }
   $('survey').disabled = true; $('surveyNote').textContent = 'stopping after this window…';
-  try { await fetch('/api/survey/stop', {method: 'POST'}); } catch (e) { /* rxapp restarting */ }
+  try { await fetch('/api/survey/stop', {method: 'POST'}); } catch (e) { /* sdrapp restarting */ }
 });
 
 // ------------------------------------------------------------------ cards

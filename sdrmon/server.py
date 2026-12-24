@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""The web server. web/ is rx888-radio's interface; its calls (/api, /ws) go to one of two rxapps: hf/ for
+"""The web server. web/ is rx888-radio's interface; its calls (/api, /ws) go to one of two sdrapps: hf/ for
 what the RX888 covers, vhf/ for everything above that, on the B210 (radio_for says which). web/both/
 is this project's page: one tuner over both radios, its calls under /both."""
 import asyncio
@@ -143,7 +143,7 @@ async def ws_status(request):
 @routes.get("/both/ws/panels")
 @routes.get("/ws/panels")
 async def ws_panels(request):
-    """As rxapp's: the page sends {"ranges": [[lo, hi], ...]}. Those go to the RX888; feed 0 is the B210's window."""
+    """As sdrapp's: the page sends {"ranges": [[lo, hi], ...]}. Those go to the RX888; feed 0 is the B210's window."""
     ws = await open_socket(request)
     b, r, client = request.app[B], request.app[R], Client(ws, 200)     # room for the last pictures, sent at once
     ask_b, ask_r, said, asked = asyncio.Queue(), asyncio.Queue(), {"hf": {}, "vhf": {}}, None
@@ -188,7 +188,7 @@ B210_PAGES = {"airband", "aprs", "marine", "p25", "uhfvoice", "tv", "uhf", "lban
 
 
 async def radio_for(request):
-    """Which radio's rxapp answers a page's call."""
+    """Which radio's sdrapp answers a page's call."""
     app, path = request.app, request.path.removeprefix("/both")
     asked = request.query.get("radio")                  # the mixed pages say: safety.html, broadcast.js
     if asked in ("rx888", "b210"):
@@ -210,7 +210,7 @@ async def radio_for(request):
     return app[B if page.startswith("/both/") or Path(page).stem in B210_PAGES else R]
 
 
-async def rxapp(request):
+async def sdrapp(request):
     """Every other call the pages make."""
     radio = await radio_for(request)
     if request.headers.get("Upgrade", "").lower() == "websocket":
@@ -223,7 +223,7 @@ async def service_info(request):
     """A service's session, with both radios' sessions in its list."""
     radio, app = await radio_for(request), request.app
     if request.query.get("radio") == "rx888":
-        return await rxapp(request)
+        return await sdrapp(request)
     d = await radio.call("GET", request.path_qs)
     other = app[R] if radio is app[B] else app[B]
     with contextlib.suppress(ConnectionError, Refused):
@@ -269,6 +269,6 @@ def make_app(b210=None, rx888=None, services=None):
         await services.stop()
     app.cleanup_ctx.append(life)
     app.router.add_routes(routes)
-    app.router.add_route("*", "/{path:(?:both/)?(?:api|ws)/.*}", rxapp)
+    app.router.add_route("*", "/{path:(?:both/)?(?:api|ws)/.*}", sdrapp)
     app.router.add_static("/", WEB)
     return app

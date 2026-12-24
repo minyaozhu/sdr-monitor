@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// FT8 / FT4 Skywatch: world map + per-station timeline of rxapp's FT8 or FT4 decodes, live or replayed.
+// FT8 / FT4 Skywatch: world map + per-station timeline of sdrapp's FT8 or FT4 decodes, live or replayed.
 // Which one: ft8.html?proto=ft4 (the page's FT8 / FT4 switch), else <script data-proto>, else FT8.
 'use strict';
 const PROTO = (() => {
@@ -11,8 +11,8 @@ const PROTO = (() => {
 (() => {
   const up = PROTO.toUpperCase();
   const sub = PROTO === 'ft4'
-    ? 'Every FT4 message the RX-888 decoded (FT4: like FT8 but twice as fast, 7.5 s slots, popular for contests), on a world map and one timeline lane per station. Scrub the timeline or press Play to replay; click any message to read it. With the slider at the end it follows live.'
-    : 'Every FT8 message the RX-888 decoded, on a world map and one timeline lane per station. Scrub the timeline or press Play to replay; click any message to read it. With the slider at the end it follows live.';
+    ? 'Every FT4 message the RX888 decoded (FT4: like FT8 but twice as fast, 7.5 s slots, popular for contests), on a world map and one timeline lane per station. Scrub the timeline or press Play to replay; click any message to read it. With the slider at the end it follows live.'
+    : 'Every FT8 message the RX888 decoded, on a world map and one timeline lane per station. Scrub the timeline or press Play to replay; click any message to read it. With the slider at the end it follows live.';
   document.title = `${up} Skywatch`;
   const set = (id, f) => { const el = document.getElementById(id); if (el) f(el); };
   set('pageTitle', (el) => { el.textContent = `${up} Skywatch`; });
@@ -578,7 +578,7 @@ window.miniSpecRange = () => {
 };
 
 // ------------------------------------------------------------------ band waterfall (bandfall.js)
-// One band's 3 kHz, from rxapp's rows (rxapp/bandfall.py: every 2048 samples, ~0.17 s at 12 kHz, 5.9 Hz bins,
+// One band's 3 kHz, from sdrapp's rows (sdrapp/bandfall.py: every 2048 samples, ~0.17 s at 12 kHz, 5.9 Hz bins,
 // about one FT8 tone apart), the last 75 s. A transmission's stripe is its tones' width and length (FT8: 8 tones 6.25 Hz apart for 12.64 s;
 // FT4: 4 tones 20.8 Hz apart for 5.04 s) from 0.5 s into the slot plus its dt; ft8_lib's hz is the lowest tone.
 window.ft8Fall = window.bandFall && bandFall({

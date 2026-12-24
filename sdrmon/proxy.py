@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Pass a page's request on to rxapp and stream back its answer, unchanged. Proxy headers a client sent
-(X-Forwarded-For, ...) are passed on too, so rxapp still asks remote visitors for its password."""
+"""Pass a page's request on to sdrapp and stream back its answer, unchanged. Proxy headers a client sent
+(X-Forwarded-For, ...) are passed on too, so sdrapp still asks remote visitors for its password."""
 import asyncio
 
 import aiohttp
@@ -16,7 +16,7 @@ def _target(request):
     return URL(request.raw_path.removeprefix("/both"), encoded=True)
 
 
-async def http(request, session, offline="rxapp isn't running", body=None):
+async def http(request, session, offline="sdrapp isn't running", body=None):
     headers = [(k, v) for k, v in request.headers.items() if k.lower() not in HOP | OURS]
     if body is None and request.body_exists:       # radio_for may have read it already; read() keeps it
         body = await request.read()
@@ -41,7 +41,7 @@ async def http(request, session, offline="rxapp isn't running", body=None):
     return r
 
 
-async def socket(request, session, open_socket, offline="rxapp isn't running"):
+async def socket(request, session, open_socket, offline="sdrapp isn't running"):
     skip = HOP | OURS
     headers = [(k, v) for k, v in request.headers.items()
                if k.lower() not in skip and not k.lower().startswith("sec-websocket")]

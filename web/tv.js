@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Broadcast TV tab: pick a channel, watch one of its programs (HLS from rxapp, played with hls.js or natively in
-// Safari), record it, find the stations on the air, play back recordings. rxapp/tv.py does the work.
+// Broadcast TV tab: pick a channel, watch one of its programs (HLS from sdrapp, played with hls.js or natively in
+// Safari), record it, find the stations on the air, play back recordings. sdrapp/tv.py does the work.
 'use strict';
 (function () {
   const $ = (id) => document.getElementById(id);
@@ -160,7 +160,7 @@
 
   let wasRecording = null;
   async function refresh() {
-    try { st = await api(''); render(); } catch (e) { return; /* rxapp restarting */ }
+    try { st = await api(''); render(); } catch (e) { return; /* sdrapp restarting */ }
     const rec = st.recording ? st.recording.file : '';
     if (wasRecording !== null && rec !== wasRecording) loadRecs();   // started or ended, here or elsewhere
     wasRecording = rec;
@@ -364,7 +364,7 @@
       } else if (specShown !== 'wait') {
         specShown = 'wait'; $('specSt').textContent = 'tuning…'; $('specSt').className = 'ms-st'; blank('Tuning…');
       }
-    } catch (e) { /* rxapp restarting */ }
+    } catch (e) { /* sdrapp restarting */ }
     specBusy = false;
   }
   if (window.specTheme) specTheme.onChange(() => { if (lastSp) { fit(wfCv); const w = wfCv.getContext('2d'); w.fillStyle = T().bg; w.fillRect(0, 0, wfCv.width, wfCv.height); drawSpec(lastSp, false); } else blank(specShown === 'wait' ? 'Tuning…' : 'Watch a channel to see its spectrum'); });

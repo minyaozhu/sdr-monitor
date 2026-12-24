@@ -190,7 +190,7 @@ button.on{background:var(--magenta)}
 <body>
 <div class="wrap">
   <header>
-    <div class="eyebrow"><a href="/" target="_top" style="color:inherit">rxapp</a> · WSPR · every HF band at once · RX-888</div>
+    <div class="eyebrow"><a href="/" target="_top" style="color:inherit">sdrapp</a> · WSPR · every HF band at once · RX888</div>
     <div class="titlerow"><h1>WSPR Propagation</h1>
       <nav class="seg modes" aria-label="Mode"><a href="ft8.html?proto=ft8" data-mode="ft8">FT8</a><a href="ft8.html?proto=ft4" data-mode="ft4">FT4</a><a href="wspr.html" data-mode="wspr" class="on" aria-current="page">WSPR</a><a href="cw.html" data-mode="cw">CW</a></nav></div>
     <p class="sub">WSPR beacons are tiny transmitters (often under 1 W) that send their call sign, grid square and power every two minutes. Each line on the map is a beacon this receiver heard: where the radio waves reach right now.</p>
@@ -226,19 +226,19 @@ button.on{background:var(--magenta)}
     </div>
     <div class="fall"><canvas id="fall" role="img" aria-label="Waterfall of one band's WSPR segment with its spots"></canvas><ul id="fallList" aria-label="Spots of the last slots"></ul></div>
   </div>
-  <p class="caveat">Decoded with WSJT-X's wsprd from 2-minute slots on 1.8366, 3.5686, 5.2872, 7.0386, 10.1387, 14.0956, 18.1046, 21.0946, 24.9246, 28.1246 and 50.293 MHz (USB). WSPR runs only while the receiver is on its HF input; hold it there with “Switch receiver here” for unbroken coverage. Distances are from this station's locator (set on the FT8 map) to the centre of the beacon's grid square.</p>
+  <p class="caveat">Decoded with WSJT-X's wsprd from 2-minute slots on 1.8366, 3.5686, 5.2872, 7.0386, 10.1387, 14.0956, 18.1046, 21.0946, 24.9246, 28.1246 and 50.293 MHz (USB). WSPR runs on the RX888 all the time, whatever the B210 does. Distances are from this station's locator (set on the FT8 map) to the centre of the beacon's grid square.</p>
 </div>
 <script src="https://cdn.jsdelivr.net/npm/d3@7.9.0/dist/d3.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/topojson-client@3.1.0/dist/topojson-client.min.js"></script>
 <script src="worldmap.js?v=2"></script>
 <script src="time.js?v=1"></script>
-<script src="statsreset.js?v=2" data-page="wspr"></script>
-<script src="audiofocus.js?v=2"></script>
-<script src="hflisten.js?v=3"></script>
-<script src="bandfall.js?v=3"></script>
-<script src="wspr.js?v=12"></script>
-<script src="focus.js?v=2" data-focus="hf" data-what="the HF input, so WSPR (and FT8, FT4, SSTV) run all the time"></script>
+<script src="statsreset.js?v=3" data-page="wspr"></script>
+<script src="audiofocus.js?v=3"></script>
+<script src="hflisten.js?v=4"></script>
+<script src="bandfall.js?v=4"></script>
+<script src="wspr.js?v=13"></script>
+<script src="focus.js?v=3" data-focus="hf" data-what="the RX888, so WSPR (and FT8, FT4, SSTV) run all the time"></script>
 <script src="spectheme.js?v=3"></script>
-<script src="minispec.js?v=14"></script>
+<script src="minispec.js?v=15"></script>
 </body>
 </html>

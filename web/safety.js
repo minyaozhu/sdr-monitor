@@ -211,7 +211,7 @@ function wantedSsrc() {
   return best ? ch[best] : null;
 }
 // When the page moves to a channel that has just keyed up, the first second or two is already over (it
-// waits MIN_KEY_MS, and the status takes up to ~0.6 s to arrive): ask rxapp for the transmission from its
+// waits MIN_KEY_MS, and the status takes up to ~0.6 s to arrive): ask sdrapp for the transmission from its
 // start (it keeps the last few seconds of every channel) and play it a little behind real time.
 const PREROLL_S = 0.4;                      // before the session's key-up time: the carrier rises within a frame
 function keyStart(ssrc) {
@@ -302,7 +302,7 @@ $('chans').addEventListener('click', (e) => {
   drawChans();
 });
 
-// ------------------------------------------------------------------ incidents (rxapp/incidents.py)
+// ------------------------------------------------------------------ incidents (sdrapp/incidents.py)
 // Transmissions grouped into incidents: a type from the radio codes and words, a place (the highway junction the
 // call names, from OpenStreetMap, or a town), a track when it moves, the units on it, and a timeline. Open
 // incidents are bright and labelled; closed ones (cleared, cancelled, or quiet for 90 minutes) are faded.
@@ -373,7 +373,7 @@ function drawIncidents() {
   }
   const nOpen = xs.filter((x) => x.state === 'open').length, nMap = xs.filter((x) => x.place).length;
   $('mapStatus').textContent = I.junctions ? `${xs.length} incidents · ${nOpen} open · ${nMap} on the map`
-    : 'no junction table: run python -m rxapp.junctions --pbf <extract>';
+    : 'no junction table: run python -m sdrapp.junctions --pbf <extract>';
   const cats = [...new Set(I.list.map((x) => x.cat))];
   $('incLegend').innerHTML = Object.entries(CAT).filter(([k]) => cats.includes(k))
     .map(([, [c, n]]) => `<span><i style="background:${c}"></i>${esc(n)}</span>`).join('');
@@ -453,7 +453,7 @@ async function drawWinSwitch() {
   }
   const wins = (S.status.windows || []).filter((w) => w.service === SVC);
   if (!wins.length) { $('winSeg').innerHTML = ''; return; }
-  try { winFocus = (await api('/api/voice/focus')).focus; } catch (e) { /* rxapp restarting */ }
+  try { winFocus = (await api('/api/voice/focus')).focus; } catch (e) { /* sdrapp restarting */ }
   const label = (w) => SVC === 'safety' ? (w.band === 'hf' ? 'Low band' : 'VHF-high') : (wins.length === 1 ? 'Whole band' : w === wins[0] ? 'Lower' : 'Upper');
   const opts = [...wins.map((w) => ({focus: `window:${w.name}`, label: label(w),
                                      sub: fmtR(w.lo, w.hi), also: SVC === 'safety' && w.band === 'hf' ? 'hf' : null})),

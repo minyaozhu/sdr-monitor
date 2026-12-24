@@ -90,7 +90,7 @@ function drawMonitor() {
   $('monBtn').textContent = i.running ? 'Stop WSPR monitor' : 'Start WSPR monitor';
   const notice = !i.decoder ? 'wsprd is not built (see README, WSPR).'
     : !i.running ? 'The WSPR monitor is stopped. Start it to decode beacons every 2 minutes on 11 bands.'
-    : i.bands.every((b) => b.parked) ? 'The receiver is on VHF right now, so WSPR is paused; it decodes whenever the HF input is selected. “Switch receiver here” keeps it there.'
+    : i.bands.every((b) => b.parked) ? 'The RX888 isn’t receiving HF right now, so WSPR is paused; it goes on by itself when it is back.'
     : !S.spots.length ? 'Listening. Spots appear 2 minutes at a time (each beacon transmits for 110 s from an even minute).' : '';
   $('notice').textContent = notice; $('notice').style.display = notice ? '' : 'none';
 }
@@ -114,7 +114,7 @@ async function refresh() {
     $('band').value = bands.includes(prev) ? prev : '';
     drawMonitor(); draw();
     if (window.wsprFall) { wsprFall.drawBands(); wsprFall.draw(); }
-  } catch (e) { $('notice').textContent = 'rxapp not reachable: ' + e.message; $('notice').style.display = ''; }
+  } catch (e) { $('notice').textContent = 'sdrapp not reachable: ' + e.message; $('notice').style.display = ''; }
 }
 refresh(); setInterval(refresh, 20000);
 
@@ -133,7 +133,7 @@ window.miniSpecRange = () => {
 
 // ------------------------------------------------------------------ band waterfall (bandfall.js)
 // WSPR sits in 1400-1600 Hz of the dial's USB audio; a beacon is 4 tones 1.46 Hz apart (6 Hz wide) for 110.6 s
-// from 1 s into an even minute. So rxapp's rows (rxapp/bandfall.py) are 8192 samples (1.46 Hz bins, a row every
+// from 1 s into an even minute. So sdrapp's rows (sdrapp/bandfall.py) are 8192 samples (1.46 Hz bins, a row every
 // 0.68 s) of 1380-1620 Hz, and the page shows the last 10 minutes (5 slots). wsprd's frequency is the signal's centre; drift (Hz/min) is ignored.
 window.wsprFall = window.bandFall && bandFall({
   api: '/api/wspr/waterfall', what: 'WSPR', hzLo: 1380, hzHi: 1620, keep: 600, slot: () => (S.info && S.info.slot_sec) || 120,

@@ -18,11 +18,11 @@ const BC = window.REGION || {mw: [530e3, 1700e3, 10e3], fm: [88.1e6, 107.9e6, 20
 const S = {stereo: {}, stereoAt: 0, sec: 'am', st: null, sw: null, hits: {am: {}, fm: {}, sw: {}}, scanned: {}, playing: null, chans: {}};
 
 // ------------------------------------------------------------------ receiver input
-// AM and shortwave need the HF input; FM the VHF tuner at the station's frequency. If the receiver can
+// AM and shortwave are on the RX888; FM on the B210, tuned near the station. If that radio can
 // already hear it and another page holds the receiver there (Airband, FT8 ...), leave that hold alone and
 // just listen. If it can hear it but the voice session is rotating, hold it so it doesn't move away
 // mid-listen. Only when it can't hear it does this page take the receiver over.
-// scan: an FM scan steps the tuner across the band and puts it back, so being on VHF is enough.
+// scan: an FM scan steps the tuner across the band and puts it back, so any tuning will do.
 async function ensureInput(sec, freq, scan = false) {
   const fm = sec === 'fm', on = `?radio=${fm ? 'b210' : 'rx888'}`;            // which radio's calls (sdrmon/server.py)
   const [h, f] = await Promise.all([api('/api/health' + on), api('/api/voice/focus' + on)]);
@@ -112,7 +112,7 @@ function connect(ssrc) {
     audio.retry = setTimeout(async () => {
       audio.retry = null;
       if (!S.playing || audio.ssrc !== ssrc) return;
-      try { if (e.code === 4404) { const p = S.playing, band = p.sec === 'fm' ? 'vhf' : 'hf'; S.chans[band] = (await post('/api/channels', {freq_hz: p.freq, mode: p.sec === 'fm' ? 'wfm' : 'am', band, label: 'broadcast'})).ssrc; if (p.sec === 'fm') await setStereo(stereoPref()); } } catch (err) { /* rxapp still starting: try again */ }
+      try { if (e.code === 4404) { const p = S.playing, band = p.sec === 'fm' ? 'vhf' : 'hf'; S.chans[band] = (await post('/api/channels', {freq_hz: p.freq, mode: p.sec === 'fm' ? 'wfm' : 'am', band, label: 'broadcast'})).ssrc; if (p.sec === 'fm') await setStereo(stereoPref()); } } catch (err) { /* sdrapp still starting: try again */ }
       connect(e.code === 4404 ? S.chans[S.playing.sec === 'fm' ? 'vhf' : 'hf'] : ssrc);
     }, 1000);
   };

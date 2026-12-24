@@ -5,7 +5,7 @@
 // (sdrmon/server.py). Loaded before app.js, whose globals (state, tune, switchBand, api, flash, ...) it uses.
 'use strict';
 
-// The region's band plan (window.REGION, from /api/region.js; rxapp/region.py): US values if it didn't load
+// The region's band plan (window.REGION, from /api/region.js; sdrapp/region.py): US values if it didn't load
 const RG = window.REGION || {band_2m: [144e6, 148e6], band_70cm: [420e6, 450e6], personal: [462e6, 468e6, 'FRS / GMRS'],
                              mw: [530e3, 1700e3, 10e3], fm: [88.1e6, 107.9e6, 200e3], name: 'us',
                              phone: {'160m': [1.8e6, 2e6], '80m': [3.6e6, 4e6], '40m': [7.125e6, 7.3e6]}, sixty_segment: null};

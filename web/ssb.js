@@ -18,18 +18,18 @@ const hms = (t) => new Date(t).toLocaleTimeString([], {hour12: false});
 const S = {sec: 'ham', data: null, snr: {}, activity: [], scanned: {}, playing: null, ssrc: null, rows: []};
 
 // ------------------------------------------------------------------ receiver input
-// On HF already and held by another page (FT8, AM / SW ...): just listen. On HF with the voice session
-// rotating: hold it on HF. On VHF: take the receiver over.
+// SSB is on the RX888, which is always on HF. Held by another page (FT8, AM / SW ...): just listen. With its
+// voice session rotating: hold it. (Off HF can't happen here; the switch stays for safety.)
 async function ensureHF() {
   const [h, f] = await Promise.all([api('/api/health'), api('/api/voice/focus')]);
   if (h.band === 'hf' && f.focus) {
-    $('noticeText').textContent = `Listening on the HF input; the receiver stays with ${f.label || f.focus}.`;
+    $('noticeText').textContent = `Listening on the RX888, which stays with ${f.label || f.focus}.`;
     $('notice').style.display = '';
     return;
   }
   if (f.focus !== 'hf') await post('/api/voice/focus', {focus: 'hf'});
   if (h.band !== 'hf') { await post('/api/band', {band: 'hf'}); await new Promise((r) => setTimeout(r, 1500)); }
-  $('noticeText').textContent = 'The receiver is held on the HF input (FT8, WSPR and SSTV keep running; the VHF rotation is paused).';
+  $('noticeText').textContent = 'The RX888 is held here (FT8, WSPR and SSTV keep running; the B210 is not affected).';
   $('notice').style.display = '';
 }
 $('resume').addEventListener('click', async () => {
@@ -109,7 +109,7 @@ function connect(ssrc) {
     audio.retry = setTimeout(async () => {
       audio.retry = null;
       if (!S.playing || audio.ssrc !== ssrc) return;
-      try { if (e.code === 4404) { S.ssrc = null; await tuneTo(S.playing.freq, S.playing.mode); } } catch (err) { /* rxapp still starting: try again */ }
+      try { if (e.code === 4404) { S.ssrc = null; await tuneTo(S.playing.freq, S.playing.mode); } } catch (err) { /* sdrapp still starting: try again */ }
       connect(e.code === 4404 ? S.ssrc : ssrc);
     }, 1000);
   };
@@ -247,12 +247,12 @@ async function load() {
   $('scanNote').textContent = 'not scanned yet';
   draw();
 }
-load().catch((e) => { $('rows').innerHTML = `<tr><td colspan="6" class="lanesub">rxapp not reachable: ${esc(e.message)}</td></tr>`; });
+load().catch((e) => { $('rows').innerHTML = `<tr><td colspan="6" class="lanesub">sdrapp not reachable: ${esc(e.message)}</td></tr>`; });
 
-// ------------------------------------------------------------------ transcript (rxapp/ssbvoice.py)
-// While playing with Transcribe or Auto-tune on, a heartbeat tells rxapp which channel to listen to; it stops on
+// ------------------------------------------------------------------ transcript (sdrapp/ssbvoice.py)
+// While playing with Transcribe or Auto-tune on, a heartbeat tells sdrapp which channel to listen to; it stops on
 // its own some seconds after the heartbeats do (Stop, another channel's audio, a closed tab). Auto-tune retunes
-// the channel in rxapp (rxapp/ssbtune.py); the heartbeat's answer says where to.
+// the channel in sdrapp (sdrapp/ssbtune.py); the heartbeat's answer says where to.
 const T = {list: [], newest: 0, playing: null, moveSeen: 0};
 const store = {get: (k) => { try { return localStorage.getItem(k); } catch (e) { return null; } },
   set: (k, v) => { try { localStorage.setItem(k, v); } catch (e) { /* private window */ } }};
@@ -308,7 +308,7 @@ async function tPoll() {
       T.newest = Math.max(T.newest, ...add.map((r) => r.t0));
       tDraw();
     }
-  } catch (e) { /* rxapp restarting */ }
+  } catch (e) { /* sdrapp restarting */ }
 }
 $('tlog').addEventListener('click', (e) => {
   const b = e.target.closest('button[data-clip]'); if (!b) return;

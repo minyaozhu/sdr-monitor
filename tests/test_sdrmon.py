@@ -70,7 +70,7 @@ class NoRadios(unittest.IsolatedAsyncioTestCase):
 
 
 class Routing(unittest.IsolatedAsyncioTestCase):
-    """Which rxapp gets a call. Two stand-ins answer with their name."""
+    """Which sdrapp gets a call. Two stand-ins answer with their name."""
     async def stand_in(self, name, ssrc):
         app = web.Application()
 
@@ -168,8 +168,8 @@ class Routing(unittest.IsolatedAsyncioTestCase):
 class Names(unittest.TestCase):
     def test_nothing_shared_with_rx888_radio(self):
         """Multicast groups, ports and process names: the two backends' differ, and from a separate rx888-radio's."""
-        text = "".join(p.read_text() for p in [*(ROOT / "vhf" / "rxapp").glob("*.py"), ROOT / "vhf" / "voice_session.py"])
-        hf = "".join((ROOT / "hf" / "rxapp" / f"{n}.py").read_text() for n in ("config", "supervisor"))
+        text = "".join(p.read_text() for p in [*(ROOT / "vhf" / "sdrapp").glob("*.py"), ROOT / "vhf" / "voice_session.py"])
+        hf = "".join((ROOT / "hf" / "sdrapp" / f"{n}.py").read_text() for n in ("config", "supervisor"))
         for name in ("rx888-status.local", "rxapp-pcm.local", '"8090"', '"8092"', "b210-", '"ka9q-radio/src/radiod"'):
             self.assertNotIn(name, hf)
         for name in ("voice-ais.local", "voice-aprs.local", "voice-adsb.local", "voice-p25.local", '"tv-iq.local"',

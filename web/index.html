@@ -4,7 +4,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>rxapp</title>
+<title>sdrapp</title>
 <style>
 :root{--bg:#F2F4EE;--bar:#FFFFFF;--ink:#1D2833;--muted:#5A6774;--line:#CBD3D8;--accent:#A3316F;--good:#2E7B57;--bad:#C0392B}
 @media (prefers-color-scheme: dark){:root:not([data-theme="light"]){color-scheme:dark;--bg:#0E151B;--bar:#151F27;--ink:#E4EAEE;--muted:#93A2AE;--line:#2B3843;--accent:#E07BB2;--good:#6CC99A;--bad:#FF6B6B}}
@@ -142,7 +142,7 @@ function show(id) {
   for (const a of nav.querySelectorAll('a')) {
     if (a.dataset.id === t.id) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
   }
-  document.title = `${t.label} · rxapp`;
+  document.title = `${t.label} · sdrapp`;
 }
 window.addEventListener('hashchange', () => show(location.hash.slice(1)));
 
@@ -157,7 +157,7 @@ async function health() {
 }
 health(); setInterval(health, 5000);
 
-// ---- Settings (rxapp/region.py, /api/region): one place for what applies to the whole app
+// ---- Settings (sdrapp/region.py, /api/region): one place for what applies to the whole app
 const setEl = (id) => document.getElementById(id);
 function setDraw(r) {
   const sel = setEl('setRegion');
@@ -167,13 +167,13 @@ function setDraw(r) {
   if (document.activeElement !== setEl('setQth')) setEl('setQth').value = r.qth || '';
   const m = setEl('setMsg'), in_use = r.regions[r.name], next = r.regions[r.next];
   m.className = r.restart ? 'warn' : '';
-  m.textContent = r.env ? `Set by RXAPP_REGION (${in_use}); change it where rxapp is started.`
-    : r.restart ? (r.next !== r.name ? `In use: ${in_use}. ${next} applies after rxapp and the voice session are restarted.`
-                                     : 'The new locator moves the ADS-B area: it applies after rxapp and the voice session are restarted.')
+  m.textContent = r.env ? `Set by SDRAPP_REGION (${in_use}); change it where sdrapp is started.`
+    : r.restart ? (r.next !== r.name ? `In use: ${in_use}. ${next} applies after sdrapp and the voice session are restarted.`
+                                     : 'The new locator moves the ADS-B area: it applies after sdrapp and the voice session are restarted.')
     : `In use: ${in_use}.`;
   m.hidden = false;
 }
-async function setLoad() { try { setDraw(await (await fetch('/api/region')).json()); } catch (e) { /* rxapp restarting */ } }
+async function setLoad() { try { setDraw(await (await fetch('/api/region')).json()); } catch (e) { /* sdrapp restarting */ } }
 async function setSave(body) {
   const m = setEl('setMsg');
   try {
@@ -182,7 +182,7 @@ async function setSave(body) {
     if (!r.ok) { m.className = 'bad'; m.textContent = d.detail || r.statusText; m.hidden = false; return; }
     setDraw(d);
     if (body.qth) m.textContent += ' Pages show the new locator after a reload.';
-  } catch (e) { m.className = 'bad'; m.textContent = 'rxapp not reachable'; m.hidden = false; }
+  } catch (e) { m.className = 'bad'; m.textContent = 'sdrapp not reachable'; m.hidden = false; }
 }
 setEl('setBtn').addEventListener('click', () => {
   const p = setEl('setPanel'); p.hidden = !p.hidden;
@@ -193,7 +193,7 @@ setEl('setClose').addEventListener('click', () => { setEl('setPanel').hidden = t
 setEl('setRegion').addEventListener('change', (e) => setSave({region: e.target.value}));
 setEl('setQth').addEventListener('change', (e) => setSave({qth: e.target.value.trim()}));
 </script>
-<script src="controller.js?v=11"></script>
+<script src="controller.js?v=12"></script>
 <script>show(location.hash.slice(1));</script>
 </body>
 </html>

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // From rx888-radio's web/app.js (its Radio tab), changed for two radios that are both live: state.band says which
 // one the controls tune ("hf" the RX888, "vhf" the B210), and is this page's own. Recording, coverage, the RX888's
-// gain and the voice session are left to rxapp.
+// gain and the voice session are left to sdrapp.
 'use strict';
 
 const $ = (id) => document.getElementById(id);

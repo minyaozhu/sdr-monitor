@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// P25, Live: the 700 MHz trunked system as dsd-fme decodes it (rxapp/p25.py): talkgroups, grants, recorded calls.
+// P25, Live: the 700 MHz trunked system as dsd-fme decodes it (sdrapp/p25.py): talkgroups, grants, recorded calls.
 'use strict';
 
 const $ = (id) => document.getElementById(id);
@@ -140,7 +140,7 @@ if (window.statsReset) statsReset.onChange(() => poll());
 // "play new calls" is listening live: it switches the receiver here (focus.js); unticking doesn't release it
 $('auto').addEventListener('change', () => { if ($('auto').checked && window.receiverFocus) receiverFocus.ensure((f) => f === 'p25' || f === 'window:p25'); });
 
-// ------------------------------------------------------------------ live (rxapp/p25live.py)
+// ------------------------------------------------------------------ live (sdrapp/p25live.py)
 // dsd-fme follows the trunk to each clear call; Listen plays what it decodes. "Follow activity" stays with the
 // call it is playing and moves on when that goes quiet; a talkgroup plays only that one.
 // lead: how far ahead audio is scheduled. It starts at 0.25 s and grows (to 1 s) each time a piece arrives too late
@@ -210,7 +210,7 @@ function drawLive() {
 }
 setInterval(drawLive, 500);
 
-// ------------------------------------------------------------------ situation summary (rxapp/summary.py)
+// ------------------------------------------------------------------ situation summary (sdrapp/summary.py)
 // A local model reads the session's transcripts on request; the page polls while it writes.
 function md(text) {                          // the little Markdown the model writes: ## headings, bullets, **bold**
   const inline = (x) => esc(x).replace(/\*\*(.+?)\*\*/g, '<b>$1</b>');
@@ -327,7 +327,7 @@ function drawSummary(st) {
   if (key !== SUM.shown) { $('sumText').innerHTML = last ? md(last.text) : '<p class="lnow">No summary yet.</p>'; SUM.shown = key; drawPins(last); }
 }
 async function pollSummary() {
-  try { drawSummary(await api('/api/p25/summary?session=' + encodeURIComponent(S.session))); } catch (e) { /* rxapp restarting */ }
+  try { drawSummary(await api('/api/p25/summary?session=' + encodeURIComponent(S.session))); } catch (e) { /* sdrapp restarting */ }
 }
 $('sumGo').addEventListener('click', async () => {
   $('sumGo').disabled = true;
@@ -361,7 +361,7 @@ async function poll() {
     const calls = S.threads.flatMap((th) => th.calls).sort((a, b) => b.t - a.t);
     S.calls = calls;
     const err = trunk.error || (st.p25 && st.p25.error);
-    const notice = !S.live ? 'No P25 session is running: start voice_session.py with a p25 window (see rxapp/README.md).'
+    const notice = !S.live ? 'No P25 session is running: start voice_session.py with a p25 window (see sdrapp/README.md).'
       : err ? err
       : !st.listening ? 'The P25 window runs only while the receiver is held here: press “Switch receiver here” above. (It is left out of the normal rotation.)'
       : trunk.running && !trunk.locked ? 'Looking for the control channel…' : '';

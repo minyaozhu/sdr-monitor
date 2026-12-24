@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""The two radios. Each is run by an rxapp and used here through its API: the RX888's is hf/ (port 8093), the B210's
+"""The two radios. Each is run by an sdrapp and used here through its API: the RX888's is hf/ (port 8093), the B210's
 vhf/ (port 8092); services.py starts them. For the RX888 + B210 page this keeps one listening
 channel per open use on each, labelled so that it can be cleaned up after a crash."""
 import asyncio
@@ -18,7 +18,7 @@ VHF_RANGE, GAIN = (50e6, 6000e6), (0.0, 76.0)
 
 
 class Refused(ValueError):
-    """rxapp answered no; status is its HTTP status."""
+    """sdrapp answered no; status is its HTTP status."""
 
     def __init__(self, status, detail):
         super().__init__(detail)
@@ -31,7 +31,7 @@ class Radio:
     def __init__(self, base=None, backend=None):
         self.backend = backend
         self.base = base or self.base
-        self.channels = {}                  # ssrc -> rxapp's description, only ours
+        self.channels = {}                  # ssrc -> sdrapp's description, only ours
         self.last = {"ok": False, "error": "Connecting"}
         self.health = {}
 
@@ -58,19 +58,19 @@ class Radio:
                 d = await r.json(content_type=None)
                 if r.status >= 400:
                     detail = d.get("detail") if isinstance(d, dict) else None
-                    raise Refused(r.status, detail if isinstance(detail, str) else f"rxapp refused this ({r.status})")
+                    raise Refused(r.status, detail if isinstance(detail, str) else f"sdrapp refused this ({r.status})")
                 return d
         except (aiohttp.ClientError, asyncio.TimeoutError) as e:
             raise ConnectionError(self.offline) from e
 
     def state(self, h):
-        """rxapp's health -> what the page shows."""
+        """sdrapp's health -> what the page shows."""
         return {"ok": bool(h.get("ok")), "samprate": h.get("input_samprate"), "if_power_db": h.get("if_power_db"),
                 "rf_gain_db": h.get("rf_gain_db"), "overloads": h.get("overloads_recent"),
                 "error": None if h.get("ok") else self.backend.why() if self.backend else "its radiod isn't answering"}
 
     async def _watch(self):
-        """Once a second: rxapp's health and our channels' levels. A channel rxapp has forgotten (it restarted) is
+        """Once a second: sdrapp's health and our channels' levels. A channel sdrapp has forgotten (it restarted) is
         dropped here too, and the page makes a new one."""
         while True:
             try:
@@ -92,7 +92,7 @@ class Radio:
             except ConnectionError as e:
                 self.last = {"ok": False, "error": str(e)}
             except Exception:
-                log.exception("rxapp")
+                log.exception("sdrapp")
             await asyncio.sleep(1)
 
     # -- our channels ---------------------------------------------------------------------------------
@@ -108,13 +108,13 @@ class Radio:
         return d
 
     async def owns(self, ssrc):
-        """Is this one of this rxapp's channels (any page's)?"""
+        """Is this one of this sdrapp's channels (any page's)?"""
         with contextlib.suppress(ConnectionError, Refused):
             return any(c["ssrc"] == ssrc for c in await self.call("GET", "/api/channels"))
         return False
 
     async def panels(self, wanted: asyncio.Queue, on_info, on_frame):
-        """Relay one page's panel feeds. `wanted` carries its list of HF ranges. Reconnects when rxapp is back."""
+        """Relay one page's panel feeds. `wanted` carries its list of HF ranges. Reconnects when sdrapp is back."""
         ranges = None
         while True:
             with contextlib.suppress(aiohttp.ClientError, asyncio.TimeoutError):
@@ -132,7 +132,7 @@ class Radio:
                             if m.type == aiohttp.WSMsgType.TEXT:
                                 on_info(json.loads(m.data))
                             elif m.type == aiohttp.WSMsgType.BINARY and (m.data[:4] == bytes(4)) == (self.band == "vhf"):
-                                on_frame(m.data)            # feed 0 is an rxapp's VHF tuner: only the B210's counts
+                                on_frame(m.data)            # feed 0 is an sdrapp's tuner window: only the B210's counts
                     finally:
                         task.cancel()
             on_info({})

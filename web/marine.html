@@ -183,10 +183,10 @@ button.on{background:var(--magenta)}
 <body>
 <div class="wrap">
   <header>
-    <div class="eyebrow"><a href="/" target="_top" style="color:inherit">rxapp</a> · marine VHF · B210</div>
+    <div class="eyebrow"><a href="/" target="_top" style="color:inherit">sdrapp</a> · marine VHF · B210</div>
     <div class="titlerow"><h1>Bay Maritime, Live</h1>
       <nav class="seg modes" aria-label="Service"><a href="safety.html">Public safety</a><a href="marine.html" class="on" aria-current="page">Maritime</a></nav></div>
-    <p class="sub">Ships on San Francisco Bay from their AIS position reports, marine radio (channel 16, the Coast Guard, San Francisco Vessel Traffic Service) recorded and transcribed, and NOAA weather radio, all from one window of the B210's VHF tuner (155.7–164.1 MHz). The marine window runs only while the receiver is held here: press “Switch receiver here”.</p>
+    <p class="sub">Ships on San Francisco Bay from their AIS position reports, marine radio (channel 16, the Coast Guard, San Francisco Vessel Traffic Service) recorded and transcribed, and NOAA weather radio, all from one window of the B210's range (155.7–164.1 MHz). The marine window runs only while the receiver is held here: press “Switch receiver here”.</p>
     <div class="facts">
       <span><b>STATUS</b><em id="fLive" class="live off" style="font-style:normal"><i></i>–</em></span>
       <span><b>AIS</b><em id="fAis" style="font-style:normal">–</em></span>
@@ -233,12 +233,12 @@ button.on{background:var(--magenta)}
   <p class="caveat">Ship positions are what the ships themselves broadcast (AIS), decoded on this Mac with AIS-catcher. Ships transmit from sea level at 2–12.5 W, so they need a clear line of sight from the antenna to the water: with an indoor or low antenna, expect few or none (the B210 hears weather radio from mountaintop transmitters long before it hears ships). Voice is raw Whisper output with a marine vocabulary hint; the digital calling channel (DSC, ch 70) and AIS are not transcribed. Weather radio is for listening only.</p>
 </div>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
-<script src="audiofocus.js?v=2"></script>
-<script src="statsreset.js?v=2" data-page="marine"></script>
+<script src="audiofocus.js?v=3"></script>
+<script src="statsreset.js?v=3" data-page="marine"></script>
 <script src="/api/region.js"></script>
 <script src="marine.js?v=13"></script>
-<script src="focus.js?v=2" data-focus="marine" data-what="the marine window (ships, marine radio, weather)"></script>
+<script src="focus.js?v=3" data-focus="marine" data-what="the marine window (ships, marine radio, weather)"></script>
 <script src="spectheme.js?v=3"></script>
-<script src="minispec.js?v=14"></script>
+<script src="minispec.js?v=15"></script>
 </body>
 </html>

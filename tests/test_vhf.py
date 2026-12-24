@@ -10,7 +10,7 @@ from types import SimpleNamespace as NS
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "vhf"))
-from rxapp import panels, tv  # noqa: E402
+from sdrapp import panels, tv  # noqa: E402
 
 
 class Panels(unittest.TestCase):

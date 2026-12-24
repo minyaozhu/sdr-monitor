@@ -2,7 +2,7 @@
 // The TV tab's strip over the whole TV band: one slot per RF channel, 2 to 36, with its spectrum. The B210 shows
 // about 51 MHz at once, so while the tuner is near them some 8 channels are live; the others keep the last picture
 // the receiver took of them, dimmed, with its age. Drawing it never moves the tuner. A click on a slot tunes to it.
-// Data: /ws/panels (rxapp/panels.py). tv.js calls tvBand.update(state, busy) and sets tvBand.pick.
+// Data: /ws/panels (sdrapp/panels.py). tv.js calls tvBand.update(state, busy) and sets tvBand.pick.
 'use strict';
 window.tvBand = (function () {
   const box = document.getElementById('band'), row = document.getElementById('bandRow'), cv = document.getElementById('bandCv');

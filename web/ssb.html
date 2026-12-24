@@ -187,7 +187,7 @@ tr.activity td.name{font-style:italic;color:var(--muted)}
 <body>
 <div class="wrap">
   <header>
-    <div class="eyebrow"><a href="/" target="_top" style="color:inherit">rxapp</a> · SSB voice · HF · RX-888</div>
+    <div class="eyebrow"><a href="/" target="_top" style="color:inherit">sdrapp</a> · SSB voice · HF · RX888</div>
     <h1>SSB Voice</h1>
     <p class="sub">Single-sideband voice on HF: amateur radio nets and conversations, oceanic aviation (San Francisco Radio works the Pacific), Honolulu VOLMET weather, the US Air Force HF network and the Coast Guard. Scan to see which channels have a signal right now, click to listen, nudge the tuning until voices sound natural, or let auto-tune do it from the voices.</p>
   </header>
@@ -234,13 +234,13 @@ tr.activity td.name{font-style:italic;color:var(--muted)}
     <audio id="tPlayer" preload="none"></audio>
   </div>
 
-  <p class="caveat">Frequencies are dial (suppressed-carrier) frequencies; the voice is 300–2700 Hz above them (USB) or below (LSB). Amateurs use LSB below 10 MHz, except the 60 m channels, and USB above; aviation, military and marine HF voice is USB. The signal column is the strongest speech in each channel's voice band from your last scan, against the local noise floor: SSB is silent between words, so a quiet channel may just be between transmissions. In the amateur bands, a scan also finds conversations anywhere in the phone segments (“activity”); the tuning there is a guess from where the speech energy sits, so nudge it. Transcription (on Mac, Whisper) only hears what this page plays: SSB never goes quiet, so it first looks for a voice's pitch in the sound (it still finds it when the tuning is off) and sends only those stretches to Whisper; hiss, static and data are skipped. Clips and text are kept 7 days. Auto-tune uses the same spoken stretches: a voice's harmonics sit at whole multiples of its pitch, so after about two seconds of speech it can tell how far off they are and retune (within ~5 Hz); amateur nets sit on whole or half kHz, so a result that close is put on it. It moves only for speech, and after the first correction only when two stretches in a row agree. Listening or scanning holds the receiver on the HF input (FT8, WSPR and SSTV keep running; the VHF rotation pauses) until “Resume rotation”.</p>
+  <p class="caveat">Frequencies are dial (suppressed-carrier) frequencies; the voice is 300–2700 Hz above them (USB) or below (LSB). Amateurs use LSB below 10 MHz, except the 60 m channels, and USB above; aviation, military and marine HF voice is USB. The signal column is the strongest speech in each channel's voice band from your last scan, against the local noise floor: SSB is silent between words, so a quiet channel may just be between transmissions. In the amateur bands, a scan also finds conversations anywhere in the phone segments (“activity”); the tuning there is a guess from where the speech energy sits, so nudge it. Transcription (on Mac, Whisper) only hears what this page plays: SSB never goes quiet, so it first looks for a voice's pitch in the sound (it still finds it when the tuning is off) and sends only those stretches to Whisper; hiss, static and data are skipped. Clips and text are kept 7 days. Auto-tune uses the same spoken stretches: a voice's harmonics sit at whole multiples of its pitch, so after about two seconds of speech it can tell how far off they are and retune (within ~5 Hz); amateur nets sit on whole or half kHz, so a result that close is put on it. It moves only for speech, and after the first correction only when two stretches in a row agree. Listening or scanning uses the RX888 only (FT8, WSPR and SSTV keep running, and so does everything on the B210).</p>
 </div>
-<script src="audiofocus.js?v=2"></script>
-<script src="ndjson.js?v=1"></script>
+<script src="audiofocus.js?v=3"></script>
+<script src="ndjson.js?v=2"></script>
 <script src="/api/region.js"></script>
-<script src="ssb.js?v=16"></script>
+<script src="ssb.js?v=17"></script>
 <script src="spectheme.js?v=3"></script>
-<script src="minispec.js?v=14"></script>
+<script src="minispec.js?v=15"></script>
 </body>
 </html>

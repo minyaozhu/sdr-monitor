@@ -219,7 +219,7 @@ abbr.code{text-decoration:underline dotted var(--magenta);text-underline-offset:
 <body>
 <div class="wrap">
   <header>
-    <div class="eyebrow"><a href="/" target="_top" style="color:inherit">rxapp</a> · public safety · RX888 + B210</div>
+    <div class="eyebrow"><a href="/" target="_top" style="color:inherit">sdrapp</a> · public safety · RX888 + B210</div>
     <div class="titlerow"><h1>Bay Public Safety, Live</h1>
       <nav class="seg modes" aria-label="Service"><a href="safety.html" class="on" aria-current="page">Public safety</a><a href="marine.html">Maritime</a></nav></div>
     <p class="sub">Unencrypted public-safety radio around the Bay: CHP's low-band channels on the RX888 and VHF-high channels on the B210, both at the same time, recorded and transcribed on this Mac. Digital (P25/DMR) transmissions are logged, not decoded. Calls are grouped into incidents, typed from their radio codes and placed at the highway junction or town they name, with a timeline you can play back. Recordings and transcripts are deleted after 7 days.</p>
@@ -294,7 +294,7 @@ abbr.code{text-decoration:underline dotted var(--magenta);text-underline-offset:
     <div class="tl tlscroll"><svg id="timeline" role="img" aria-label="Timeline of transmissions by channel"></svg></div>
   </div>
 
-  <p class="caveat">Transcripts are raw Whisper output from noisy FM audio, shown twice: plain, and with a police vocabulary hint. Code meanings are the common ones and vary by agency. Digital detection is a heuristic (steady level and a flat spectrum), so some noisy voice may be flagged digital and the other way round. The receiver rotates through airband and public-safety windows, so each channel is heard part of the time; the header says what's being listened to now. Listening to unencrypted public-safety radio is generally legal in the US; publishing or acting on what you hear is restricted, so this stays on this Mac. Map positions are approximate: towns from a built-in list, highway + cross street looked up on OpenStreetMap (only road and place names are sent, never house numbers).</p>
+  <p class="caveat">Transcripts are raw Whisper output from noisy FM audio, shown twice: plain, and with a police vocabulary hint. Code meanings are the common ones and vary by agency. Digital detection is a heuristic (steady level and a flat spectrum), so some noisy voice may be flagged digital and the other way round. The low band is heard all the time on the RX888. The B210 rotates through its airband, VHF-high and APRS windows, so VHF-high is heard part of the time; the header says what's being listened to now. Listening to unencrypted public-safety radio is generally legal in the US; publishing or acting on what you hear is restricted, so this stays on this Mac. Map positions are approximate: towns from a built-in list, highway + cross street looked up on OpenStreetMap (only road and place names are sent, never house numbers).</p>
 </div>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
 <script>
@@ -306,13 +306,13 @@ window.fetch = (u, o) => plainFetch(typeof u === 'string' && u.startsWith('/api/
 if (RADIO === 'rx888') window.focusWant = 'hf';          // the low band is heard whenever the RX888 is on HF
 </script>
 <script src="bayps.js?v=3"></script>
-<script src="audiofocus.js?v=2"></script>
+<script src="audiofocus.js?v=3"></script>
 <script src="clips.js?v=2"></script>
-<script src="statsreset.js?v=2" data-page="safety"></script>
+<script src="statsreset.js?v=3" data-page="safety"></script>
 <script src="/api/region.js"></script>
-<script src="safety.js?v=23"></script>
-<script src="focus.js?v=2" data-focus="safety" data-what="public safety"></script>
+<script src="safety.js?v=24"></script>
+<script src="focus.js?v=3" data-focus="safety" data-what="public safety"></script>
 <script src="spectheme.js?v=3"></script>
-<script src="minispec.js?v=14"></script>
+<script src="minispec.js?v=15"></script>
 </body>
 </html>

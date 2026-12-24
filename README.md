@@ -4,12 +4,12 @@ One monitor over two radios on an Apple-silicon Mac:
 
 | Radio | Covers | Owned by |
 |---|---|---|
-| RX-888 MkII | 0-64 MHz | this project: `hf/`, rx888-radio's backend, with its own `radiod` |
-| USRP B210 | everything above 64 MHz | this project: a copy of rxapp (`vhf/`) with its own `radiod`, through SoapySDR and SoapyUHD |
+| RX888 MkII | 0-64 MHz | this project: `hf/`, rx888-radio's backend, with its own `radiod` |
+| USRP B210 | everything above 64 MHz | this project: a copy of sdrapp (`vhf/`) with its own `radiod`, through SoapySDR and SoapyUHD |
 
 ## Status (23 Dec 2026)
 
-- Works: the pinned builds, and a second radiod running beside rxapp (tested with simulated input at 8 MS/s).
+- Works: the pinned builds, and a second radiod running beside sdrapp (tested with simulated input at 8 MS/s).
 - Works: the B210 through radiod, receive only. 56 MS/s over USB 3, its highest rate (about 51 MHz shown at once, for about
   1.2 CPU cores). Not tested: long runs, transmitting, both channels together.
 - The board is OpenSourceSDRLab's B210 Kintex-7 (XC7K325T), not an Ettus one. It needs its maker's FPGA image, which
@@ -42,16 +42,16 @@ Ranges below 64 MHz use the RX888, everything above it the B210, and both work a
 How it fits together:
 
 - `web/` is rx888-radio's interface at its commit 2533c99, with small changes (compare with that commit); `web/both/`
-  is the first tab. Its calls go through `sdrmon/server.py`, whose `radio_for` picks the radio's rxapp.
+  is the first tab. Its calls go through `sdrmon/server.py`, whose `radio_for` picks the radio's sdrapp.
 - `hf/` is rx888-radio's backend at the same commit, on port 8093. It keeps the RX888 on HF, and its voice session records
   low-band public safety. The FT8, WSPR, CW and SSTV monitors run beside it.
-- `vhf/` is the same backend changed for the B210, on port 8092: `vhf/rxapp/vhf.py` replaces its tuner. Only the files
+- `vhf/` is the same backend changed for the B210, on port 8092: `vhf/sdrapp/vhf.py` replaces its tuner. Only the files
   that differ are there; the rest are links to `hf/`. Its voice session takes airband, public safety and APRS in turn, and
   marine, P25 or UHF while their tab holds it.
 - `sdrmon/services.py` starts both, with their radiods and voice sessions, starts them again if they stop, and stops them.
-- rx888-radio's tuner shows 8.4 MHz, the B210 about 51, so ranges split there are whole here: airband 118-137 MHz, VHF-high
+- The B210 shows about 51 MHz at once, so these ranges are each watched whole: airband 118-137 MHz, VHF-high
   150.8-162, UHF 450-470, P25 769-775. A survey step covers 48 MHz (200-1000 MHz in about 40 s), and FM or airband is
-  scanned without moving the tuner. The windows are in `sdrmon/services.py` (`127.5/20` is 20 MHz around 127.5).
+  scanned without moving the tuner. A voice window can be up to about 24 MHz wide; they are in `sdrmon/services.py` (`127.5/20` is 20 MHz around 127.5).
 - The TV tab's strip (`web/tvband.js`) shows channels 2-36. The 7 or 8 in the tuner's view are live; the others are dimmed,
   with the last picture taken of them and its age. Click one to watch it. A station's name shows once it has been watched.
 - Recordings, transcripts, settings and logs are in `data/hf/` and `data/vhf/` (not in git). Session lists show both.
@@ -74,7 +74,7 @@ scripts/run_radiod.sh b210          # or: simulated
 
 - One radiod per radio. They run as `rx888-129-radiod` and `b210-radiod`, with multicast names of their own, because a
   separate rx888-radio stops every process called `ka9q-radio/src/radiod`.
-- Don't run `b2xx_fx3_utils -U` (resets all USB, the RX-888 included) or `-B` / `-u` (write the B210's EEPROM).
+- Don't run `b2xx_fx3_utils -U` (resets all USB, the RX888 included) or `-B` / `-u` (write the B210's EEPROM).
   `-v 0x2500 -p 0x0020 -D` restarts only the B210.
 - After its firmware loads, the B210 reconnects as a new USB device, which macOS can take a while to attach.
 

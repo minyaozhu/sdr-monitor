@@ -4,7 +4,7 @@
 // second: it returns {lo, hi, label, marks: [{f, label}]} (Hz): the page's own range, whatever the receiver is on
 // (null only while its data loads: the tile then waits, or keeps its last range). Helpers for it: miniSpec.voice(status, service) for the voice-session pages,
 // miniSpec.around(f, mode) for a tuned SSB / AM / FM frequency.
-// Data: /ws/panels (rxapp/panels.py), the Radio tab's feed. An HF range is live while the receiver is on HF; a
+// Data: /ws/panels (sdrapp/panels.py), the Radio tab's feed. An HF range is live from the RX888; a
 // VHF range is live while the tuner's window (about 51 MHz) covers it; otherwise the tile shows its last picture.
 // A mark {f, label, width, play: true} is the channel being listened to: drawn as a shaded band. A range may
 // offer a closer look, {..., zoom: {lo, hi, label, marks}}: the tile then shows a zoom button that switches to it.
@@ -73,12 +73,12 @@
     if (!i) return null;
     if (i.band === 'vhf' && i.vhf.center_hz) {
       const c = i.vhf.center_hz, s = i.vhf.span_hz;
-      return {lo: c - s / 2, hi: c + s / 2, label: `VHF tuner window · ${fmt(c)}`};
+      return {lo: c - s / 2, hi: c + s / 2, label: `B210 window · ${fmt(c)}`};
     }
-    return {lo: 0, hi: i.coverage_hz, label: 'HF input'};
+    return {lo: 0, hi: i.coverage_hz, label: 'RX888'};
   }
   const isHF = (r) => M.info && r.hi <= M.info.coverage_hz;
-  // force: ask again even for the same ranges, which also brings back the last pictures rxapp kept (a VHF window
+  // force: ask again even for the same ranges, which also brings back the last pictures sdrapp kept (a VHF window
   // the tuner isn't on now shows how it looked when it was)
   function subscribe(force) {
     const r = range();
@@ -244,7 +244,7 @@
     box.querySelector('.ms-label').textContent = r.label || `${fmt(r.lo)} – ${fmt(r.hi)}`;
     box.querySelector('.ms-label').title = `${fmt(r.lo)} – ${fmt(r.hi)}`;
     st.className = 'ms-st' + (live ? ' live' : '');
-    const why = !M.info ? 'connecting…' : isHF(r) ? (M.info.band === 'hf' ? 'waiting…' : 'receiver on VHF') : (M.info.band === 'vhf' ? 'outside the tuner window' : 'receiver on HF');
+    const why = !M.info ? 'connecting…' : isHF(r) ? (M.info.band === 'hf' ? 'waiting…' : 'RX888 not on HF') : (M.info.band === 'vhf' ? 'outside the tuner window' : 'B210 not ready');
     const age = tnow - newest, ago = age < 5400 ? `${Math.round(age / 60)} min` : age < 172800 ? `${Math.round(age / 3600)} h` : `${Math.round(age / 86400)} days`;
     st.textContent = live ? '● live' : newest ? `${why} · picture ${ago} old` : why;
   }

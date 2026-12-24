@@ -4,8 +4,8 @@
 // page (wspr.js) each make one with bandFall({...}), saying what their decodes look like; the page's markup has
 // #fallPanel with #fallBands (one-hot band buttons), #fallNote, #fall (canvas) and #fallList.
 //
-// The rows come from rxapp (rxapp/bandfall.py): the monitors hear every band all the time the receiver is on HF,
-// and rxapp keeps each band's rows for the whole window, stamped in air time like the decodes. So a band shows
+// The rows come from sdrapp (sdrapp/bandfall.py): the monitors hear every band all the time the RX888 runs,
+// and sdrapp keeps each band's rows for the whole window, stamped in air time like the decodes. So a band shows
 // its recent past at once; the page asks for the whole window when the band changes, then for newer rows every
 // second. Rows are bytes, dB = db_floor + v * db_step. The band buttons show each band's count of decodes in
 // the page's window; exactly one is on.
@@ -21,7 +21,7 @@ function bandFall(o) {
   const F = {band: null, rows: [], info: null, last: 0, busy: false, hits: [], list: []};   // rows: {t, v: Uint8Array}
   const esc = (x) => String(x ?? '').replace(/[&<>"]/g, (c) => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'})[c]);
 
-  // ---------------------------------------------------------------- rows from rxapp
+  // ---------------------------------------------------------------- rows from sdrapp
   async function poll(fresh) {
     if (!cur || F.busy || (document.hidden && !fresh)) return;
     const band = cur;
@@ -42,9 +42,9 @@ function bandFall(o) {
       const dial = o.bands().find((b) => b.band === band);
       const age = F.rows.length ? Date.now() / 1000 - F.rows[F.rows.length - 1].t : Infinity;
       $f('fallNote').textContent = age < 6 ? `live · ${dial ? (dial.dial_hz / 1e3).toFixed(1) + ' kHz USB · ' : ''}from the ${o.what} monitor`
-        : F.rows.length ? 'no new audio: the receiver is off HF (or the monitor stopped)'
-        : `no audio for ${band} yet: the ${o.what} monitor runs while the receiver is on HF`;
-    } catch (e) { $f('fallNote').textContent = 'rxapp not reachable'; }
+        : F.rows.length ? 'no new audio: the RX888 is off HF (or the monitor stopped)'
+        : `no audio for ${band} yet: the ${o.what} monitor runs while the RX888 is receiving`;
+    } catch (e) { $f('fallNote').textContent = 'sdrapp not reachable'; }
     finally { F.busy = false; }
     draw();
   }

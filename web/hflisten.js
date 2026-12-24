@@ -2,9 +2,8 @@
 // Listen on the weak-signal pages (FT8, FT4, WSPR): a band picker and a Listen button in #listenBox. It plays
 // the band's dial frequency in USB, so the whole 3 kHz the decoder hears comes through as tones (FT8's 8-tone
 // warble every 15 s, WSPR's slow drift near 1500 Hz). The page gives its bands with hfListen.setBands([{band,
-// dial_hz}]) and may start a band with hfListen.play(band). On HF already (the monitors' input) it just
-// listens and leaves the receiver to whichever page holds it; on VHF it takes the receiver over to HF, like
-// the SSB and CW pages.
+// dial_hz}]) and may start a band with hfListen.play(band). It plays on the RX888, which is always on HF
+// (the monitors' input), and leaves it to whichever page holds it.
 'use strict';
 (function () {
   const box = document.getElementById('listenBox');
@@ -84,14 +83,14 @@
       if (audio.next < now + 0.05 || audio.next > now + 1.0) audio.next = now + 0.2;
       src.start(audio.next); audio.next += buf.duration;
     };
-    // rxapp restart or network blip: reconnect to the channel still wanted; 4404 means it's gone, make a new one
+    // sdrapp restart or network blip: reconnect to the channel still wanted; 4404 means it's gone, make a new one
     ws.onclose = (e) => {
       if (audio.ws !== ws || !P.playing) return;
       audio.ws = null;
       audio.retry = setTimeout(async () => {
         audio.retry = null;
         if (!P.playing || audio.ssrc !== ssrc) return;
-        try { if (e.code === 4404) P.ssrc = await create(P.playing.freq); } catch (err) { /* rxapp still starting: try again */ }
+        try { if (e.code === 4404) P.ssrc = await create(P.playing.freq); } catch (err) { /* sdrapp still starting: try again */ }
         connect(e.code === 4404 ? P.ssrc : ssrc);
       }, 1000);
     };

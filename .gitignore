@@ -7,4 +7,4 @@ tools/*/
 firmware/uhd-images/
 # generated at run time
 radiod/state/
-data/
+/data/

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // L-band survey: 1000-1700 MHz on the B210. Unlike the UHF survey there is no stored morning sweep:
 // the chart is the last live survey of this page (GET /api/survey/last?page=lband), and "Survey live" sweeps the
-// chart's range again (POST /api/survey/stream?page=lband, rxapp/jobs.py Scanner.survey), redrawing window by window.
+// chart's range again (POST /api/survey/stream?page=lband, sdrapp/jobs.py Scanner.survey), redrawing window by window.
 // The cards' "Measured" lines and the signals table are worked out from that survey.
 'use strict';
 
@@ -240,7 +240,7 @@ async function startSurvey() {
 $('survey').addEventListener('click', async () => {
   if (!LIVE.running) { startSurvey(); return; }
   $('survey').disabled = true; $('surveyNote').textContent = 'stopping after this window…';
-  try { await fetch('/api/survey/stop', {method: 'POST'}); } catch (e) { /* rxapp restarting */ }
+  try { await fetch('/api/survey/stop', {method: 'POST'}); } catch (e) { /* sdrapp restarting */ }
 });
 
 // ------------------------------------------------------------------ load
