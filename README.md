@@ -53,6 +53,7 @@ Ranges below 64 MHz use the RX888, everything above it the B210, and both work a
 | Tab | RX888 | B210 |
 |---|---|---|
 | RX888 + B210 | HF panels | VHF / UHF panels |
+| Explore | 0.1-64 MHz | 64 MHz to 6 GHz |
 | Broadcast | AM, shortwave | FM |
 | SSB, HF Weak Signal, SSTV | all | |
 | Survey | 0.1-64 MHz | 64 MHz to 6 GHz, in five ranges |
@@ -72,10 +73,13 @@ How it fits together:
 - The B210 shows about 51 MHz at once, so these ranges are each watched whole: airband 118-137 MHz, VHF-high
   150.8-162, UHF 450-470, P25 769-775. A survey step covers 48 MHz (200-1000 MHz in about 40 s, 2.7-6 GHz in about 3 minutes), and FM or airband is
   scanned without moving the tuner. A voice window can be up to about 24 MHz wide; they are in `sdrmon/services.py` (`127.5/20` is 20 MHz around 127.5).
+- The Explore tab puts the last survey of a range over a live view of any part of it: pick a signal to tune onto it, zoom from
+  everything live to 4 kHz, and listen. Looking around never moves the B210's tuner; tuning outside its window, or surveying, does.
+  Its view is one spectrum channel of its own (`hf/sdrapp/zoom.py`).
 - The TV tab's strip (`web/tvband.js`) shows channels 2-36. The 7 or 8 in the tuner's view are live; the others are dimmed,
   with the last picture taken of them and its age. Click one to watch it. A station's name shows once it has been watched.
 - Recordings, transcripts, settings and logs are in `data/hf/` and `data/vhf/` (not in git). Session lists show both.
-- The B210 has one tuner. Tuning it by hand on the first tab, FM, TV and the surveys pause its voice session; the button
+- The B210 has one tuner. Tuning it by hand on the first tab or Explore, FM, TV and the surveys pause its voice session; the button
   on that tab, or "Resume rotation", starts it again.
 
 It all listens on this Mac only.

@@ -29,6 +29,7 @@ from .auth import Auth, AuthMiddleware
 from .broadcast import Eibi, stations as broadcast_stations
 from . import ssb
 from .panels import PanelHub
+from . import zoom
 from .vhf import WINDOW_HZ
 from .bandfall import Fall, Falls
 from .ft8 import FT4, Ft8, conversations
@@ -1928,6 +1929,27 @@ async def ws_panels(ws: WebSocket):
         await S.panels.serve(ws)
     except (WebSocketDisconnect, RuntimeError, ValueError):
         pass
+
+
+@app.websocket("/ws/zoom")
+async def ws_zoom(ws: WebSocket):
+    """The Explore tab's spectrum: send {"lo", "hi"} in Hz, frames of exactly that come back (see zoom.py)."""
+    await ws.accept()
+    try:
+        await zoom.serve(ws, S.radio)
+    except (WebSocketDisconnect, RuntimeError):
+        pass
+
+
+@app.get("/api/zoom/find")
+async def zoom_find(near_hz: float, reach_hz: float = 50e3, span_hz: float = 200e3):
+    """The signal nearest a survey's find, measured live: its edges, middle and strongest point; null if it's quiet."""
+    if not (0 < near_hz < 1e10 and 0 < reach_hz <= span_hz <= 8e6):
+        raise HTTPException(400, "near_hz, and 0 < reach_hz <= span_hz <= 8 MHz")
+    try:
+        return await zoom.find(S.radio, near_hz, reach_hz, span_hz)
+    except ValueError as e:
+        raise HTTPException(409, str(e))
 
 
 @app.websocket("/ws/status")

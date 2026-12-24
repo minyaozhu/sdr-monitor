@@ -11,7 +11,7 @@ from types import SimpleNamespace as NS
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "vhf"))
-from sdrapp import dmr, incidents, jobs, panels, sessions, tv  # noqa: E402
+from sdrapp import dmr, incidents, jobs, panels, sessions, tv, zoom  # noqa: E402
 
 
 class Survey(unittest.TestCase):
@@ -45,6 +45,121 @@ class Survey(unittest.TestCase):
             self.assertNotIn(None, r["mx"])
             self.assertTrue(70e6 <= min(self.tuned) and max(self.tuned) <= 6000e6)     # what the B210's chip is made for
         self.assertRaises(ValueError, self.sweep, 5990e6, 6010e6)
+
+    def test_each_cell_says_where_its_peak_was(self):
+        r = self.sweep(1940e6, 1980e6)
+        self.assertEqual(len(r["pf"]), len(r["mx"]))
+        self.assertTrue(all(0 <= v < 100 for v in r["pf"]))
+
+
+class Zoom(unittest.TestCase):
+    """The Explore tab's view: a channel wherever the tuner's window reaches, never outside it."""
+    def setUp(self):
+        self.addCleanup(setattr, zoom, "LeasedSpectrumStream", zoom.LeasedSpectrumStream)
+        made = self.made = []
+
+        class Stream:
+            def __init__(self, control, frequency_hz, bin_count, resolution_bw, on_spectrum):
+                self.f, self.bin, self.send, self.open = frequency_hz, resolution_bw, on_spectrum, None
+                made.append(self)
+
+            def start(self):
+                self.open = True
+
+            def stop(self):
+                self.open = False
+
+            def set_frequency(self, f):
+                self.f = f
+
+            def frame(self, f=None, level=None):
+                db = np.linspace(-120, -100, zoom.BINS) if level is None else np.full(zoom.BINS, level)
+                self.send(NS(frequency=self.f if f is None else f, spectrum=NS(bin_power_db=db)))
+        zoom.LeasedSpectrumStream = Stream
+        self.vhf = NS(center_hz=138.5e6)
+        self.vhf.in_window = lambda f: abs(f - self.vhf.center_hz) <= 25.76e6
+        self.radio = NS(band="vhf", vhf_paused=False, vhf=self.vhf, ctl=None)
+
+    def run_page(self, steps):
+        class Ws:
+            def __init__(self):
+                self.asks, self.said, self.frames = asyncio.Queue(), [], []
+
+            async def receive_json(self):
+                d = await self.asks.get()
+                if d is None:
+                    raise RuntimeError("the page left")
+                return d
+
+            async def send_json(self, d):
+                self.said.append(d)
+
+            async def send_bytes(self, b):
+                self.frames.append(b)
+
+        async def go():
+            ws = Ws()
+            task = asyncio.create_task(zoom.serve(ws, self.radio))
+            for step in steps:
+                r = step(ws)
+                if r is not None:
+                    ws.asks.put_nowait(r)
+                await asyncio.sleep(0.12)
+            ws.asks.put_nowait(None)
+            await asyncio.gather(task, return_exceptions=True)
+            return ws
+        return asyncio.run(go())
+
+    def test_frames_are_exactly_the_view(self):
+        ws = self.run_page([lambda ws: {"lo": 162.3e6, "hi": 162.5e6}, lambda ws: self.made[0].frame()])
+        self.assertEqual(len(ws.frames), 1)
+        first, = np.frombuffer(ws.frames[0], "<f8", 1, 4)
+        self.assertEqual(first, 162.3e6)
+        self.assertEqual(len(ws.frames[0]), 28 + 4 * zoom.BINS)
+        self.assertFalse(self.made[0].open)                    # the page left: its channel went too
+
+    def test_old_and_empty_frames_are_dropped(self):
+        ws = self.run_page([lambda ws: {"lo": 162.3e6, "hi": 162.5e6}, lambda ws: self.made[0].frame(f=150e6),
+                            lambda ws: self.made[0].frame(level=-100.0)])
+        self.assertEqual(ws.frames, [])
+
+    def test_panning_keeps_the_channel_and_zooming_replaces_it(self):
+        self.run_page([lambda ws: {"lo": 162.3e6, "hi": 162.5e6}, lambda ws: {"lo": 162.4e6, "hi": 162.6e6},
+                       lambda ws: {"lo": 162.4e6, "hi": 162.5e6}])
+        self.assertEqual(len(self.made), 2)
+        self.assertEqual((round(self.made[0].f), self.made[0].open, self.made[1].open), (162500000, False, False))
+
+    def test_it_stops_when_the_tuner_leaves_and_comes_back_with_it(self):
+        def away(ws):
+            self.vhf.center_hz = 460e6
+
+        def back(ws):
+            self.assertFalse(self.made[0].open)
+            self.vhf.center_hz = 138.5e6
+        ws = self.run_page([lambda ws: {"lo": 162.3e6, "hi": 162.5e6}, away, back, lambda ws: self.made[1].frame()])
+        self.assertEqual([d["live"] for d in ws.said], [True, False, True])
+        self.assertEqual(len(ws.frames), 1)
+
+    def test_a_bad_request_changes_nothing(self):
+        self.run_page([lambda ws: {"lo": 162.3e6, "hi": 162.5e6}, lambda ws: {"lo": 5}, lambda ws: {"lo": 9, "hi": 1},
+                       lambda ws: {"lo": float("nan"), "hi": 1e6}, lambda ws: [1, 2]])
+        self.assertEqual(len(self.made), 1)
+
+    def spectrum(self, lo, hi, level=-90.0):
+        """200 kHz around 162.5 MHz: noise, and a signal over [lo, hi] kHz from its start."""
+        db = np.random.default_rng(1).normal(-120, 1, 2048)
+        b = 200e3 / 2048
+        db[int(lo * 1e3 / b):int(hi * 1e3 / b)] = level
+        return db, 162.4e6, b
+
+    def test_measure_finds_centre_and_width(self):
+        m = zoom.measure(*self.spectrum(140, 152.5), 162.5e6, 50e3)
+        self.assertAlmostEqual(m["center_hz"], 162.54625e6, delta=1e3)
+        self.assertAlmostEqual(m["width_hz"], 12.5e3, delta=3e3)
+
+    def test_measure_ignores_what_is_out_of_reach_or_quiet(self):
+        self.assertIsNone(zoom.measure(*self.spectrum(5, 15), 162.5e6, 50e3))
+        self.assertIsNone(zoom.measure(*self.spectrum(100, 110, -120.0), 162.5e6, 50e3))
 
 
 class Panels(unittest.TestCase):

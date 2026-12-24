@@ -94,6 +94,7 @@ iframe.on{display:block}
 // tab playing audio keeps playing while you look at another one.
 const TABS = [
   {id: 'both', label: 'RX888 + B210', src: 'both/index.html'},
+  {id: 'explore', label: 'Explore', src: 'explore.html'},
   {id: 'broadcast', label: 'Broadcast', src: 'broadcast.html'},
   {id: 'ssb', label: 'SSB', src: 'ssb.html'},
   {id: 'sstv', label: 'SSTV', src: 'sstv.html'},
@@ -194,7 +195,7 @@ setEl('setClose').addEventListener('click', () => { setEl('setPanel').hidden = t
 setEl('setRegion').addEventListener('change', (e) => setSave({region: e.target.value}));
 setEl('setQth').addEventListener('change', (e) => setSave({qth: e.target.value.trim()}));
 </script>
-<script src="controller.js?v=12"></script>
+<script src="controller.js?v=13"></script>
 <script>show(location.hash.slice(1));</script>
 </body>
 </html>

@@ -5,10 +5,6 @@
 // (sdrmon/server.py). Loaded before app.js, whose globals (state, tune, switchBand, api, flash, ...) it uses.
 'use strict';
 
-// The region's band plan (window.REGION, from /api/region.js; sdrapp/region.py): US values if it didn't load
-const RG = window.REGION || {band_2m: [144e6, 148e6], band_70cm: [420e6, 450e6], personal: [462e6, 468e6, 'FRS / GMRS'],
-                             mw: [530e3, 1700e3, 10e3], fm: [88.1e6, 107.9e6, 200e3], name: 'us',
-                             phone: {'160m': [1.8e6, 2e6], '80m': [3.6e6, 4e6], '40m': [7.125e6, 7.3e6]}, sixty_segment: null};
 const PANEL_PRESETS = [
   {lo: 0, hi: 2e6, label: '0–2 MHz (LF / MW)'},
   {lo: 2e6, hi: 30e6, label: '2–30 MHz (HF)'},
@@ -402,26 +398,9 @@ const VHF_LIMITS = [50e6, 6000e6];
 function panelsRedraw() { followTuning(); for (const p of PG.panels) drawPanel(p); }
 
 // ------------------------------------------------------------------ tuning from a panel
-// HF band plan for a click: what voice there is usually sent as. Elsewhere the current mode stays.
-const HF_PLAN = [
-  [RG.mw[0], RG.mw[1] + 10e3, 'am'],                         // AM broadcast
-  // amateur phone (the region's band plan), LSB below 10 MHz
-  [RG.phone['160m'][0], RG.phone['160m'][1], 'lsb'], [RG.phone['80m'][0], RG.phone['80m'][1], 'lsb'],
-  [RG.phone['40m'][0], RG.phone['40m'][1], 'lsb'],
-  RG.sixty_segment ? [RG.sixty_segment[0] - 2.5e3, RG.sixty_segment[1] + 0.5e3, 'usb'] : [5.33e6, 5.41e6, 'usb'],   // 60 m
-  [14.15e6, 14.35e6, 'usb'], [18.11e6, 18.168e6, 'usb'], [21.2e6, 21.45e6, 'usb'], [24.93e6, 24.99e6, 'usb'],
-  [28.3e6, 29.3e6, 'usb'], [29.5e6, 29.7e6, 'nfm'],          // 10 m: SSB, then the FM repeaters
-  [26.965e6, 27.405e6, 'am'],                                // CB: AM (SSB users mostly on channel 38 LSB)
-  [2.3e6, 2.5e6, 'am'], [3.2e6, 3.4e6, 'am'], [4.75e6, 5.06e6, 'am'], [5.9e6, 6.2e6, 'am'], [7.3e6, 7.45e6, 'am'],
-  [9.4e6, 9.9e6, 'am'], [11.6e6, 12.1e6, 'am'], [13.57e6, 13.87e6, 'am'], [15.1e6, 15.8e6, 'am'],
-  [17.48e6, 17.9e6, 'am'], [21.45e6, 21.85e6, 'am'], [25.67e6, 26.1e6, 'am'],   // shortwave broadcast
-];
 function modeFor(f, band) {
-  if (band === 'vhf') return f >= Math.min(87.5e6, RG.fm[0] - 0.1e6) && f < 108e6 ? 'wfm' : f >= 108e6 && f < 137e6 || f >= 225e6 && f < 400e6 ? 'am' : 'nfm';
-  const plan = HF_PLAN.find(([lo, hi]) => f >= lo && f <= hi);
-  if (plan) return plan[2];
-  const m = current() && current().mode;
-  return m && state.info.band_modes.hf.includes(m) && m !== 'nfm' ? m : 'am';   // NFM off-plan on HF: rarely right
+  const m = planMode(f, band), c = current() && current().mode;
+  return m || (c && state.info.band_modes.hf.includes(c) && c !== 'nfm' ? c : 'am');   // NFM off-plan on HF: rarely right
 }
 function snapPanel(p, x) {
   const W = p.cols.length, k = Math.round(6 * (devicePixelRatio || 1));

@@ -308,6 +308,7 @@ class Scanner:
         cells = int(round((hi_hz - lo_hz) / self.SURVEY_CELL_HZ))
         av = [None] * cells
         mx = [None] * cells
+        pf = [None] * cells              # where in its cell the peak was, kHz from the cell's start
         fl = [None] * cells                      # each cell's floor: levels are kept absolute until the end
         flat, floors = lo_hz >= self.SURVEY_FLAT_HZ, []
 
@@ -356,6 +357,7 @@ class Scanner:
                         sel = idx == i
                         if sel.any():
                             av[i], mx[i], fl[i] = float(a_abs[sel].max()), float(m_abs[sel].max()), float(fl_abs[sel][0])
+                            pf[i] = round((float(rf[sel][np.argmax(m_abs[sel])]) - lo_hz - i * self.SURVEY_CELL_HZ) / 1e3)
                     if flat:
                         now = float(np.percentile(floors, 20))
                         noise_db = now if noise_db is None else min(noise_db, now)
@@ -370,7 +372,7 @@ class Scanner:
                 "secs_per_window": secs, "windows": len(centers), "stopped": self.survey_stop,
                 "took_sec": round(time.time() - t0, 1), "noise_db": noise_db if flat else None,
                 "gain_db": radio.vhf.gain_db, "av": [above(v, i) for i, v in enumerate(av)],
-                "mx": [above(v, i) for i, v in enumerate(mx)]}
+                "mx": [above(v, i) for i, v in enumerate(mx)], "pf": pf}
 
     async def _capture_peak(self, center_hz: float, bin_hz: float, secs: float, timeout: float = 15.0):
         """Like _capture, for `secs` seconds, keeping the average and the peak (max hold) of every bin."""

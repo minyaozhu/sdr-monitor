@@ -7,16 +7,7 @@
 const $ = (id) => document.getElementById(id);
 const esc = (x) => String(x ?? '').replace(/[&<>"]/g, (c) => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'})[c]);
 
-// Band plan (US / Bay Area), for labels
-const BANDS = [
-  [200, 216, 'VHF TV ch 11–13'], [216, 220, 'AMTS / data'], [220, 225, '1.25 m amateur'],
-  [225, 400, 'Military UHF air, SATCOM'], [400, 406, 'Radiosondes'], [406, 406.1, '406 MHz beacons'], [406.1, 420, 'Federal land mobile'],
-  [420, 433, '70 cm amateur'], [433, 435, '433.92 ISM'], [435, 450, '70 cm amateur'], [450, 470, 'UHF business / public safety'],
-  [470, 512, 'UHF T-band, TV ch 14–20'], [512, 608, 'UHF TV ch 21–36'], [608, 698, '600 MHz mobile'], [698, 758, '700 MHz LTE'],
-  [758, 769, 'FirstNet LTE'], [769, 776, '700 MHz public safety'], [776, 806, '700 MHz LTE up / public safety'],
-  [806, 824, '800 MHz trunking (mobile)'], [824, 849, 'Cellular uplink'], [849, 851, 'Air-ground'], [851, 869, '800 MHz trunking'],
-  [869, 894, 'Cellular 850'], [894, 902, 'Broadband'], [902, 928, '33 cm ISM'], [928, 929, 'Data'], [929, 932, 'Paging'],
-  [932, 960, 'Fixed / 900 MHz'], [960, 1000, 'Aeronautical (DME)']];
+const BANDS = UHF_BANDS;                                 // bands.js
 const bandOf = (mhz) => (BANDS.find(([lo, hi]) => mhz >= lo && mhz < hi) || [0, 0, '—'])[2];
 
 // What each band would give as a tab. verdict: go | check | legal | no.  zoom: a close-up in the data, or a range.

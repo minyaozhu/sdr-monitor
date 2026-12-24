@@ -73,21 +73,6 @@ function renderGain(db) {
 }
 
 // ------------------------------------------------------------------ bandwidth
-// Total passband width per mode; the edges are placed the way radiod's presets place them. null = the preset.
-const BW = {
-  am: [3e3, 4e3, 5e3, 6e3, 8e3, null, 12e3], sam: [3e3, 4e3, 5e3, 6e3, 8e3, null, 12e3],
-  usb: [1.8e3, 2.1e3, 2.4e3, 2.7e3, null, 3.6e3], lsb: [1.8e3, 2.1e3, 2.4e3, 2.7e3, null, 3.6e3],
-  cwu: [100, 200, 300, null, 500, 800, 1000], cwl: [100, 200, 300, null, 500, 800, 1000],
-  nfm: [6e3, 8e3, 10e3, null, 16e3, 20e3], wfm: [150e3, 180e3, null],
-};
-const BW_DEFAULT = {am: 10e3, sam: 10e3, usb: 2.95e3, lsb: 2.95e3, cwu: 400, cwl: 400, nfm: 12.5e3, wfm: 220e3};
-function bwEdges(mode, w) {
-  if (w == null) return null;
-  if (mode === 'usb') { const lo = w < 2.4e3 ? 300 : 100; return [lo, lo + w]; }
-  if (mode === 'lsb') { const lo = w < 2.4e3 ? 300 : 100; return [-(lo + w), -lo]; }
-  return [-w / 2, w / 2];
-}
-const fmtBw = (w) => w >= 1e3 ? (w / 1e3).toLocaleString(undefined, {maximumFractionDigits: 2}) + ' kHz' : w + ' Hz';
 function renderBw(ch) {
   const sel = $('bw'), list = BW[ch.mode] || [null];
   sel.innerHTML = list.map((w, i) => `<option value="${i}">${w == null ? fmtBw(BW_DEFAULT[ch.mode]) + ' (default)' : fmtBw(w)}</option>`).join('');
@@ -135,9 +120,6 @@ function select(ssrc, ch) {
   renderStereo(ch);
   if (state.listening) startAudio();
 }
-
-const defaultStep = (mode, f) => mode === 'wfm' ? 100000 : f >= 30e6 ? (mode === 'am' ? 25000 : 12500) :
-  (mode === 'am' && f < 1.71e6) ? 10000 : mode === 'am' ? 5000 : mode === 'nfm' ? 5000 : mode.startsWith('cw') ? 10 : 100;
 
 const current = () => state.channels.find((c) => c.ssrc === state.selected);
 

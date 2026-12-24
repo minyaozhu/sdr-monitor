@@ -138,6 +138,9 @@ class Routing(unittest.IsolatedAsyncioTestCase):
         for band, name in (("vhf", "b210"), ("hf", "rx888")):
             self.assertEqual(await self.who("/api/channels", "broadcast.html", "POST", json={"band": band}), name)
             self.assertEqual(self.seen[-1][3], b'{"band": "%s"}' % band.encode())       # read to choose, still sent on
+        for radio in ("rx888", "b210"):                # the Explore tab always says which
+            for path in ("/api/zoom/find?near_hz=1e7&", "/api/health?", "/api/survey/last?page=hf&"):
+                self.assertEqual(await self.who(f"{path}radio={radio}", "explore.html"), radio, path)
         self.assertEqual(await self.who("/api/channels/1", method="PATCH", json={}), "rx888")
         self.assertEqual(await self.who("/api/channels/2", method="PATCH", json={}), "b210")
 

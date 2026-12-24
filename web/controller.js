@@ -58,7 +58,7 @@ function typing(t) {
 }
 
 // ---- running an action
-function radioFrame() { return ensureFrame('both'); }
+function radioFrame() { return ensureFrame(current() === 'explore' ? 'explore' : 'both'); }     // the tabs tuned by hand
 async function runAction(action) {
   if (action === 'tab_next' || action === 'tab_prev' || action === 'tab_radio') {
     const i = TABS.findIndex((t) => t.id === current());
