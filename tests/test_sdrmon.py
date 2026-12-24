@@ -14,8 +14,16 @@ from sdrmon.server import make_app
 ROOT = Path(__file__).resolve().parent.parent
 
 
+class NoBackend:
+    def __init__(self, name):
+        self.error = f"The {name} isn't connected"
+
+    def why(self):
+        return self.error
+
+
 class NoServices:
-    error = "The B210 isn't connected"
+    hf, vhf = NoBackend("RX888"), NoBackend("B210")
 
     async def start(self):
         pass
@@ -26,7 +34,7 @@ class NoServices:
 
 def monitor(rx, b):
     s = NoServices()
-    return TestClient(TestServer(make_app(B210(b, s), RX888(rx), s)))
+    return TestClient(TestServer(make_app(B210(b, s.vhf), RX888(rx, s.hf), s)))
 
 
 class NoRadios(unittest.IsolatedAsyncioTestCase):
@@ -48,7 +56,7 @@ class NoRadios(unittest.IsolatedAsyncioTestCase):
         await ws.close()
 
     async def test_errors_are_readable(self):
-        for path, body, status, text in (("/both/api/channels", {"band": "hf", "freq_hz": 1e6, "mode": "am"}, 503, "rxapp"),
+        for path, body, status, text in (("/both/api/channels", {"band": "hf", "freq_hz": 1e6, "mode": "am"}, 503, "RX888"),
                                          ("/both/api/channels", {"band": "vhf", "freq_hz": 1e6, "mode": "am"}, 400, "50 MHz"),
                                          ("/api/tv/start", {"channel": 20}, 503, "B210")):
             r = await self.c.post(path, json=body)
@@ -159,14 +167,27 @@ class Routing(unittest.IsolatedAsyncioTestCase):
 
 class Names(unittest.TestCase):
     def test_nothing_shared_with_rx888_radio(self):
-        """Multicast groups, ports and process names of the copy must differ from rx888-radio's own."""
+        """Multicast groups, ports and process names: the two backends' differ, and from a separate rx888-radio's."""
         text = "".join(p.read_text() for p in [*(ROOT / "vhf" / "rxapp").glob("*.py"), ROOT / "vhf" / "voice_session.py"])
+        hf = "".join((ROOT / "hf" / "rxapp" / f"{n}.py").read_text() for n in ("config", "supervisor"))
+        for name in ("rx888-status.local", "rxapp-pcm.local", '"8090"', '"8092"', "b210-", '"ka9q-radio/src/radiod"'):
+            self.assertNotIn(name, hf)
         for name in ("voice-ais.local", "voice-aprs.local", "voice-adsb.local", "voice-p25.local", '"tv-iq.local"',
                      "rx888-status.local", "rxapp-pcm.local", '"8090"', "17355, 23471"):
             self.assertNotIn(name, text)
         match = re.search(r'RADIOD_MATCH = "([^"]+)"', text).group(1)
         self.assertNotIn("ka9q-radio/src/radiod", match)
         self.assertNotIn("ka9q-radio/src/radiod", "../tools/ka9q-radio/src/b210-radiod state/b210.conf")
+
+    def test_self_contained(self):
+        """Nothing in the code reaches for a file outside this folder."""
+        for p in [*(ROOT / "sdrmon").glob("*.py"), *(ROOT / "hf").rglob("*.py"), *(ROOT / "vhf").rglob("*.py"),
+                  *(ROOT / "scripts").iterdir(), ROOT / "setup.sh", ROOT / "run.sh"]:
+            if p.is_file():
+                self.assertNotRegex(p.read_text(), r"RX888_DIR|\.\./RX888|/Users/", p)
+        for p in [*(ROOT / "hf").rglob("*"), *(ROOT / "vhf").rglob("*")]:
+            if p.is_symlink():
+                self.assertTrue(p.resolve().is_relative_to(ROOT), p)
 
 
 if __name__ == "__main__":

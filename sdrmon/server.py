@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""The web server. web/ is rx888-radio's interface; its calls (/api, /ws) go to one of two rxapps: rx888-radio's own
-for what the RX888 covers, the copy in vhf/ for everything above that, on the B210 (radio_for says which). web/both/
+"""The web server. web/ is rx888-radio's interface; its calls (/api, /ws) go to one of two rxapps: hf/ for
+what the RX888 covers, vhf/ for everything above that, on the B210 (radio_for says which). web/both/
 is this project's page: one tuner over both radios, its calls under /both."""
 import asyncio
 import contextlib
@@ -202,7 +202,7 @@ async def radio_for(request):
         return app[R if session and not (DATA / m[1] / Path(session).name).is_dir() else B]
     if m := re.match(r"/api/tv/recordings/([^/]+)", path):
         return app[B if (DATA / "tv" / "recordings" / m[1]).exists() else R]
-    if path.startswith("/api/adsb"):                    # from the internet: fetched once, by rx888-radio if it runs
+    if path.startswith("/api/adsb"):                    # from the internet: fetched once, by the RX888's if it runs
         return app[R if app[R].health else B]
     if B210_CALLS.match(path):
         return app[B]
@@ -256,7 +256,7 @@ async def page(request):
 def make_app(b210=None, rx888=None, services=None):
     app = web.Application(middlewares=[local_only])
     services = services or Services()
-    app[B], app[R], app[SOCKETS] = b210 or B210(services=services), rx888 or RX888(), weakref.WeakSet()
+    app[B], app[R], app[SOCKETS] = b210 or B210(backend=services.vhf), rx888 or RX888(backend=services.hf), weakref.WeakSet()
     app.on_shutdown.append(close_sockets)
 
     async def life(app):

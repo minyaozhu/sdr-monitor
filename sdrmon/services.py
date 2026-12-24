@@ -1,32 +1,29 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Everything above the RX888's coverage runs on the B210, by a copy of rx888-radio's backend (vhf/): its rxapp on
-port 8092, which starts the B210's radiod, and its voice session (airband, public safety, marine, APRS, P25, UHF).
-This starts both, starts them again if they stop, and stops them, and radiod, with the monitor.
-
-They run in rx888-radio's Python environment and use its tools (dsd-fme, multimon-ng, AIS-catcher); their recordings
-are kept here, in data/vhf/."""
+"""Each radio has a backend, from rx888-radio: an rxapp, which starts the radio's radiod, and a voice session. The
+RX888's (hf/, port 8093) has everything below 64 MHz; the B210's (vhf/, port 8092) everything above. This starts them,
+starts them again if they stop, and stops them, and radiod, with the monitor. Their recordings are in data/hf/ and
+data/vhf/."""
 import asyncio
 import contextlib
 import json
 import logging
 import os
 import signal
+import socket
+import sys
 from pathlib import Path
 
 import aiohttp
 
 log = logging.getLogger(__name__)
 ROOT = Path(__file__).resolve().parent.parent
-RX888_DIR = Path(os.environ.get("RX888_DIR", ROOT.parent / "RX888")).resolve()
-PYTHON = RX888_DIR / ".venv" / "bin" / "python"
-DATA = ROOT / "data" / "vhf"
-BASE = "http://127.0.0.1:8092"
+DATA = ROOT / "data" / "vhf"         # the B210's
 # rx888-radio's rotation without its HF window, which stays on the RX888, and with the airband and UHF each whole
 # (name:band:centre[/width]:service); there they are split to fit an 8 MHz tuner window. "hold": only while a page holds it there
 WINDOWS = ("vhfhigh:vhf:156.5/11.5:safety,airband:vhf:127.5/20:air,aprs:vhf:146.0:aprs,marine:vhf:159.9:marine:hold,"
            "p25:vhf:772.0:p25:hold,uhf:vhf:460.0/20:uhf:hold")
 PRELOAD = "135.65,133.175,135.1,134.55,133.7,133.95,134.5,135.275,133.775,120.5,121.8,118.3,121.7"
-RADIOD = "src/b210-radiod state/b210.conf"
+OWNER = f"sdrmon-owner={ROOT}"         # marks the backends' processes as this folder's
 
 
 async def _pids(pattern):
@@ -34,53 +31,33 @@ async def _pids(pattern):
     return [int(x) for x in (await p.communicate())[0].split()]
 
 
-class Services:
-    def __init__(self):
-        self.error = "Starting the B210…"
+class Backend:
+    """One radio's rxapp and voice session."""
+
+    def __init__(self, name, folder, port, radiod, voice):
+        self.name, self.folder, self.port, self.radiod, self.voice = name, folder, port, radiod, voice
+        self.data = ROOT / "data" / folder
+        self.error = f"Starting the {name}…"
         self.procs, self.tasks = {}, []
 
     async def start(self):
-        if not PYTHON.exists():
-            self.error = f"rx888-radio isn't at {RX888_DIR}. Set RX888_DIR to its folder"
-            return
-        DATA.mkdir(parents=True, exist_ok=True)
-        self._settings()
-        await self._clear()
-        for link, to in ((ROOT / "vhf" / "tools", RX888_DIR / "tools"), (DATA / "osm", RX888_DIR / "rxapp_data" / "osm")):
-            if not link.exists() and to.exists():
-                link.unlink(missing_ok=True)
-                link.symlink_to(to)
-        self.http = aiohttp.ClientSession(BASE, timeout=aiohttp.ClientTimeout(total=3))
+        self.data.mkdir(parents=True, exist_ok=True)
+        self.settings()
+        self.http = aiohttp.ClientSession(f"http://127.0.0.1:{self.port}", timeout=aiohttp.ClientTimeout(total=3))
         self.tasks = [asyncio.create_task(self._keep("backend", ["-m", "rxapp"])),
-                      asyncio.create_task(self._keep("voice", [
-                          "voice_session.py", "--dwell", "300",
-                          "--windows", os.environ.get("SDRMON_WINDOWS", WINDOWS), "--preload", PRELOAD], after=self._ready))]
+                      asyncio.create_task(self._keep("voice", ["voice_session.py", "--dwell", "300", *self.voice], self._ready))]
 
-    async def _clear(self):
-        """Stop what a monitor that was killed left running (its processes only: they are told by this folder)."""
-        for pid in [*await _pids(f"sdrmon-owner={ROOT}"), *await _pids(RADIOD)]:
-            with contextlib.suppress(ProcessLookupError, PermissionError):
-                os.killpg(os.getpgid(pid), signal.SIGTERM)
-                await asyncio.sleep(2)
+    def settings(self):
+        """First run."""
 
-    @staticmethod
-    def _settings():
-        """First run: the region and locator set in rx888-radio."""
-        f = DATA / "settings.json"
-        if f.exists():
-            return
-        try:
-            theirs = json.loads((RX888_DIR / "rxapp_data" / "settings.json").read_text())
-        except (OSError, ValueError):
-            theirs = {}
-        f.write_text(json.dumps({"vhf_center_hz": 98e6, **{k: theirs[k] for k in ("region", "qth") if k in theirs}}))
+    def ready(self, health):
+        return bool(health.get("ok"))
 
     async def _ready(self):
         while True:
             with contextlib.suppress(aiohttp.ClientError, asyncio.TimeoutError):
                 async with self.http.get("/api/health") as r:
-                    h = await r.json()
-                    if r.status == 200 and h.get("ok") and h["vhf"]["locked"]:
+                    if r.status == 200 and self.ready(await r.json()):
                         return
             await asyncio.sleep(1)
 
@@ -88,24 +65,23 @@ class Services:
         while True:
             if after:
                 await after()
-            with open(DATA / f"{name}.out", "ab") as f:
+            with open(self.data / f"{name}.out", "ab") as f:
                 p = self.procs[name] = await asyncio.create_subprocess_exec(
-                    str(PYTHON), "-X", f"sdrmon-owner={ROOT}", *args, cwd=ROOT / "vhf", stdout=f, stderr=f, start_new_session=True)
+                    sys.executable, "-X", OWNER, *args, cwd=ROOT / self.folder, stdout=f, stderr=f, start_new_session=True)
             await p.wait()
-            log.warning("the B210's %s stopped (%s); starting it again", name, p.returncode)
+            log.warning("the %s's %s stopped (%s); starting it again", self.name, name, p.returncode)
             if name == "backend":
-                self.error = self._why()
+                self.error = self.why()
             await asyncio.sleep(5)
 
-    @staticmethod
-    def _why():
+    def radiod_said(self):
         try:
-            text = (DATA / "radiod.log").read_bytes()[-6000:].decode(errors="replace")
+            return (self.data / "radiod.log").read_bytes()[-6000:].decode(errors="replace")
         except OSError:
-            text = ""
-        if "fx3 is in state 5" in text:
-            return "The B210 has the wrong FPGA image. Run ./setup.sh to fetch the right one"
-        return "The B210 isn't answering. Check that it is plugged in; it will start by itself"
+            return ""
+
+    def why(self):
+        return f"The {self.name} isn't answering. Check that it is plugged in; it will start by itself"
 
     async def stop(self):
         for t in self.tasks:
@@ -123,8 +99,66 @@ class Services:
             if p:
                 with contextlib.suppress(ProcessLookupError, PermissionError):      # it, if stuck, and its decoders
                     os.killpg(p.pid, signal.SIGKILL)
-        for pid in await _pids(RADIOD):
+        for pid in await _pids(self.radiod):
             with contextlib.suppress(ProcessLookupError, PermissionError):
                 os.killpg(os.getpgid(pid), signal.SIGINT)       # radiod and its dns-sd helpers
         if self.tasks:
             await self.http.close()
+
+
+class HF(Backend):
+    def __init__(self):         # the voice session: low-band public safety. While it is on, the HF monitors run too
+        super().__init__("RX888", "hf", 8093, "src/rx888-[0-9]+-radiod state/rx888-", ["--windows", "lowband:hf:42.6:safety"])
+
+    def settings(self):
+        f = self.data / "settings.json"
+        if not f.exists():
+            f.write_text((ROOT / "hf" / "settings.example.json").read_text())
+
+    def why(self):
+        with contextlib.suppress(OSError), socket.create_connection(("127.0.0.1", 8090), 0.3):
+            return "The RX888 is in use by a separate rx888-radio (port 8090). Stop that program; HF then starts by itself"
+        return super().why()
+
+
+class VHF(Backend):
+    def __init__(self):
+        super().__init__("B210", "vhf", 8092, "src/b210-radiod state/b210.conf",
+                         ["--windows", os.environ.get("SDRMON_WINDOWS", WINDOWS), "--preload", PRELOAD])
+
+    def settings(self):
+        """The region and locator set for the RX888, and its map data."""
+        f, hf, osm = self.data / "settings.json", ROOT / "data" / "hf", self.data / "osm"
+        if not f.exists():
+            theirs = json.loads((hf / "settings.json").read_text())
+            f.write_text(json.dumps({"vhf_center_hz": 98e6, **{k: theirs[k] for k in ("region", "qth") if k in theirs}}))
+        if (hf / "osm").exists() and not osm.exists():
+            osm.unlink(missing_ok=True)
+            osm.symlink_to("../hf/osm")
+
+    def ready(self, health):
+        return bool(health.get("ok") and health["vhf"]["locked"])
+
+    def why(self):
+        if "fx3 is in state 5" in self.radiod_said():
+            return "The B210 has the wrong FPGA image. Run ./setup.sh to fetch the right one"
+        return super().why()
+
+
+class Services:
+    def __init__(self):
+        self.hf, self.vhf = HF(), VHF()
+
+    async def start(self):
+        for pid in await _pids(OWNER):              # what a monitor that was killed left running
+            with contextlib.suppress(ProcessLookupError, PermissionError):
+                os.killpg(os.getpgid(pid), signal.SIGTERM)
+        for pid in [p for b in (self.hf, self.vhf) for p in await _pids(b.radiod)]:
+            with contextlib.suppress(ProcessLookupError, PermissionError):
+                os.killpg(os.getpgid(pid), signal.SIGINT)
+                await asyncio.sleep(3)
+        await self.hf.start()                       # first: the B210's first settings come from the RX888's
+        await self.vhf.start()
+
+    async def stop(self):
+        await asyncio.gather(self.hf.stop(), self.vhf.stop())

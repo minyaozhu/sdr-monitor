@@ -8,4 +8,3 @@ firmware/uhd-images/
 # generated at run time
 radiod/state/
 data/
-vhf/tools

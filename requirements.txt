@@ -1,3 +1,12 @@
-ka9q-python==3.26.1
-numpy==2.5.4
-aiohttp==3.14.5
+numpy
+ka9q-python
+aiohttp
+fastapi
+uvicorn[standard]
+pyusb
+scipy
+sstv
+mlx-whisper   # transcription (Apple Silicon)
+pyModeS       # ADS-B / Mode S decoding
+aprslib
+pytest

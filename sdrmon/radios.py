@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""The two radios. Each is run by an rxapp and used here through its API: the RX-888's is rx888-radio itself (port
-8090), the B210's the copy in vhf/ (port 8092, services.py). For the RX888 + B210 page this keeps one listening
+"""The two radios. Each is run by an rxapp and used here through its API: the RX888's is hf/ (port 8093), the B210's
+vhf/ (port 8092); services.py starts them. For the RX888 + B210 page this keeps one listening
 channel per open use on each, labelled so that it can be cleaned up after a crash."""
 import asyncio
 import contextlib
@@ -26,13 +26,18 @@ class Refused(ValueError):
 
 
 class Radio:
-    band, base, offline = "", "", ""
+    band, base = "", ""
 
-    def __init__(self, base=None):
+    def __init__(self, base=None, backend=None):
+        self.backend = backend
         self.base = base or self.base
         self.channels = {}                  # ssrc -> rxapp's description, only ours
         self.last = {"ok": False, "error": "Connecting"}
         self.health = {}
+
+    @property
+    def offline(self):
+        return self.backend.error if self.backend else "This radio's backend isn't running"
 
     async def start(self):
         self.http = aiohttp.ClientSession(self.base, timeout=aiohttp.ClientTimeout(total=15))
@@ -62,7 +67,7 @@ class Radio:
         """rxapp's health -> what the page shows."""
         return {"ok": bool(h.get("ok")), "samprate": h.get("input_samprate"), "if_power_db": h.get("if_power_db"),
                 "rf_gain_db": h.get("rf_gain_db"), "overloads": h.get("overloads_recent"),
-                "error": None if h.get("ok") else "its radiod isn't answering"}
+                "error": None if h.get("ok") else self.backend.why() if self.backend else "its radiod isn't answering"}
 
     async def _watch(self):
         """Once a second: rxapp's health and our channels' levels. A channel rxapp has forgotten (it restarted) is
@@ -135,30 +140,15 @@ class Radio:
 
 
 class RX888(Radio):
-    band, base = "hf", "http://127.0.0.1:8090"
-    offline = "rxapp isn't running. Start it with run_rxapp.sh in the RX888 folder"
+    band, base = "hf", "http://127.0.0.1:8093"
 
     @property
     def coverage(self):
         return min(HF_LIMIT, (self.health.get("adc_rate_hz") or 2 * HF_LIMIT) / 2)
 
-    def state(self, h):
-        d = super().state(h)
-        if h.get("band") != "hf":
-            d.update(ok=False, error="on its VHF input. “Switch receiver here” in an HF tab brings it back")
-        return d
-
 
 class B210(Radio):
     band, base = "vhf", "http://127.0.0.1:8092"
-
-    def __init__(self, base=None, services=None):
-        self.services = services
-        super().__init__(base)
-
-    @property
-    def offline(self):
-        return self.services.error if self.services else "The B210's backend isn't running"
 
     def state(self, h):
         d = super().state(h)
