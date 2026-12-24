@@ -16,7 +16,8 @@ B210  ─USB─▶ radiod ─multicast (loopback)─▶ sdrapp in vhf/ ─┘
 
 Each `radiod` owns its radio and demodulates any number of channels at once; that sdrapp is its only client. Both radios
 work at the same time. The code is one program: `vhf/sdrapp/` has only the files that differ for the B210, and links to
-`hf/sdrapp/` for the rest. It started as [rx888-radio](https://github.com/minyaozhu/rx888-radio)'s backend.
+`hf/sdrapp/` for the rest. (Where it came
+from: [Origin](../../README.md#origin).)
 
 ## Run
 
@@ -117,7 +118,7 @@ Channels that stop producing audio for 5 s are re-created automatically, except 
 channel where nothing is on the air sends no audio).
 
 The RX888 has a VHF tuner of its own, an R828D. SDR_Monitor doesn't use it: the RX888 stays on HF, and
-`hf/sdrapp/vhf.py`, rx888-radio's driver for it, is only there because the shared code and tests expect it.
+`hf/sdrapp/vhf.py`, a driver for it, is only there because the shared code and tests expect it.
 
 ## HF gain
 
@@ -374,8 +375,8 @@ Defaults: → / ← tune (Option: ×10; Shift: zoom the panel; Control: tuning s
 
 **Ulanzi Dial** (D100H): its knob sends the Mac's volume keys, which web pages never see, and macOS's own
 per-device remapping (`hidutil` UserKeyMapping) does not apply to it. With
-[Karabiner-Elements](https://karabiner-elements.pqrs.org), a rule for that device only (rx888-radio has one, `karabiner/ulanzi-dial.json`)
-turns the knob into ← / → (tune) and its press into `/` (next tuning step). Its buttons
+[Karabiner-Elements](https://karabiner-elements.pqrs.org), a rule for that device only can
+turn the knob into ← / → (tune) and its press into `/` (next tuning step). Its buttons
 send Cmd+C/V/Z/Y and media keys. Keys reach sdrapp only while its browser window is in front. Ulanzi Studio sends the dial's keys without modifier flags, so sdrapp remembers Shift / Control / Option / Command held on the Mac's keyboard and applies them to the dial (Shift + dial zoom, Control + dial step, Command + dial bandwidth).
 
 ## SSB voice
@@ -549,7 +550,7 @@ in a quiet moment (or a minute later regardless), or stays while the page holds 
   and is ignored, and a carrier that never goes away is a spur (keyed 90 % of a minute; ignored for 10 minutes,
   then looked at again, as a long call or a burst of local noise can look like one). The minute counts the
   frames in which the channel was in view, not just its own samples: a channel not yet open is only sampled
-  while keyed, so a blip and an ordinary call a minute later used to read as 100 % (rx888-radio's issue #1). At 128 channels a new
+  while keyed, so a blip and an ordinary call a minute later used to read as 100 %. At 128 channels a new
   one closes the idle channel heard longest ago, rather than being refused for the rest of the session. A carrier that comes and goes without voice
   (a local stuck transmitter) is left out with the **Ignore … MHz** button under the selected transmission
   (the ignored ones are listed below it; × hears one again). sdrapp keeps the list in
@@ -617,8 +618,7 @@ catch the even/odd pair a global decode needs. The aircraft go to `adsb.json` in
 `/api/adsb` merges them with the feed by ICAO address (`heard_here`, `heard_msgs`; `only_here` for one
 the feed doesn't list). No hops while the session is paused.
 
-How well the B210 hears 1090 MHz with this antenna hasn't been measured. (With rx888-radio's receiver a 2 s hop got a few
-messages, from the nearest aircraft.)
+How well the B210 hears 1090 MHz with this antenna hasn't been measured.
 
 ## Broadcast TV
 
@@ -661,7 +661,7 @@ wide, so radiod hands the whole channel over as one 8 MS/s IQ channel from the B
   zero samples, and drains the socket into a 2 s buffer from a thread of its own: macOS caps a socket's buffer at
   8 MB (0.13 s of IQ), and GNU Radio, sharing the CPU, pauses longer than that now and then. It reports what was
   lost; the page shows it as *IQ lost*.
-- **CPU** (measured in rx888-radio). About 4.5 of the Mac's cores while watching (demodulator 2.0, radiod 1.4, ffmpeg 0.6, kernel 0.4,
+- **CPU** (measured with the RX888's own tuner, before the B210). About 4.5 of the Mac's cores while watching (demodulator 2.0, radiod 1.4, ffmpeg 0.6, kernel 0.4,
   tv_iq 0.3); no thread of the demodulator is busier than ~40% of a core, and tv_iq loses nothing, so it keeps
   up. Two savings were measured offline on a 12 s recording of channel 36 (clean, and with noise down to the
   threshold) and are kept as options, not used: radiod's 16-bit floats (`ENCODING_F16`, `tv_iq.py --f16`; half
