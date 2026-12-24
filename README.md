@@ -52,6 +52,8 @@ How it fits together:
 - rx888-radio's tuner shows 8.4 MHz, the B210 about 51, so ranges split there are whole here: airband 118-137 MHz, VHF-high
   150.8-162, UHF 450-470, P25 769-775. A survey step covers 48 MHz (200-1000 MHz in about 40 s), and FM or airband is
   scanned without moving the tuner. The windows are in `sdrmon/services.py` (`127.5/20` is 20 MHz around 127.5).
+- The TV tab's strip (`web/tvband.js`) shows channels 2-36. The 7 or 8 in the tuner's view are live; the others are dimmed,
+  with the last picture taken of them and its age. Click one to watch it. A station's name shows once it has been watched.
 - Recordings, transcripts, settings and logs are in `data/hf/` and `data/vhf/` (not in git). Session lists show both.
 - The B210 has one tuner. Tuning it by hand on the first tab, FM, TV and the surveys pause its voice session; the button
   on that tab, or "Resume rotation", starts it again.

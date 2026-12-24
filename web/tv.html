@@ -89,6 +89,22 @@ header.mini>.mini-left{display:grid;gap:6px;flex:1 1 auto;min-width:0}
 .minispec .ms-st.live{color:var(--spec-live)}
 .minispec canvas{display:block;width:100%}
 #spec{height:120px} #wf{height:105px}
+.minispec.band{width:100%}
+.band .scroll{overscroll-behavior-x:contain}
+.band .slots{position:relative;display:flex;height:150px;min-width:1120px}
+.band .slots canvas{position:absolute;inset:0;height:100%}
+.band .slots button{position:relative;flex:1 1 0;min-width:0;padding:4px 1px 3px;border:0;border-radius:0;display:flex;flex-direction:column;
+  align-items:center;gap:3px;color:var(--spec-muted);overflow:hidden}
+.band .slots button.gap{margin-left:8px}
+.band .slots b{font:600 12px/1 ui-monospace,Menlo,monospace}
+.band .slots span{font:500 11px/1 "Barlow Condensed","Arial Narrow",sans-serif;white-space:nowrap;max-width:100%;overflow:hidden;text-overflow:ellipsis}
+.band .slots i{margin-top:auto;font:500 11px/1 "Barlow Condensed","Arial Narrow",sans-serif;white-space:nowrap}
+.band .slots .station b,.band .slots .station span{color:var(--spec-strong)}
+.band .slots .live i{color:var(--spec-live)}
+.band .slots button:hover:not(:disabled){box-shadow:inset 0 0 0 1px var(--spec-muted)}
+.band .slots button[aria-pressed="true"]{box-shadow:inset 0 0 0 2px var(--spec-live)}
+.band .slots button:focus-visible{outline:2px solid var(--magenta);outline-offset:-2px}
+.band .slots button:disabled{opacity:1}
 @media (max-width:1272px){header.mini{flex-direction:column}.minispec{flex:none;width:100%}}
 </style>
 </head>
@@ -109,6 +125,10 @@ header.mini>.mini-left{display:grid;gap:6px;flex:1 1 auto;min-width:0}
       <canvas id="wf" role="img" aria-label="Waterfall of the TV channel, newest at the top"></canvas>
     </div>
   </header>
+  <section class="minispec band" id="band" aria-label="Spectrum of the whole TV band">
+    <div class="ms-bar" id="bandBar"><b>TV band · channels 2–36</b><span class="ms-read">click a channel to watch it; dimmed ones show their last picture</span><span class="ms-st" id="bandSt">connecting…</span></div>
+    <div class="scroll"><div class="slots" id="bandRow"><canvas id="bandCv" aria-hidden="true"></canvas></div></div>
+  </section>
   <div class="notice" id="missing" hidden></div>
 
   <div class="grid">
@@ -156,6 +176,7 @@ header.mini>.mini-left{display:grid;gap:6px;flex:1 1 auto;min-width:0}
 <script src="ndjson.js"></script>
 <script src="spectheme.js"></script>
 <script src="/api/region.js"></script>
-<script src="tv.js?v=3"></script>
+<script src="tvband.js"></script>
+<script src="tv.js?v=4"></script>
 </body>
 </html>

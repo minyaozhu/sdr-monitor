@@ -341,6 +341,11 @@ class Tv:
         self.live_dir = self.dir / "live"
         self.rec_dir = self.dir / "recordings"
         self.stations_file = self.dir / "stations.json"
+        self.names_file = self.dir / "names.json"     # RF channel -> its programs, as last decoded
+        try:
+            self.names: Dict[str, List[dict]] = json.loads(self.names_file.read_text())
+        except (OSError, ValueError):
+            self.names = {}
         self.get_focus, self.set_focus, self.event = get_focus, set_focus, event
         self._loop = None                             # the event loop, for the keeper thread to give the tuner back
         self.lock = None                              # asyncio.Lock, made on first use (needs the running loop)
@@ -380,7 +385,7 @@ class Tv:
                 "program": self.program, "programs": progs, "since": self.started, **self.rate,
                 "recording": self.recording, "scan": self.scan, "missing": missing_tools(),
                 "live": (self.live_dir / "live.m3u8").exists() and self.state == "live",
-                "stations": self.stations(),
+                "stations": self.stations(), "names": self.names,
                 "iq": self.iq,
                 "dropped": {"live": self._live.dropped if self._live else 0,
                             "rec": self._rec.dropped if self._rec else 0}}
@@ -634,12 +639,21 @@ class Tv:
         bad = self.rate["bad_pct"]
         self._bad_since = (self._bad_since or time.time()) if bad is not None and bad >= BAD_PCT else None
         progs = [p for p in self.ts.programs if p["kind"] == "tv"]
+        self._remember(progs)
         if self.state != "searching" or not progs or (bad if bad is not None else 100) > 20:
             return
         if self.program not in {p["program"] for p in progs}:
             self.program = progs[0]["program"]
         self._restart_live()
         self.state = "live"
+
+    def _remember(self, progs: List[dict]):
+        """Keep the channel's station names for the page's band strip."""
+        named = [{k: p[k] for k in ("major", "minor", "name")} for p in progs if p["name"]]
+        if named and self.channel and self.names.get(str(self.channel)) != named:
+            self.names = {**self.names, str(self.channel): named}
+            self.dir.mkdir(parents=True, exist_ok=True)
+            self.names_file.write_text(json.dumps(self.names))
 
     def _restart_live(self):
         with self._live_lock:

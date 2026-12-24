@@ -37,6 +37,11 @@ def frame_bytes(fid: int, first_hz: float, bin_hz: float, db: np.ndarray, t: flo
             + np.array([t], "<f8").tobytes() + db.astype("<f4").tobytes())
 
 
+def blank(db: np.ndarray) -> bool:
+    """radiod's first frame after a retune, before it has any signal: one value in every bin."""
+    return len(db) == 0 or float(db.min()) == float(db.max())
+
+
 class Feed:
     def __init__(self, fid: int, kind: str, lo: float, hi: float):
         self.id, self.kind, self.lo, self.hi = fid, kind, lo, hi
@@ -86,6 +91,8 @@ class PanelHub:
             with np.load(HISTORY_FILE, allow_pickle=True) as z:
                 for i, (kind, key, first, bin_hz, t) in enumerate(z["meta"]):
                     fr = (float(first), float(bin_hz), z[f"db{i}"], float(t))
+                    if blank(fr[2]):
+                        continue
                     if kind == "v":
                         self.vhf_history[int(key)] = fr
                     else:
@@ -142,6 +149,8 @@ class PanelHub:
     def _publish(self, feed: Feed, radiod_center: float, db: np.ndarray):
         if feed.radiod_center is None or abs(radiod_center - feed.radiod_center) > feed.bin:
             return                                  # from before a retune
+        if blank(db):
+            return                                  # would replace the window's last real picture
         now = time.time()
         feed.got = now
         if feed.kind == "vhf":

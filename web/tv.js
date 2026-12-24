@@ -7,9 +7,7 @@
   const chanSel = $('chan'), video = $('video');
   let st = {}, hls = null, playing = null, scanning = false;
 
-  const lowHz = (n) => n <= 4 ? 54e6 + (n - 2) * 6e6 : n <= 6 ? 76e6 + (n - 5) * 6e6
-    : n <= 13 ? 174e6 + (n - 7) * 6e6 : 470e6 + (n - 14) * 6e6;
-  const mhz = (n) => ((lowHz(n) + 3e6) / 1e6).toFixed(0);
+  const mhz = (n) => ((tvBand.lowHz(n) + 3e6) / 1e6).toFixed(0);
   for (let n = 2; n <= 36; n++) chanSel.add(new Option(`${n} · ${mhz(n)} MHz`, n));
   try { chanSel.value = localStorage.getItem('tv.channel') || '20'; } catch (e) { chanSel.value = '20'; }
 
@@ -138,6 +136,7 @@
   }
 
   function renderStations() {
+    tvBand.update(st, scanning || st.state === 'scanning' || (st.missing || []).length > 0);
     const tb = $('stations'), list = st.stations || [];
     if (!list.length) {
       tb.innerHTML = `<tr><td colspan="5" class="empty">${scanning ? 'Searching…' : 'None found yet. Find stations takes about 15 seconds.'}</td></tr>`;
@@ -175,6 +174,13 @@
     render();
   }
   $('watch').onclick = start;
+  tvBand.pick = (n) => {                            // a click on the band strip
+    const s = (st.stations || []).find((x) => x.channel === n), on = ['tuning', 'searching', 'live'].includes(st.state);
+    if (on && n === st.channel) return;
+    if (s && s.kind !== 'atsc1' && !(st.names || {})[n]) { say(`Channel ${n} is probably ATSC 3.0, which can't be decoded here.`); return; }
+    if (st.recording && !confirm(`Channel ${st.channel} is being recorded. Stop recording and go to channel ${n}?`)) return;
+    chanSel.value = n; start();
+  };
   $('stop').onclick = async () => {
     $('stop').disabled = true;
     try { st = await api('/stop'); } catch (e) { say(e.message); }
