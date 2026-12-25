@@ -212,28 +212,7 @@ setInterval(drawLive, 500);
 
 // ------------------------------------------------------------------ situation summary (sdrapp/summary.py)
 // A local model reads the session's transcripts on request; the page polls while it writes.
-function md(text) {                          // the little Markdown the model writes: ## headings, bullets, **bold**
-  const inline = (x) => esc(x).replace(/\*\*(.+?)\*\*/g, '<b>$1</b>');
-  const out = []; let list = false, table = false;
-  for (const raw of String(text || '').split('\n')) {
-    const line = raw.trim();
-    if (!line) continue;                     // a blank line between bullets doesn't end the list
-    const h = line.match(/^#{1,4}\s+(.*)/), li = line.match(/^(?:[-*•]|\d+\.)\s+(.*)/), row = /^\|.*\|$/.test(line);
-    if (!li && list) { out.push('</ul>'); list = false; }
-    if (!row && table) { out.push('</table>'); table = false; }
-    if (row) {                               // a Markdown table: | a | b |, its |---| rule skipped
-      const cells = line.slice(1, -1).split('|').map((c) => c.trim());
-      if (cells.every((c) => /^:?-{2,}:?$/.test(c))) continue;
-      out.push((table ? '' : '<table>') + '<tr>' + cells.map((c) => `<td>${inline(c)}</td>`).join('') + '</tr>');
-      table = true;
-    } else if (h) out.push(`<h3>${inline(h[1])}</h3>`);
-    else if (li) { if (!list) { out.push('<ul>'); list = true; } out.push(`<li>${inline(li[1])}</li>`); }
-    else out.push(`<p>${inline(line)}</p>`);
-  }
-  if (list) out.push('</ul>');
-  if (table) out.push('</table>');
-  return out.join('');
-}
+// md(): summary.js
 const SUM = {timer: null, shown: undefined, map: null, layer: null, marks: {}};
 const KIND_LABEL = {fire: 'Fire', medical: 'Medical', police: 'Police', transit: 'Transit', traffic: 'Traffic', other: 'Other'};
 

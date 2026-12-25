@@ -2163,6 +2163,7 @@ def test_summary_api_runs_in_the_background_and_keeps_the_result(tmp_path, monke
     monkeypatch.setattr(server, "_SUMMARY", None)
     monkeypatch.setattr(server, "_p25_call_list", lambda s, limit: [
         {"t": time.time() - 30, "tg": 1501, "src": 7, "secs": 2.0, "clip": "a.wav", "enc": False, "text": "Engine 78, copy."}])
+    monkeypatch.setattr(summary, "MODEL_LOCK", tmp_path / "lock")      # not the one a running monitor uses
     monkeypatch.setattr(summary, "ensure_model", lambda say=None: None)
     monkeypatch.setattr(summary, "chat", lambda prompt, max_tokens=2000: "## Overview\nQuiet.")
     monkeypatch.setattr(summary, "pin", lambda report, geo, say=None: [{"n": 1, "what": "Medical", "lat": 37.3, "lon": -121.9}])
@@ -2186,6 +2187,85 @@ def test_summary_api_runs_in_the_background_and_keeps_the_result(tmp_path, monke
             break
         time.sleep(0.05)
     assert st["last"]["pins"][0]["what"] == "Medical" and st["last"]["text"] == "## Incidents\n- x"
+
+
+def test_safety_summary_leaves_private_details_out(monkeypatch):
+    from sdrapp import summary
+    rec = lambda t, text, hz=42.5e6, **k: {"t0": t, "freq_hz": hz, "text": text, "kind": "voice", **k}
+    lines = summary.safety_lines([
+        rec(300, "Plate is 7 Adam Boy Charles 123, blue sedan."), rec(200, "11-82 on 101 at Example Road."),
+        rec(100, "too old to count"), rec(210, "10-29 on John Example, date of birth 1 2 80."), rec(220, "The End"),
+        rec(230, "Call him at 555-0100."), rec(240, "Copy."), rec(250, "bzz bzz bzz", kind="digital"),
+        rec(260, "Engine 5 responding.", 154.25e6)], since=150)
+    text = "\n".join(lines)
+    assert [x.split(" ", 1)[1].split(":")[0] for x in lines] == ["42.5000 CHP San Jose"] * 2 + ["154.2500", "42.5000 CHP San Jose"]
+    assert "11-82 on 101" in lines[0] and "[number]" in lines[1] and "[plate]" in lines[3]
+    assert not any(x in text for x in ("Adam", "555", "John", "The End", "too old", "bzz"))
+    asked = []
+    monkeypatch.setattr(summary, "chat", lambda prompt, max_tokens=2000, system=summary.SYSTEM: asked.append((prompt, system)) or "notes")
+    summary.summarize(lines, 60, kind="safety")
+    monkeypatch.setattr(summary, "CHUNK_CHARS", 60)
+    summary.summarize(lines, 60, kind="safety")
+    assert all(system == summary.SAFETY_SYSTEM for _, system in asked) and len(asked) > 3
+    assert "## Channels" in asked[0][0] and "## Channels" in asked[-1][0] and "Talkgroup" not in asked[0][0] + asked[-1][0]
+
+
+def test_safety_summary_reaches_back_into_earlier_sessions(tmp_path, monkeypatch):
+    import json
+    from fastapi.testclient import TestClient
+    from sdrapp import server, summary
+    now = time.time()
+    def session(name, *calls):
+        (tmp_path / name).mkdir()
+        (tmp_path / name / "transmissions.jsonl").write_text("".join(json.dumps(
+            {"t0": now - ago, "t1": now - ago + 2, "freq_hz": 42.5e6, "kind": "voice", "wav": f"{ago}.wav", "text": text}) + "\n" for ago, text in calls))
+    session("20260101-000000", (7000, "before the restart"), (90000, "yesterday's call"))
+    session("20260102-000000", (60, "after the restart"))
+    monkeypatch.setattr(server, "SAFETY_DIR", tmp_path)
+    monkeypatch.setattr(server, "_SUMMARY", None)
+    monkeypatch.setattr(summary, "MODEL_LOCK", tmp_path / "lock")
+    monkeypatch.setattr(summary, "ensure_model", lambda say=None: None)
+    monkeypatch.setattr(summary, "pin", lambda *a, **k: pytest.fail("no map for public safety"))
+    seen = []
+    monkeypatch.setattr(summary, "chat", lambda prompt, max_tokens=2000, system=None: seen.append(prompt) or "## Overview\nQuiet.")
+    c = TestClient(server.app, client=("127.0.0.1", 50000))
+    def run(q):
+        assert c.post("/api/safety/summary?" + q).status_code == 200
+        for _ in range(100):
+            st = c.get("/api/safety/summary?" + q).json()
+            if not st["busy"]:
+                return st
+            time.sleep(0.02)
+    st = run("minutes=180")
+    assert st["job"]["state"] == "done" and st["last"]["calls"] == 2 and "pins" not in st["last"]
+    assert "before the restart" in seen[0] and "after the restart" in seen[0] and "yesterday" not in seen[0]
+    assert run("minutes=0")["last"]["calls"] == 1                                    # this session only
+    assert run("minutes=60&session=20260101-000000")["last"]["calls"] == 1          # an older one: up to its own end
+    assert "before the restart" in seen[2]
+    assert c.post("/api/safety/summary?minutes=-5").status_code == 400
+
+
+def test_summaries_of_both_backends_take_turns(tmp_path, monkeypatch):
+    import threading
+    from sdrapp import summary
+    monkeypatch.setattr(summary, "MODEL_LOCK", tmp_path / "lock")
+    monkeypatch.setattr(summary, "ensure_model", lambda say=None: None)
+    a, b, order = summary.Summarizer(), summary.Summarizer(), []
+    a.job, b.job = {"step": ""}, {"step": ""}
+    def second():
+        with b._model():
+            order.append("b")
+    with a._model():
+        t = threading.Thread(target=second)
+        t.start()
+        for _ in range(100):
+            if "waiting" in b.job["step"]:
+                break
+            time.sleep(0.02)
+        assert "waiting" in b.job["step"]
+        order.append("a")
+    t.join(5)
+    assert order == ["a", "b"]
 
 
 def test_geo_street_names_and_the_order_places_are_tried(tmp_path):

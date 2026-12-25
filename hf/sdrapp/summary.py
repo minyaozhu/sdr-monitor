@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""On-demand situation summary of a P25 session's conversations, written by a local model.
+"""On-demand situation summary of a P25 or public-safety session's conversations, written by a local model.
 
 The model runs in LM Studio on this computer (its OpenAI-style server on 127.0.0.1:1234), so the transcripts never
 leave it. The server is started and the model loaded when a summary is asked for (lms server start / lms load,
@@ -7,12 +7,16 @@ with a TTL so LM Studio unloads it again after TTL_SEC unused). A span too long 
 parts first (notes per part), then the notes together.
 
 The summary is kept next to the session's recordings (summary.json), never published, and leaves out what
-identifies private people (the prompt asks for no names, phone numbers, plates or dates of birth).
+identifies private people (the prompt asks for no names, phone numbers, plates or dates of birth). CHP reads licence
+and plate checks over the air, so public-safety transcripts go through incidents.redact before the model sees them.
 """
+import contextlib
+import fcntl
 import json
 import logging
 import re
 import subprocess
+import tempfile
 import threading
 import time
 import urllib.error
@@ -28,6 +32,7 @@ MODEL = "qwen/qwen4-35b-a3b"         # MoE, ~3B active: ~4x faster than Qwen 3.8
 IDENT = "sdrapp-summary"            # the loaded model's name in LM Studio
 CONTEXT = 32768
 TTL_SEC = 900
+MODEL_LOCK = Path(tempfile.gettempdir()) / "sdrapp-summary.lock"
 CHUNK_CHARS = 40_000               # about 10k tokens of transcript per prompt (plus thinking and answer: < CONTEXT)
 
 SYSTEM = """You write situation reports from radio dispatch transcripts of a public-safety trunked radio system in the \
@@ -70,6 +75,71 @@ sentences), ## Incidents (one bullet each, most important first: what, where, un
 status), ## Other activity, ## Talkgroups (one line each).
 
 {notes}"""
+
+
+SAFETY_SYSTEM = """You write situation reports from radio transcripts of unencrypted public-safety channels in the San \
+Francisco Bay Area. Channels at 39-46 MHz are the California Highway Patrol (CHP); those at 150-162 MHz are sheriffs, \
+fire, parks and college police. Each line is one transmission: time, frequency in MHz, the channel's name if known, \
+and the words. The words come from automatic speech recognition of noisy audio and contain many errors: misheard numbers, \
+street names, unit numbers and codes. A sentence that makes no sense is noise: skip it rather than interpret it. \
+Common codes: 11-79 collision with ambulance responding, 11-80 major injuries, 11-81 minor injuries, 11-82 property \
+damage only, 11-83 no details, 11-25 traffic hazard, 11-26 disabled vehicle, 11-24 abandoned vehicle, 11-41 ambulance \
+needed, 11-44 fatality, 11-84 traffic control, 11-85 tow truck needed, 11-99 officer needs help, 10-97 on scene, 10-98 \
+assignment completed, 10-20 location, 10-15 prisoner in custody, 10-4 acknowledged, code 4 no further help needed, UTL \
+unable to locate, 23152 drunk driving, 23109 racing or sideshow. They are often written run together or split: 1125, \
+11 25 and 11-25 are the same. Be factual: only state what the transcripts \
+support, say "unclear" when they don't, and never invent details or guess which highway, city or code was meant. \
+Never report a fatality, major injuries or an officer needing help unless the words clearly say so. Leave out anything \
+that identifies private people: names, phone numbers, license plates, dates of birth, home addresses, and what a person looks like; [plate], \
+[number], [name] and [address] mark what was already taken out. Unit numbers, highways, exits and cross streets are \
+fine. Think briefly, then write."""
+
+SAFETY_REPORT = """Write the situation report for these transmissions ({span}). Use this layout, in plain Markdown:
+
+## Overview
+Two to four sentences: how busy it was and what stood out.
+
+## Incidents
+One bullet per incident, most important first: **what** (collision, hazard, pursuit, fire, medical...), where (highway, \
+direction, exit), which units, what happened in order (with times), and its status at the end (ongoing / resolved / \
+unclear). Many calls are handled at the same time on one channel, so lines next to each other are often about different \
+incidents. Put two lines in one incident only if they name the same place, the same unit or the same vehicle; a \
+different highway or exit means a different incident. When unsure, keep them apart and say so. An incident heard only \
+once is "unclear", not resolved. Routine traffic stops and records checks don't belong here.
+
+## Other activity
+Short bullets for routine traffic worth knowing (stops, tows, disabled vehicles), with rough counts.
+
+## Channels
+One line per frequency that carried real traffic: what it seems to be used for.
+
+Transmissions:
+{lines}"""
+
+SAFETY_NOTES = NOTES.replace("per talkgroup", "per channel").replace("Facts only.", "Lines next to each other are often about different incidents: join them only if they \
+name the same place, unit or vehicle. Facts only.")
+SAFETY_FROM_NOTES = FROM_NOTES.replace("## Talkgroups", "## Channels")
+
+# what Whisper writes for noise
+NOISE = {"the end", "we'll be right back", "i love you", "thanks for watching", "thank you for watching"}
+
+
+def safety_lines(recs: List[dict], since: float = 0.0) -> List[str]:
+    """Public-safety transmissions with words, private details taken out first (a records check is left out whole):
+    "HH:MM:SS 42.5000 CHP San Jose: words"."""
+    from .incidents import group_of, redact
+    names = {"chp-sj": " CHP San Jose", "chp-east": " CHP East Bay", "chp-rwc": " CHP Redwood City"}
+    out = []
+    for r in sorted(recs, key=lambda r: r["t0"]):
+        text = (r.get("text") or "").strip()
+        if r["t0"] < since or r.get("kind") == "digital" or r.get("enc") or len(text.split()) < 2 \
+                or text == "(no speech)" or text.lower().rstrip(".!") in NOISE:
+            continue
+        text = redact(text)
+        if text.startswith("(records check"):
+            continue
+        out.append(f'{time.strftime("%H:%M:%S", time.localtime(r["t0"]))} {r["freq_hz"] / 1e6:.4f}{names.get(group_of(r["freq_hz"]), "")}: {text}')
+    return out
 
 
 def transcript_lines(threads: list, since: float = 0.0) -> List[str]:
@@ -155,10 +225,10 @@ def pick_instance(loaded: list):
 THINK_TOKENS = 6000                # the model reasons before it answers (it can't be turned off); room for both
 
 
-def chat(prompt: str, max_tokens: int = 2000) -> str:
+def chat(prompt: str, max_tokens: int = 2000, system: str = SYSTEM) -> str:
     r = _http("/v1/chat/completions", {"model": _ident, "temperature": 0.2, "max_tokens": max_tokens + THINK_TOKENS,
                                        "reasoning_effort": "low",
-                                       "messages": [{"role": "system", "content": SYSTEM},
+                                       "messages": [{"role": "system", "content": system},
                                                     {"role": "user", "content": prompt}]}, timeout=1800)
     ch = r["choices"][0]
     text = re.sub(r"(?s)<think>.*?</think>", "", ch["message"].get("content") or "").strip()
@@ -176,18 +246,20 @@ def span_text(minutes: int, lines: List[str]) -> str:
     return f"{what}, {a}–{b}, {len(lines)} transmissions"
 
 
-def summarize(lines: List[str], minutes: int, say=lambda s: None) -> str:
+def summarize(lines: List[str], minutes: int, say=lambda s: None, kind: str = "p25") -> str:
     span = span_text(minutes, lines)
+    report, part_notes, combine, how = ((SAFETY_REPORT, SAFETY_NOTES, SAFETY_FROM_NOTES, {"system": SAFETY_SYSTEM}) if kind == "safety"
+                                         else (REPORT, NOTES, FROM_NOTES, {}))
     parts = chunks(lines)
     if len(parts) == 1:
         say(f"reading {len(lines)} transmissions…")
-        return chat(REPORT.format(span=span, lines="\n".join(lines)))
+        return chat(report.format(span=span, lines="\n".join(lines)), **how)
     notes = []
     for i, part in enumerate(parts, 1):
         say(f"reading part {i} of {len(parts)} ({len(part)} transmissions)…")
-        notes.append(f"### Part {i} ({part[0][:5]}–{part[-1][:5]})\n" + chat(NOTES.format(span=span, i=i, n=len(parts), lines="\n".join(part)), 1500))
+        notes.append(f"### Part {i} ({part[0][:5]}–{part[-1][:5]})\n" + chat(part_notes.format(span=span, i=i, n=len(parts), lines="\n".join(part)), 1500, **how))
     say("putting the parts together…")
-    return chat(FROM_NOTES.format(span=span, notes="\n\n".join(notes)), 2500)
+    return chat(combine.format(span=span, notes="\n\n".join(notes)), 2500, **how)
 
 
 PLACES = """Here is a situation report. For each bullet under "## Incidents", in the same order, give where it happened. \
@@ -269,14 +341,15 @@ class Summarizer:
                 "busy": bool(job and job["state"] == "running"), "last": last}
 
     def start(self, session_dir: Path, threads: list, minutes: int) -> bool:
+        return self.start_lines(session_dir, transcript_lines(threads, time.time() - minutes * 60 if minutes else 0.0), minutes)
+
+    def start_lines(self, session_dir: Path, lines: List[str], minutes: int, kind: str = "p25") -> bool:
         with self.lock:
             if self.job and self.job["state"] == "running":
                 return False
-            since = time.time() - minutes * 60 if minutes else 0.0
-            lines = transcript_lines(threads, since)
             self.job = {"session": session_dir.name, "state": "running", "minutes": minutes, "started": time.time(),
                         "step": "starting…", "calls": len(lines)}
-        threading.Thread(target=self._run, args=(session_dir, lines, minutes), daemon=True).start()
+        threading.Thread(target=self._run, args=(session_dir, lines, minutes, kind), daemon=True).start()
         return True
 
     def _pins(self, out: dict):
@@ -309,9 +382,9 @@ class Summarizer:
 
         def run():
             try:
-                ensure_model(self._say)
                 out.pop("pins_error", None)
-                self._pins(out)
+                with self._model():
+                    self._pins(out)
                 self._save(session_dir, out)
                 with self.lock:
                     self.job.update(state="error" if "pins_error" in out else "done",
@@ -327,16 +400,30 @@ class Summarizer:
         with self.lock:
             self.job["step"] = s
 
-    def _run(self, session_dir: Path, lines: List[str], minutes: int):
+    @contextlib.contextmanager
+    def _model(self):
+        """The model, for this backend alone: the two radios' backends each have a Summarizer, and two copies of the
+        model don't fit in memory."""
+        with open(MODEL_LOCK, "w") as f:
+            try:
+                fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                self._say("waiting for another page's summary to finish…")
+                fcntl.flock(f, fcntl.LOCK_EX)
+            ensure_model(self._say)
+            yield
+
+    def _run(self, session_dir: Path, lines: List[str], minutes: int, kind: str = "p25"):
         t0 = time.time()
         try:
             if not lines:
                 raise RuntimeError("no transcribed calls in that span")
-            ensure_model(self._say)
-            text = summarize(lines, minutes, self._say)
-            out = {"made": time.time(), "minutes": minutes, "span": span_text(minutes, lines), "calls": len(lines),
-                   "model": MODEL, "took_sec": round(time.time() - t0), "text": text}
-            self._pins(out)
+            with self._model():
+                text = summarize(lines, minutes, self._say, kind)
+                out = {"made": time.time(), "minutes": minutes, "span": span_text(minutes, lines), "calls": len(lines),
+                       "model": MODEL, "took_sec": round(time.time() - t0), "text": text}
+                if kind == "p25":             # geo.py only knows Santa Clara County; CHP's calls are highway places
+                    self._pins(out)
             out["took_sec"] = round(time.time() - t0)
             self._save(session_dir, out)
             with self.lock:

@@ -929,6 +929,45 @@ async def p25_summary_start(session: Optional[str] = None, minutes: int = 60):
     return _summarizer().status(d)
 
 
+@app.get("/api/safety/summary")
+async def safety_summary_status(session: Optional[str] = None):
+    """As /api/p25/summary, for a public-safety session."""
+    d = _session_dir(SAFETY_DIR, session)
+    st = _summarizer().status(d)
+    if st["last"] is None:
+        st["last"] = await asyncio.to_thread(_earlier_summary, d)
+    return st
+
+
+def _safety_lines(d: Path, minutes: int):
+    """What was said in the last `minutes` (0: the whole session). For the latest session that is up to now, and it goes
+    back into earlier sessions (a restart starts a new one); for an older one, up to its last transmission."""
+    from .summary import safety_lines
+    recs = sessions.transmissions(d)
+    if not minutes:
+        return safety_lines(recs)
+    if d != _session_dir(SAFETY_DIR, None):
+        return safety_lines(recs, max((r["t0"] for r in recs), default=0) - minutes * 60)
+    since = time.time() - minutes * 60
+    for e in SAFETY_DIR.glob("*"):
+        log_file = e / "transmissions.jsonl"
+        if e != d and log_file.exists() and log_file.stat().st_mtime >= since:
+            recs = recs + sessions.transmissions(e)
+    return safety_lines(recs, since)
+
+
+@app.post("/api/safety/summary")
+async def safety_summary_start(session: Optional[str] = None, minutes: int = 60):
+    """As POST /api/p25/summary, without the map: plates, numbers, names and records checks are taken out of the
+    transcripts before the local model reads them."""
+    if minutes < 0 or minutes > 7 * 24 * 60:
+        raise HTTPException(400, "minutes: 0 (whole session) to a week")
+    d = _session_dir(SAFETY_DIR, session)
+    if not _summarizer().start_lines(d, await asyncio.to_thread(_safety_lines, d, minutes), minutes, "safety"):
+        raise HTTPException(409, "a summary is already being written")
+    return _summarizer().status(d)
+
+
 @app.post("/api/p25/summary/pins")
 async def p25_summary_pins(session: Optional[str] = None):
     """Pin the incidents of the session's last summary on the map (for one written before the map existed)."""

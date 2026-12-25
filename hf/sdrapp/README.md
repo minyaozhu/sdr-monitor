@@ -508,6 +508,11 @@ streets meet. The page shows numbered pins on an OpenStreetMap map next to the r
 box). Kept as `summary.json` in the session folder; a session without one yet (the recorder restarted) shows the
 latest from an earlier session, labelled with its name, until Summarize writes one. Gemma 4 26B A4B was tried: 10-15x faster but it mixed up and
 invented incidents. `GET/POST /api/p25/summary?minutes=`, `POST /api/p25/summary/pins`.
+Public safety has the same button (last 1 / 3 / 8 / 24 hours or the whole session), with instructions for CHP and VHF-high
+and no map, for the band the page shows. The last hours reach back across restarts. Before the model reads them,
+`incidents.redact` takes plates, phone numbers, addresses and names out of the transcripts, and records checks are left
+out whole; only what its patterns recognize, so a misheard one can get through. `GET/POST /api/safety/summary?minutes=`. The
+two radios' backends take turns with the model (a lock file).
 Conversations list the latest call first.
 
 Build: `./setup.sh` (mbelib and dsd-fme, with `patches/dsd-fme-skip-encrypted.patch`, which lets

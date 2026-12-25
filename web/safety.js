@@ -549,12 +549,16 @@ $('incTl').addEventListener('click', (e) => {
 $('incClose').addEventListener('click', () => { I.sel = null; drawIncidents(); drawIncident(); });
 $('incWin').addEventListener('change', () => { $('incWin').blur(); if (INCIDENTS) drawIncidents(); else drawPlaces(); });
 
+const sumPanel = SVC === 'safety' && $('sumGo') ? summaryPanel({url: '/api/safety/summary', session: () => S.session,
+  hint: 'Reads the transcripts and writes what went on: incidents, places, units, and how each ended.'}) : null;
+
 // ------------------------------------------------------------------ data
 async function loadSession(name) {
   const info = await api(`/api/${SVC}` + (name ? `?session=${name}` : ''));
   S.session = info.session; S.raw = []; S.recs = []; S.after = -1; S.sel = null;
   $('session').innerHTML = info.sessions.map((s) => `<option ${s === info.session ? 'selected' : ''}>${s}</option>`).join('');
   await poll(true);
+  if (sumPanel) sumPanel.show();
 }
 // ------------------------------------------------------------------ band switch: low band / VHF-high / both
 // UHF: holds the voice session on one window ("window:<name>"), or on both alternating ("uhf").

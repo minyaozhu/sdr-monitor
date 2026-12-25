@@ -129,6 +129,22 @@ button:focus-visible,input:focus-visible{outline:2px solid var(--magenta);outlin
 .player select{font:500 13px "IBM Plex Mono",monospace;background:var(--panel);color:var(--ink);border:1px solid var(--line);border-radius:4px;padding:7px 8px}
 .player input[type=range]{width:110px;accent-color:var(--magenta)}
 button.on{background:var(--magenta)}
+/* situation summary, as on the P25 page */
+.sumbar{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px 14px}
+.sumbar h2{font:700 13px/1 "Barlow Condensed",sans-serif;letter-spacing:.14em;text-transform:uppercase;color:var(--muted);margin:0}
+.sumbar span{display:inline-flex;gap:8px;align-items:center;flex-wrap:wrap}
+#sumSpan{font:500 13px "IBM Plex Mono",monospace;background:var(--panel);color:var(--ink);border:1px solid var(--line);border-radius:4px;padding:7px 8px}
+#sumNote{font:500 13px "IBM Plex Mono",monospace;color:var(--muted);margin:8px 0 0}
+.summary{font-size:15px;line-height:1.5;max-height:540px;overflow:auto;padding-right:10px;overscroll-behavior:contain}
+.summary:empty{display:none}
+.summary h3{font:700 13px/1 "Barlow Condensed",sans-serif;letter-spacing:.14em;text-transform:uppercase;color:var(--muted);margin:14px 0 6px}
+.summary h3:first-child{margin-top:4px}
+.summary ul{margin:0;padding-left:20px;display:grid;gap:4px}
+.summary p{margin:0 0 6px}
+.summary table{width:auto;font:400 13.5px/1.4 "Barlow",system-ui,sans-serif;margin-top:4px}
+.summary table tr:first-child td{font:600 11px "Barlow Condensed",sans-serif;letter-spacing:.1em;text-transform:uppercase;color:var(--muted)}
+.summary td{white-space:normal;padding:3px 8px;cursor:default}
+.summary tr:hover td{background:none}
 .clipbtn{min-width:0;padding:6px 10px;font-size:12px}
 .atc{font:400 13px/1.45 "IBM Plex Mono",monospace;color:var(--muted);margin:0}
 /* the selected transmission, kept short: title, time and channel on one line, long text scrolls */
@@ -298,6 +314,18 @@ abbr.code{text-decoration:underline dotted var(--magenta);text-underline-offset:
     </div>
   </div>
 
+  <section class="panel sum" aria-labelledby="sumTitle" style="padding:14px 16px">
+    <div class="sumbar">
+      <h2 id="sumTitle">Situation summary</h2>
+      <span><select id="sumSpan" aria-label="Span to summarize">
+        <option value="60">last 1 hour</option><option value="180" selected>last 3 hours</option>
+        <option value="480">last 8 hours</option><option value="1440">last 24 hours</option><option value="0">whole session</option></select>
+      <button type="button" id="sumGo">Summarize</button></span>
+    </div>
+    <p id="sumNote"></p>
+    <div class="summary" id="sumText" tabindex="0" aria-label="Situation report"></div>
+  </section>
+
   <div class="panel feed" style="margin:0">
       <div class="feedbar">
         <h2 style="font:700 13px/1 'Barlow Condensed',sans-serif;letter-spacing:.14em;text-transform:uppercase;color:var(--muted);margin:0">Transcript</h2>
@@ -318,6 +346,7 @@ abbr.code{text-decoration:underline dotted var(--magenta);text-underline-offset:
     <div class="tl tlscroll" id="tlBox" tabindex="0"><svg id="tlAxis" aria-hidden="true"></svg><svg id="timeline" role="img" aria-label="Timeline of transmissions by channel"></svg></div>
   </div>
 
+  <p class="caveat">The situation summary is written on this computer by a local model (LM Studio) from these transcripts, for the band shown. Plates, phone numbers, addresses, names and records checks are taken out first where they are recognized. It can misread or merge calls: check the transcript before relying on it.</p>
   <p class="caveat">Transcripts are raw Whisper output from noisy FM audio, shown twice: plain, and with a police vocabulary hint. Code meanings are the common ones and vary by agency. Digital detection is a heuristic (steady level and a flat spectrum), so some noisy voice may be flagged digital and the other way round. The low band is heard all the time on the RX888. The B210 rotates through its airband, VHF-high and APRS windows, so VHF-high is heard part of the time; the header says what's being listened to now. Listening to unencrypted public-safety radio is generally legal in the US; publishing or acting on what you hear is restricted, so this stays on this Mac. Map positions are approximate: towns from a built-in list, highway + cross street looked up on OpenStreetMap (only road and place names are sent, never house numbers).</p>
 </div>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
@@ -334,7 +363,8 @@ if (RADIO === 'rx888') window.focusWant = 'hf';          // the low band is hear
 <script src="clips.js?v=2"></script>
 <script src="statsreset.js?v=3" data-page="safety"></script>
 <script src="/api/region.js"></script>
-<script src="safety.js?v=31"></script>
+<script src="summary.js?v=1"></script>
+<script src="safety.js?v=32"></script>
 <script src="focus.js?v=3" data-focus="safety" data-what="public safety"></script>
 <script src="spectheme.js?v=3"></script>
 <script src="minispec.js?v=15"></script>
