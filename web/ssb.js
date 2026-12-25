@@ -18,25 +18,8 @@ const hms = (t) => new Date(t).toLocaleTimeString([], {hour12: false});
 const S = {sec: 'ham', data: null, snr: {}, activity: [], scanned: {}, playing: null, ssrc: null, rows: []};
 
 // ------------------------------------------------------------------ receiver input
-// SSB is on the RX888, which is always on HF. Held by another page (FT8, AM / SW ...): just listen. With its
-// voice session rotating: hold it. (Off HF can't happen here; the switch stays for safety.)
-async function ensureHF() {
-  const [h, f] = await Promise.all([api('/api/health'), api('/api/voice/focus')]);
-  if (h.band === 'hf' && f.focus) {
-    $('noticeText').textContent = `Listening on the RX888, which stays with ${f.label || f.focus}.`;
-    $('notice').style.display = '';
-    return;
-  }
-  if (f.focus !== 'hf') await post('/api/voice/focus', {focus: 'hf'});
-  if (h.band !== 'hf') { await post('/api/band', {band: 'hf'}); await new Promise((r) => setTimeout(r, 1500)); }
-  $('noticeText').textContent = 'The RX888 is held here (FT8, WSPR and SSTV keep running; the B210 is not affected).';
-  $('notice').style.display = '';
-}
-$('resume').addEventListener('click', async () => {
-  stop();
-  await post('/api/voice/focus', {focus: null});
-  $('notice').style.display = 'none';
-});
+// The RX888 hears all of HF at once: listening gives it to this tab and takes nothing from the others.
+const ensureHF = () => post('/api/voice/focus', {focus: 'hf', owner: 'ssb'});
 
 // ------------------------------------------------------------------ player
 const audio = {ctx: null, gain: null, ws: null, next: 0, ssrc: null, retry: null};
@@ -298,7 +281,7 @@ function tDraw() {
       <span class="f">${r.freq_hz ? khz(r.freq_hz) + ' ' + String(r.mode || '').toUpperCase() : ''}</span>
       <span class="x ${r.text ? '' : 'none'}" title="${esc(r.text_hint && r.text_hint !== r.text ? 'with the radio vocabulary hint: ' + r.text_hint : '')}">${esc(r.text || '(no words)')}</span>
       <button type="button" class="smallbtn" data-day="${esc(r.day)}" data-clip="${esc(r.clip)}">${T.playing === r.clip ? 'Stop' : '▶'}</button></li>`).join('')
-    || '<li><span class="x none">Nothing yet. Play a channel with Transcribe on; each spoken stretch appears here a few seconds after it ends.</span></li>';
+    || '<li><span class="x none">Nothing yet. Play a channel with Transcribe on.</span></li>';
 }
 async function tPoll() {
   try {

@@ -36,6 +36,7 @@ import numpy as np
 
 from .addr import maddr
 from .config import ROOT, RUNTIME
+from .ownership import Control
 from .spectrum import LeasedSpectrumStream
 from .vhf import LO_OFFSET_HZ, WINDOW_HZ
 
@@ -47,7 +48,6 @@ SSRC = 7_710_001
 RTP_PORT = 5004              # radiod's data port
 GROUP_NAME = "b210-tv-iq.local"
 LIFETIME_FRAMES = 1500       # radiod drops the channel 30 s after sdrapp stops renewing it (a crash leaves no orphan)
-PAUSE_SETTLE_SEC = 3.0       # the voice session lets go of the tuner within this after the focus says pause
 BAD_PCT = 95.0               # a second with this share of bad packets is garbage...
 BAD_RESTART_SEC = 15.0      # ...and this long of it restarts the demodulator
 MAX_DEMOD_RESTARTS = 5
@@ -330,8 +330,8 @@ class Encoder:
 
 # ---------------------------------------------------------------- the TV
 class Tv:
-    def __init__(self, radio, spectrum, data_dir: Path, get_focus: Callable[[], Optional[str]],
-                 set_focus: Callable[[Optional[str]], None], event: Callable = lambda kind, **kw: None):
+    def __init__(self, radio, spectrum, data_dir: Path, control: Control,
+                 set_focus: Callable[[Optional[str], Optional[str]], None], event: Callable = lambda kind, **kw: None):
         self.radio, self.spectrum = radio, spectrum
         self.dir = Path(data_dir) / "tv"
         self.live_dir = self.dir / "live"
@@ -342,7 +342,7 @@ class Tv:
             self.names: Dict[str, List[dict]] = json.loads(self.names_file.read_text())
         except (OSError, ValueError):
             self.names = {}
-        self.get_focus, self.set_focus, self.event = get_focus, set_focus, event
+        self.control, self.set_focus, self.event = control, set_focus, event
         self._loop = None                             # the event loop, for the keeper thread to give the tuner back
         self.lock = None                              # asyncio.Lock, made on first use (needs the running loop)
         self.state = "off"                            # off | tuning | searching | live | scanning | error
@@ -350,7 +350,7 @@ class Tv:
         self.channel: Optional[int] = None
         self.program: Optional[int] = None
         self.home = None                              # (band, tuner centre) to go back to
-        self.prev_focus = None
+        self.prev = (None, None)                      # the focus and owner to go back to
         self.held = False
         self.started = None
         self.ts = TsMonitor()
@@ -419,15 +419,13 @@ class Tv:
         """Pause the voice session, hold the tuner and put center_hz in its window."""
         if not self.held:
             self.home = (self.radio.band, self.radio.vhf.center_hz)
-            f = self.get_focus()
-            self.prev_focus = None if f == "pause" else f
-            if f != "pause":
-                self.set_focus("pause")
-                await asyncio.sleep(PAUSE_SETTLE_SEC)
+            c = self.control.read()
+            self.prev = (None, None) if c["focus"] == "pause" else (c["focus"], c["owner"])
             if self.spectrum.sweeping:
                 await self.spectrum.ensure_live(center_hz)
             self.radio.held_by = "tv"
             self.held = True
+        self.set_focus("pause", "tv")                 # from here on only this tab moves the tuner
         if self.radio.band != "vhf":
             await self.radio.switch_band("vhf", center_hz + LO_OFFSET_HZ, by="tv")
         else:
@@ -446,16 +444,17 @@ class Tv:
         self.radio.held_by = None
         self.held = False
         band, center = self.home or ("vhf", None)
+        mine = self.control.read()["owner"] == "tv"     # else another tab has the tuner by now: leave it where that needs it
         await self._tuner_gain(RUNTIME.vhf_lna)         # the tuner's usual setting, for the voice session
         try:
             if band == "hf":
                 await self.radio.switch_band("hf")
-            elif center:
+            elif center and mine:
                 await self.radio.move_tuner(center)
         except Exception as e:
             log.warning("tv: tuner back to %s: %s", center, e)
-        if restore_focus and self.get_focus() == "pause":   # unless someone picked another focus meanwhile
-            self.set_focus(self.prev_focus)
+        if restore_focus and mine:
+            self.set_focus(*self.prev)
 
     # ---- watching
     async def start(self, channel: int, program: Optional[int] = None):

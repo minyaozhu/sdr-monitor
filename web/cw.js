@@ -112,7 +112,7 @@ $('bands').addEventListener('click', (e) => {
   const b = e.target.closest('[data-band]'); if (!b) return;
   S.band = b.dataset.band;
   try { localStorage.setItem('cw.band', S.band); } catch (err) { /* storage blocked */ }
-  drawBands(); drawSigs(); drawSpots();
+  drawBands(); drawSigs(); drawSpots(); buildStations(); drawMap();
 });
 
 function drawSigs() {
@@ -156,33 +156,24 @@ $('log').addEventListener('click', (e) => { const r = e.target.closest('[data-f]
 
 function drawMonitor() {
   const i = S.info; if (!i) return;
-  const hearing = i.bands.filter((b) => !b.parked).length;
-  $('fMon').className = 'live' + (i.running && hearing ? '' : ' off');
-  $('fMon').lastChild.textContent = i.running ? `on · ${hearing}/${i.bands.length} bands hearing` : 'stopped';
   $('fNow').textContent = i.running ? `${S.live.length} signal${S.live.length === 1 ? '' : 's'}` : '–';
-  $('monBtn').textContent = i.running ? 'Stop CW skimmer' : 'Start CW skimmer';
+  $('monBtn').parentElement.style.display = i.running ? 'none' : '';      // they run all the time; this is for one that was stopped
   const h = S.health;
   const notice = h && h.ok === false && h.fails ? 'The receiver isn’t answering (radiod can’t reach the RX888: is it plugged in?). sdrapp keeps retrying.'
-    : !i.running ? `The CW skimmer is stopped. Start it to decode every CW signal on ${i.available.length} bands at once.`
-    : i.bands.every((b) => b.parked) ? 'The RX888 isn’t receiving HF right now, so the skimmer is paused; it goes on by itself when it is back.'
+    : !i.running ? `The CW skimmer is stopped.`
+    : i.bands.every((b) => b.parked) ? 'Paused: the RX888 isn’t receiving. It resumes by itself.'
     : '';
   $('notice').textContent = notice; $('notice').style.display = notice ? '' : 'none';
 }
 $('monBtn').addEventListener('click', async () => {
   $('monBtn').disabled = true;
-  try { S.info = await post('/api/cw', {on: !S.info.running}); } catch (e) { alert(e.message); }
+  try { S.info = await post('/api/cw', {on: true}); } catch (e) { alert(e.message); }
   $('monBtn').disabled = false; drawMonitor(); drawBands(); drawSigs();
 });
 
 // ------------------------------------------------------------------ listening
-// The RX888 is always on HF (the skimmer's input), so this just listens.
-async function ensureHF() {
-  const [h, f] = await Promise.all([api('/api/health'), api('/api/voice/focus')]);
-  if (h.band === 'hf') return;
-  if (f.focus !== 'hf') await post('/api/voice/focus', {focus: 'hf'});
-  await post('/api/band', {band: 'hf'});
-  await new Promise((r) => setTimeout(r, 1500));
-}
+// The RX888 hears all of HF at once: listening gives it to this tab and takes nothing from the others.
+const ensureHF = () => window.receiverFocus ? receiverFocus.claim() : null;
 const audio = {ctx: null, gain: null, ws: null, next: 0, ssrc: null, retry: null};
 async function listen(freq) {
   freq = Math.round(freq / 10) * 10;

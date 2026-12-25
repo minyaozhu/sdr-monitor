@@ -26,7 +26,7 @@ const map = worldMap('#map', {pickLines: true, onPick: (id) => selectId(S.sel ==
 // other two where they are. Selecting a station moves the waterfall and Listen to its band (and the filter, unless
 // it shows all bands), and the waterfall highlights its transmissions.
 function setBand(b, from) {
-  if (b !== $('band').value) {
+  if (from === 'filter' || b !== $('band').value) {      // the menu has already taken its new value
     $('band').value = b;
     if (S.sel && b && !S.sel.endsWith('|' + b)) S.sel = null;
     draw();
@@ -85,18 +85,16 @@ $('band').addEventListener('change', () => setBand($('band').value, 'filter'));
 
 function drawMonitor() {
   const i = S.info; if (!i) return;
-  $('fMon').className = 'live' + (i.running ? '' : ' off');
-  $('fMon').lastChild.textContent = i.running ? `on · ${i.bands.filter((b) => !b.parked).length}/${i.bands.length} bands hearing` : 'stopped';
-  $('monBtn').textContent = i.running ? 'Stop WSPR monitor' : 'Start WSPR monitor';
+  $('monBtn').parentElement.style.display = i.running ? 'none' : '';      // they run all the time; this is for one that was stopped
   const notice = !i.decoder ? 'wsprd is not built (see README, WSPR).'
-    : !i.running ? 'The WSPR monitor is stopped. Start it to decode beacons every 2 minutes on 11 bands.'
-    : i.bands.every((b) => b.parked) ? 'The RX888 isn’t receiving HF right now, so WSPR is paused; it goes on by itself when it is back.'
+    : !i.running ? 'The WSPR monitor is stopped.'
+    : i.bands.every((b) => b.parked) ? 'Paused: the RX888 isn’t receiving. It resumes by itself.'
     : !S.spots.length ? 'Listening. Spots appear 2 minutes at a time (each beacon transmits for 110 s from an even minute).' : '';
   $('notice').textContent = notice; $('notice').style.display = notice ? '' : 'none';
 }
 $('monBtn').addEventListener('click', async () => {
   $('monBtn').disabled = true;
-  try { S.info = await api('/api/wspr', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({on: !S.info.running})}); }
+  try { S.info = await api('/api/wspr', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({on: true})}); }
   catch (e) { alert(e.message); }
   $('monBtn').disabled = false; drawMonitor();
 });

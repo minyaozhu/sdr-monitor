@@ -11,8 +11,8 @@ const PROTO = (() => {
 (() => {
   const up = PROTO.toUpperCase();
   const sub = PROTO === 'ft4'
-    ? 'Every FT4 message the RX888 decoded (FT4: like FT8 but twice as fast, 7.5 s slots, popular for contests), on a world map and one timeline lane per station. Scrub the timeline or press Play to replay; click any message to read it. With the slider at the end it follows live.'
-    : 'Every FT8 message the RX888 decoded, on a world map and one timeline lane per station. Scrub the timeline or press Play to replay; click any message to read it. With the slider at the end it follows live.';
+    ? 'Every FT4 message heard: like FT8 but twice as fast, popular for contests. Drag the slider or press Play to replay; at the end it follows live.'
+    : 'Every FT8 message heard. Drag the slider or press Play to replay; at the end it follows live.';
   document.title = `${up} Skywatch`;
   const set = (id, f) => { const el = document.getElementById(id); if (el) f(el); };
   set('pageTitle', (el) => { el.textContent = `${up} Skywatch`; });
@@ -543,19 +543,18 @@ async function main() {
 }
 main();
 
-// ------------------------------------------------------------------ monitor on/off (also on the Radio tab for FT8)
+// ------------------------------------------------------------------ the monitor
 function drawMonitor(info) {
   if (info) S.info = info;
   if (info && window.hfListen) hfListen.setBands(info.bands);
   const b = $('monBtn'); if (!b || !info) return;
-  b.textContent = info.running ? `${PROTO.toUpperCase()} monitor on · Stop` : `Start ${PROTO.toUpperCase()} monitor`;
-  b.dataset.running = info.running ? '1' : '';
-  $('monNote').textContent = info.running ? `${info.bands.length} bands, ${info.slot_sec} s slots` : 'not decoding';
+  b.textContent = `Start ${PROTO.toUpperCase()} monitor`;
+  b.parentElement.style.display = info.running ? 'none' : '';      // they run all the time; this is for one that was stopped
 }
 if ($('monBtn')) {
   $('monBtn').addEventListener('click', async () => {
     $('monBtn').disabled = true;
-    try { drawMonitor(await api(API, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({on: !$('monBtn').dataset.running})})); }
+    try { drawMonitor(await api(API, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({on: true})})); }
     catch (e) { alert(e.message); }
     $('monBtn').disabled = false;
   });

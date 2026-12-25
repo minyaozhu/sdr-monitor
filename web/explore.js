@@ -3,7 +3,7 @@
 // any of them closely and listen. HF is the RX888, all of it live at once; the rest is the B210, live inside its tuner's
 // window (about 51 MHz). Only tuning and surveying move that window; looking around never does.
 //   /ws/zoom      this page's own view, at any zoom (sdrapp/zoom.py)      /api/zoom/find   a survey find's exact place
-//   /both/...     the channel that is tuned, on either radio; moving the B210's tuner pauses its voice session
+//   /both/...     the channel that is tuned, on either radio; tuning gives the radio to this tab (sdrapp/ownership.py)
 //   /ws/panels    everything live, for the map                            /api/survey/...  the last survey, and a new one
 'use strict';
 
@@ -21,7 +21,7 @@ const api = async (method, path, body) => {
 const wsUrl = (p) => (location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + p;
 
 const MAPS = {hf: RANGES.hf, vhf: RANGES.vhf, uhf: {lo: 200, hi: 1000, name: 'UHF', bands: UHF_BANDS, opps: UHF_OPPS,
-  note: 'Most voice here is digital, so it needs a decoder. Phones and pagers are private: only their level is shown.'}, lband: RANGES.lband, sband: RANGES.sband, cband: RANGES.cband};
+  note: 'Phones and pagers are private: only their level is shown.'}, lband: RANGES.lband, sband: RANGES.sband, cband: RANGES.cband};
 // Private services: their level is shown, but there is no Listen (18 U.S.C. 2511)
 const LEVEL_ONLY = /LTE|Cellular|Paging|phones|mobile$|^Mobile|5G|Wi-Fi|Broadband|[Mm]edical/;
 const VHF_MODES = ['nfm', 'wfm', 'am'];                    // what vhf/sdrapp/config.py's BAND_MODES takes
@@ -172,7 +172,8 @@ function passband(g, w, h) {
   g.strokeStyle = t.play; g.lineWidth = 1; g.beginPath(); g.moveTo(X(ch.freq_hz), 0); g.lineTo(X(ch.freq_hz), h); g.stroke();
 }
 const ticks = (span, most) => { const raw = span / most, p = 10 ** Math.floor(Math.log10(raw)); return [1, 2, 5, 10].map((k) => k * p).find((k) => k >= raw); };
-let avg = null;
+let avg = null, glowed = null;                           // glowed: the frame last given to the afterglow
+const specGlow = specTheme.trail(), mapGlow = specTheme.trail();
 function drawSpec() {
   const c = $('spec'); if (!c.clientWidth || !st.view) return;
   const [g, w, h] = ctx(c), t = T(), [lo, hi] = st.view, X = (f) => (f - lo) / (hi - lo) * w, B = 20;
@@ -195,6 +196,9 @@ function drawSpec() {
   }
   g.textAlign = 'left'; g.fillStyle = t.gridText;
   for (let v = 0; v < top_; v += 20) { g.strokeStyle = t.grid; g.beginPath(); g.moveTo(0, Y(v)); g.lineTo(w, Y(v)); g.stroke(); g.fillText(`${v} dB`, 4, Y(v) - 3); }
+  const gk = `${lo},${hi},${n}`;
+  if (r && r !== glowed) { glowed = r; specGlow.push(gk, across(r, n, new Float32Array(n))); }
+  specGlow.draw(g, gk, (i) => i, Y, 1);
   if (avg) {
     const buf = across(avg, n, new Float32Array(n));
     g.strokeStyle = t.trace; g.lineWidth = 1.3; g.beginPath(); let pen = false;
@@ -255,8 +259,11 @@ function drawMap() {
     }
     g.globalAlpha = 1;
   }
+  const now = new Float32Array(n), gk = `${st.key},${n}`;
+  for (let i = 0; i < n; i++) now[i] = levelNow(lo + i * per, lo + (i + 1) * per) ?? NaN;
+  mapGlow.push(gk, now); mapGlow.draw(g, gk, (i) => i, Y, 1);
   g.strokeStyle = t.trace; g.beginPath(); let pen = false;
-  for (let i = 0; i < n; i++) { const v = levelNow(lo + i * per, lo + (i + 1) * per); if (v == null) { pen = false; continue; } if (pen) g.lineTo(i, Y(v)); else { g.moveTo(i, Y(v)); pen = true; } }
+  for (let i = 0; i < n; i++) { const v = now[i]; if (v !== v) { pen = false; continue; } if (pen) g.lineTo(i, Y(v)); else { g.moveTo(i, Y(v)); pen = true; } }
   g.stroke();
   if (st.surveying && st.surveying.win) { const [a, b] = st.surveying.win; g.fillStyle = t.scanFill; g.fillRect(X(a), 0, Math.max(2, X(b) - X(a)), h - B); }
   if (tipFor || st.opp) for (const [a, b] of oppOn(tipFor || st.opp)) { g.fillStyle = t.legend; g.globalAlpha = 0.22; g.fillRect(X(a * 1e6), 0, Math.max(3, X(b * 1e6) - X(a * 1e6)), h - B); g.globalAlpha = 1; }
@@ -286,7 +293,7 @@ const oppMore = (o) => `<dl>
   ${o.measured ? `<dt>8 Nov survey</dt><dd><ul>${o.measured.map((m) => `<li>${esc(m)}</li>`).join('')}</ul></dd>` : ''}
   ${o.shows !== '—' ? `<dt>Could give</dt><dd>${esc(o.shows)}</dd>` : ''}
   ${o.needs !== '—' ? `<dt>Needs</dt><dd>${esc(o.needs)}</dd>` : ''}
-  <dt>Catch</dt><dd>${esc(o.caveats)}</dd></dl>`;
+  ${o.caveats !== '—' ? `<dt>Catch</dt><dd>${esc(o.caveats)}</dd>` : ''}</dl>`;
 function drawOpps() {                                    // the bar over the map: the narrowest on top, as the tooltip picks
   const r = R(), pc = (v) => (v - r.lo) / (r.hi - r.lo) * 100;
   $('opps').innerHTML = [...r.opps].sort((a, b) => oppWidth(b) - oppWidth(a)).flatMap((o) => oppOn(o).map(([a, b]) => [Math.max(a, r.lo), Math.min(b, r.hi), o]))
@@ -458,7 +465,8 @@ function settle(m, mode) {
 }
 let going = Promise.resolve();
 // Tune the radio that covers f. listen: true starts the sound, false stops it, undefined leaves it. True once it is there.
-function go(f, mode, {listen, span, job = ++st.job} = {}) {
+// auto: puts back a channel a restart lost. That is no click, so the tuner isn't taken for it.
+function go(f, mode, {listen, span, job = ++st.job, auto = false} = {}) {
   const p = going.then(async () => {
     if (job !== st.job) return false;
     if (st.surveying && !hf()) { note('Stop the survey first', true); return false; }
@@ -469,8 +477,8 @@ function go(f, mode, {listen, span, job = ++st.job} = {}) {
     try {
       let ch = st.ch[band];
       const moved = !inWindow(f);
-      if (!ch) ch = (await api('GET', '/both/api/channels')).find((c) => c.band === band && c.kind === 'listen');      // one another page of this made
-      ch = ch ? await api('PATCH', `/both/api/channels/${ch.ssrc}`, {freq_hz: f, mode}) : await api('POST', '/both/api/channels', {freq_hz: f, mode, band});
+      if (!ch && !auto) ch = (await api('GET', '/both/api/channels')).find((c) => c.band === band && c.kind === 'listen');      // one another page of this made
+      ch = ch ? await api('PATCH', `/both/api/channels/${ch.ssrc}`, {freq_hz: f, mode}) : await api('POST', '/both/api/channels', {freq_hz: f, mode, band, auto});
       const other = st.on !== band || !st.ch[band] || st.ch[band].ssrc !== ch.ssrc;
       st.ch[band] = ch; st.on = band; st.tuned = Date.now(); keep.set('tuned.' + band, JSON.stringify([f, mode]));
       if (moved) await tuner();
@@ -478,7 +486,7 @@ function go(f, mode, {listen, span, job = ++st.job} = {}) {
       if (span || !st.view || f < st.view[0] || f > st.view[1]) { const w = span || Math.max(st.view ? Math.min(st.view[1] - st.view[0], 5e6) : 0, 40e3); setView(f - w / 2, f + w / 2); }
       if (moved && band === 'vhf') note(`The tuner moved to ${(st.center / 1e6).toFixed(1)} MHz`);
       if (!levelOnly(f) && (listen || (st.listening && other))) startAudio();
-      drawTop(); redraw(true); readFocus();
+      drawTop(); redraw(true);
       return true;
     } catch (e) { if (/gone/.test(e.message)) st.ch[band] = null; note(e.message, true); return false; }
   });
@@ -708,7 +716,7 @@ function drawSurveyChoice() {
   s.disabled = $('surveySecs').disabled = !!st.surveying;
 }
 $('surveySecs').addEventListener('change', () => keep.set('secs.' + radio(), $('surveySecs').value));
-const setFocus = (focus) => api('POST', '/api/voice/focus?radio=b210', {focus});
+const setFocus = (body) => api('POST', '/api/voice/focus?radio=b210', body);
 async function survey() {
   if (st.surveying) { $('survey').disabled = true; $('mapNote').textContent = 'Stopping after this part…'; try { await fetch('/api/survey/stop?' + surveyQ(st.surveying.key), {method: 'POST'}); } catch (e) { /* restarting */ } return; }
   const k = st.key, r = R(), part = surveyRange(), secs = +$('surveySecs').value; let before;
@@ -720,8 +728,8 @@ async function survey() {
   try {
     if (k !== 'hf') {                                     // the recorder must not move the tuner meanwhile
       await going;
-      before = (await api('GET', '/api/voice/focus?radio=b210')).focus;
-      if (before !== 'pause') { await setFocus('pause'); await sleep(1500); }          // it looks once a second
+      before = await api('GET', '/api/voice/focus?radio=b210');
+      await setFocus({focus: 'pause', owner: 'explore'});
     }
     const t0 = Date.now(); st.D = st.D || blank();
     const done = await postStream(`/api/survey/stream?${surveyQ(k)}&lo_mhz=${lo}&hi_mhz=${hi}&secs=${secs}`, {}, (p) => {
@@ -732,10 +740,10 @@ async function survey() {
     });
     note(`${lo === r.lo && hi === r.hi ? 'Survey' : `${lo}–${hi} MHz:`} ${done.stopped ? 'stopped' : 'done'} in ${Math.round(done.took_sec)} s`);
   } catch (e) { note('Survey failed: ' + e.message, true); }
-  if (before !== undefined && before !== 'pause') { try { await setFocus(before); } catch (e) { note(e.message, true); } }
+  if (before && before.focus !== 'pause') { try { await setFocus({focus: before.focus, owner: before.owner, if_owner: 'explore'}); } catch (e) { note(e.message, true); } }
   if (k !== 'hf') await tuner();
   st.surveying = null; $('survey').textContent = 'Survey'; $('survey').disabled = false; for (const b of $('ranges').children) b.disabled = false;
-  overlay(); await loadSurvey(); mapNote(); drawSurveyChoice(); readFocus();
+  overlay(); await loadSurvey(); mapNote(); drawSurveyChoice();
 }
 $('survey').addEventListener('click', survey);
 function mapNote() {
@@ -747,23 +755,6 @@ function mapNote() {
   const p = (l.parts || []).at(-1);
   $('mapNote').textContent = `${r.lo}–${r.hi} MHz, ${part}surveyed ${age(l.made)}` + (p ? `, ${+p.seen_mhz[0].toFixed(1)}–${+p.seen_mhz[1].toFixed(1)} ${age(p.made)}` : '');
 }
-
-// ------------------------------------------------------------------ the voice session this pauses
-async function readFocus() {
-  try {
-    const d = await api('GET', '/api/voice/focus?radio=b210');
-    if (d.focus !== 'pause') { keep.set('focus', JSON.stringify([d.focus, d.label])); $('resume').hidden = true; } else if (!st.surveying) {
-      let [, label] = [null, '']; try { [, label] = JSON.parse(keep.get('focus', '[null,""]')); } catch (e) { /* none */ }
-      $('resume').hidden = false; $('resume').textContent = 'Resume recording'; $('resume').title = `The B210's voice session is paused. Resume: ${label || 'rotating through all windows'}`;
-    }
-  } catch (e) { /* restarting */ }
-}
-$('resume').addEventListener('click', async () => {
-  let f = null; try { [f] = JSON.parse(keep.get('focus', '[null]')); } catch (e) { /* rotate */ }
-  if (st.on === 'vhf') stopAudio();
-  try { await setFocus(f); note('The voice session has the B210 again'); } catch (e) { note(e.message, true); }
-  readFocus();
-});
 
 // ------------------------------------------------------------------ ranges, status, start
 function setRange(k, tuning) {
@@ -795,7 +786,7 @@ function openStatus() {
     if (settled) for (const b of ['hf', 'vhf']) {
       const mine = st.ch[b] && s.channels.find((c) => c.ssrc === st.ch[b].ssrc);
       if (mine) st.ch[b] = mine;
-      else if (st.ch[b] && s.radios[b].ok) { const was = st.ch[b]; st.ch[b] = null; if (st.on === b && st.listening) go(was.freq_hz, was.mode, {listen: true}); }     // the radio restarted
+      else if (st.ch[b] && s.radios[b].ok) { const was = st.ch[b]; st.ch[b] = null; if (st.on === b && st.listening) go(was.freq_hz, was.mode, {listen: true, auto: true}); }     // the radio restarted
     }
     if (s.vhf.center_hz && s.vhf.center_hz !== st.center) tuner();              // someone moved it, or this is old news
     const ch = cur(), p = ch && ch.power_db;
@@ -812,7 +803,7 @@ setInterval(() => {
   liveTags();
 }, 700);
 setInterval(() => { if (st.key && shown()) drawMap(); }, 175);        // the panels feed brings about 6 pictures a second
-setInterval(() => { mapNote(); readFocus(); }, 5000);
+setInterval(mapNote, 5000);
 new ResizeObserver(() => { if (st.key) { redraw(true); drawMap(); } }).observe($('fallBox'));
 
 // One action from a key or the dial (controller.js in the tab shell), and a line for its display
@@ -846,5 +837,5 @@ showPane(keep.get('pane') === 'opps' ? 'opps' : 'found');
   try { for (const c of await api('GET', '/both/api/channels')) if (c.kind === 'listen' && !c.parked) st.ch[c.band] = st.ch[c.band] || c; } catch (e) { /* nothing yet */ }
   const asked = new URLSearchParams(location.search).get('range');           // an old Survey link
   setRange((MAPS[asked] && asked) || st.key || (st.center && mapOf(st.center)) || 'hf');
-  openStatus(); readFocus();
+  openStatus();
 })();

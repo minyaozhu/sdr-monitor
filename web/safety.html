@@ -35,24 +35,23 @@
   --shadow:none;
 }
 *{box-sizing:border-box}
-body{background:var(--bg);color:var(--ink);font:15px/1.5 "Barlow",system-ui,-apple-system,"Segoe UI",sans-serif;padding:0 20px;}
-.wrap{max-width:1475px;margin:0 auto;padding-block:28px 48px;display:grid;gap:22px}
-header{display:grid;gap:6px}
+body{background:var(--bg);color:var(--ink);font:15px/1.5 "Barlow",system-ui,-apple-system,"Segoe UI",sans-serif;padding:0 20px;margin:0}
+.wrap{max-width:1475px;margin:0 auto;padding-block:18px 24px;display:grid;grid-template-columns:minmax(0,1fr);gap:11px}
+header{display:grid;gap:3px 6px}
 .eyebrow{font:600 13px/1 "Barlow Condensed",sans-serif;letter-spacing:.14em;text-transform:uppercase;color:var(--magenta)}
 h1{font:700 clamp(34px,5vw,54px)/1 "Barlow Condensed","Arial Narrow",sans-serif;letter-spacing:.01em;margin:0;text-wrap:balance}
 .sub{color:var(--muted);max-width:70ch;margin:0}
-.facts{display:flex;flex-wrap:wrap;gap:8px 22px;margin-top:6px;font:500 14px/1.3 "IBM Plex Mono",ui-monospace,monospace;color:var(--ink)}
+.facts{display:flex;flex-wrap:wrap;gap:4px 22px;margin-top:3px;font:500 14px/1.3 "IBM Plex Mono",ui-monospace,monospace;color:var(--ink)}
 .facts span b{font-weight:500;color:var(--muted);margin-right:6px}
-.winsw{display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px;margin-top:10px;font:500 13px "IBM Plex Mono",ui-monospace,monospace}
+.winsw{display:flex;flex-wrap:wrap;align-items:center;gap:3px 12px;margin-top:5px;font:500 13px "IBM Plex Mono",ui-monospace,monospace}
 .winsw > b{font-weight:500;color:var(--muted)}
 .winsw .seg{display:inline-flex;border:1px solid var(--line);border-radius:4px;overflow:hidden}
 .winsw .seg button{border:0;border-radius:0;background:transparent;color:var(--ink);min-width:0;padding:8px 14px;font:600 13px "Barlow Condensed",sans-serif;letter-spacing:.08em;text-transform:uppercase;cursor:pointer}
 .winsw .seg button + button{border-left:1px solid var(--line)}
 .winsw .seg button.on{background:var(--ink);color:var(--bg)}
 .winsw .seg button small{display:block;font:400 10.5px "IBM Plex Mono",monospace;letter-spacing:0;text-transform:none;opacity:.75}
-.winnote{color:var(--muted)}
-.main{display:grid;grid-template-columns:minmax(0,1.7fr) minmax(0,1fr);gap:18px;align-items:start}
-@media (max-width:860px){.main{grid-template-columns:1fr}}
+.main{display:grid;grid-template-columns:minmax(0,1.7fr) minmax(0,1fr);gap:9px 18px;align-items:start}
+@media (max-width:860px){.main{grid-template-columns:minmax(0,1fr)}}
 .panel{background:var(--panel);border:1px solid var(--line);border-radius:6px;box-shadow:var(--shadow)}
 .map{padding:10px}
 .map > svg{width:100%;height:auto;display:block}
@@ -62,26 +61,26 @@ h1{font:700 clamp(34px,5vw,54px)/1 "Barlow Condensed","Arial Narrow",sans-serif;
 .fixlabel{font:600 11px "IBM Plex Mono",monospace;fill:var(--muted)}
 .tag{font:600 12px "IBM Plex Mono",monospace;fill:var(--ink)}
 .note{font:italic 400 12px "Barlow",sans-serif;fill:var(--muted)}
-.detail{padding:18px 18px 16px;display:grid;gap:12px}
+.detail{padding:9px 18px 8px;display:grid;gap:6px 12px}
 .detail h2{font:700 13px/1 "Barlow Condensed",sans-serif;letter-spacing:.14em;text-transform:uppercase;color:var(--muted);margin:0}
-.dhead{display:flex;flex-wrap:wrap;align-items:baseline;gap:6px 12px}
+.dhead{display:flex;flex-wrap:wrap;align-items:baseline;gap:3px 12px}
 .dtime{font:500 22px/1 "IBM Plex Mono",monospace}
 .dflight{font:700 22px/1 "Barlow Condensed",sans-serif;letter-spacing:.03em}
 .chip{display:inline-flex;align-items:center;gap:6px;font:600 12px/1 "Barlow Condensed",sans-serif;letter-spacing:.08em;text-transform:uppercase;padding:5px 8px;border-radius:3px;border:1px solid currentColor}
-.raw{font:400 14px/1.45 "IBM Plex Mono",monospace;background:var(--bg);border-left:3px solid var(--line);padding:10px 12px;margin:0;overflow-wrap:anywhere}
+.raw{font:400 14px/1.45 "IBM Plex Mono",monospace;background:var(--bg);border-left:3px solid var(--line);padding:5px 12px;margin:0;overflow-wrap:anywhere}
 .meaning{margin:0;font-size:16px}
 .meta{font:400 13px "IBM Plex Mono",monospace;color:var(--muted);margin:0}
-.flights{display:grid;gap:4px;margin:4px 0 0;padding:0;list-style:none;font-size:14px}
-.flights li{display:flex;justify-content:space-between;gap:10px;border-top:1px solid var(--line);padding-top:5px}
+.flights{display:grid;gap:2px 4px;margin:2px 0 0;padding:0;list-style:none;font-size:14px}
+.flights li{display:flex;justify-content:space-between;gap:5px 10px;border-top:1px solid var(--line);padding-top:3px}
 .flights li span:last-child{color:var(--muted);text-align:right}
-.controls{display:flex;flex-wrap:wrap;align-items:center;gap:12px 16px;padding:12px 16px}
+.controls{display:flex;flex-wrap:wrap;align-items:center;gap:6px 16px;padding:6px 16px}
 button{font:600 14px/1 "Barlow Condensed",sans-serif;letter-spacing:.1em;text-transform:uppercase;background:var(--ink);color:var(--bg);border:0;border-radius:4px;padding:10px 14px;cursor:pointer;min-width:84px}
 button:focus-visible,input:focus-visible{outline:2px solid var(--magenta);outline-offset:2px}
 #scrub{flex:1 1 260px;accent-color:var(--magenta)}
 #clock{font:500 18px "IBM Plex Mono",monospace;font-variant-numeric:tabular-nums;min-width:8ch}
-.legend{display:flex;flex-wrap:wrap;gap:6px 14px;font:600 13px "Barlow Condensed",sans-serif;letter-spacing:.06em;text-transform:uppercase;color:var(--muted)}
+.legend{display:flex;flex-wrap:wrap;gap:3px 14px;font:600 13px "Barlow Condensed",sans-serif;letter-spacing:.06em;text-transform:uppercase;color:var(--muted)}
 .legend i{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:6px;vertical-align:-1px}
-.tl{margin-top:8px;padding-bottom:4px}
+.tl{margin-top:4px;padding-bottom:2px}
 .tlscroll{overflow:auto;overscroll-behavior:contain}
 .tl #tlAxis{position:sticky;top:0;z-index:1;background:var(--panel)}
 .tl svg{display:block;min-width:760px;width:100%;height:auto}
@@ -92,12 +91,12 @@ button:focus-visible,input:focus-visible{outline:2px solid var(--magenta);outlin
 .ev:focus{outline:none}
 .ev:focus-visible circle,.ev.sel circle{stroke:var(--ink);stroke-width:2.5}
 .caveat{color:var(--muted);font-size:13.5px;max-width:95ch;margin:0}
-.vids{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:16px}
-.vids figure{margin:0;display:grid;gap:6px}
+.vids{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:8px 16px}
+.vids figure{margin:0;display:grid;gap:3px 6px}
 .vids video{width:100%;max-height:520px;background:#000;border-radius:4px}
 .vids figcaption{color:var(--muted);font-size:14px}
 @media (prefers-reduced-motion: reduce){*{transition:none!important;animation:none!important}}
-.titlerow{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px 20px}
+.titlerow{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:5px 20px}
 .seg.modes{display:inline-flex;border:1px solid var(--line);border-radius:4px;overflow:hidden}
 .seg.modes a{display:inline-block;padding:9px 18px;color:var(--ink);text-decoration:none;font:600 14px/1 "Barlow Condensed",sans-serif;letter-spacing:.1em;text-transform:uppercase}
 .seg.modes a:hover{background:var(--bg)}
@@ -105,16 +104,12 @@ button:focus-visible,input:focus-visible{outline:2px solid var(--magenta);outlin
 .seg.modes a:focus-visible{outline:2px solid var(--magenta);outline-offset:-2px}
 </style>
 <style>
-.live{display:inline-flex;align-items:center;gap:6px;color:var(--c-app)}
-.live i{width:9px;height:9px;border-radius:50%;background:currentColor;display:inline-block;animation:pulse 1.4s infinite}
-.live.off{color:var(--muted)} .live.off i{animation:none}
-@keyframes pulse{50%{opacity:.25}}
-.chanhead{display:flex;justify-content:space-between;gap:10px;font:500 12px/1.2 "IBM Plex Mono",monospace;color:var(--muted);margin-top:2px}
+.chanhead{display:flex;justify-content:space-between;gap:5px 10px;font:500 12px/1.2 "IBM Plex Mono",monospace;color:var(--muted);margin-top:2px}
 .chanhead b{font-weight:600;color:var(--magenta)}
 /* two lists side by side, read down the first and then the second (--rows is set by the page) */
 .chans{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));grid-template-rows:repeat(var(--rows,1),auto);grid-auto-flow:column;column-gap:14px;
   max-height:264px;overflow-y:auto;overscroll-behavior:contain;margin:0;padding:0 6px 0 0;list-style:none;border-block:1px solid var(--line)}
-.chans li{display:grid;grid-template-columns:8px 8ch minmax(0,1fr) auto;align-items:center;gap:7px;min-width:0;box-sizing:border-box;height:26px;padding:0 6px 0 4px;
+.chans li{display:grid;grid-template-columns:8px 8ch minmax(0,1fr) auto;align-items:center;gap:4px 7px;min-width:0;box-sizing:border-box;height:26px;padding:0 6px 0 4px;
   border-bottom:1px solid var(--line);font:500 12px/1 "IBM Plex Mono",monospace;color:var(--muted);cursor:pointer}
 .chans li:hover{background:var(--bg)}
 .chans li:focus-visible{outline:2px solid var(--magenta);outline-offset:-2px}
@@ -124,43 +119,43 @@ button:focus-visible,input:focus-visible{outline:2px solid var(--magenta);outlin
 .chans li.on i{background:var(--magenta)}
 .chans li.on b,.chans li.on span{color:var(--magenta)}
 .chans li.sel{background:var(--bg);box-shadow:inset 3px 0 0 var(--magenta)}
-.chans li.none{grid-column:1 / -1;display:block;height:auto;padding:8px 4px;border:0;cursor:default}
-.player{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px}
+.chans li.none{grid-column:1 / -1;display:block;height:auto;padding:4px 4px;border:0;cursor:default}
+.player{display:flex;flex-wrap:wrap;align-items:center;gap:4px 12px}
 .player select{font:500 13px "IBM Plex Mono",monospace;background:var(--panel);color:var(--ink);border:1px solid var(--line);border-radius:4px;padding:7px 8px}
 .player input[type=range]{width:110px;accent-color:var(--magenta)}
 button.on{background:var(--magenta)}
 /* situation summary, as on the P25 page */
-.sumbar{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px 14px}
+.sumbar{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:4px 14px}
 .sumbar h2{font:700 13px/1 "Barlow Condensed",sans-serif;letter-spacing:.14em;text-transform:uppercase;color:var(--muted);margin:0}
 .sumbar span{display:inline-flex;gap:8px;align-items:center;flex-wrap:wrap}
 #sumSpan{font:500 13px "IBM Plex Mono",monospace;background:var(--panel);color:var(--ink);border:1px solid var(--line);border-radius:4px;padding:7px 8px}
-#sumNote{font:500 13px "IBM Plex Mono",monospace;color:var(--muted);margin:8px 0 0}
+#sumNote{font:500 13px "IBM Plex Mono",monospace;color:var(--muted);margin:4px 0 0}
 .summary{font-size:15px;line-height:1.5;max-height:540px;overflow:auto;padding-right:10px;overscroll-behavior:contain}
 .summary:empty{display:none}
-.summary h3{font:700 13px/1 "Barlow Condensed",sans-serif;letter-spacing:.14em;text-transform:uppercase;color:var(--muted);margin:14px 0 6px}
-.summary h3:first-child{margin-top:4px}
-.summary ul{margin:0;padding-left:20px;display:grid;gap:4px}
-.summary p{margin:0 0 6px}
-.summary table{width:auto;font:400 13.5px/1.4 "Barlow",system-ui,sans-serif;margin-top:4px}
+.summary h3{font:700 13px/1 "Barlow Condensed",sans-serif;letter-spacing:.14em;text-transform:uppercase;color:var(--muted);margin:7px 0 3px}
+.summary h3:first-child{margin-top:2px}
+.summary ul{margin:0;padding-left:20px;display:grid;gap:2px 4px}
+.summary p{margin:0 0 3px}
+.summary table{width:auto;font:400 13.5px/1.4 "Barlow",system-ui,sans-serif;margin-top:2px}
 .summary table tr:first-child td{font:600 11px "Barlow Condensed",sans-serif;letter-spacing:.1em;text-transform:uppercase;color:var(--muted)}
-.summary td{white-space:normal;padding:3px 8px;cursor:default}
+.summary td{white-space:normal;padding:2px 8px;cursor:default}
 .summary tr:hover td{background:none}
 .clipbtn{min-width:0;padding:6px 10px;font-size:12px}
 .atc{font:400 13px/1.45 "IBM Plex Mono",monospace;color:var(--muted);margin:0}
 /* the selected transmission, kept short: title, time and channel on one line, long text scrolls */
-.txsel{display:grid;grid-template-columns:minmax(0,1fr);gap:4px;margin-top:4px}
-.txsel .dhead,.txfoot{display:flex;flex-wrap:wrap;align-items:center;gap:4px 10px}
+.txsel{display:grid;grid-template-columns:minmax(0,1fr);gap:2px 4px;margin-top:2px}
+.txsel .dhead,.txfoot{display:flex;flex-wrap:wrap;align-items:center;gap:2px 10px}
 .txsel h2{margin-right:4px}
 .txsel .dtime{font-size:15px} .txsel .dflight{font-size:17px}
 .txsel .chip{font-size:11px;padding:3px 6px}
 .txsel .clipbtn{padding:4px 9px;margin-left:auto}
-.txsel .raw{font-size:13px;line-height:1.4;padding:4px 10px;max-height:calc(2.8em + 8px);overflow-y:auto}
+.txsel .raw{font-size:13px;line-height:1.4;padding:2px 10px;max-height:calc(2.8em + 8px);overflow-y:auto}
 .txsel .atc{font-size:12px;line-height:1.35;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:pointer}
 .txsel .atc.open{white-space:normal}
 .txsel .meta{font-size:12px;line-height:1.35;flex:1 1 0;min-width:240px;max-height:2.7em;overflow-y:auto}
 .txsel p:empty{display:none}
 .log{max-height:340px;overflow:auto;margin:0;padding:0;list-style:none;font:400 13px/1.45 "IBM Plex Mono",monospace}
-.log li{display:grid;grid-template-columns:8ch 8ch 1fr;gap:10px;border-top:1px solid var(--line);padding:4px 2px;cursor:pointer}
+.log li{display:grid;grid-template-columns:8ch 8ch 1fr;gap:5px 10px;border-top:1px solid var(--line);padding:2px 2px;cursor:pointer}
 .log li:hover{background:var(--bg)} .log li .f{color:var(--muted)} .log li.sel{background:var(--bg)}
 .log li .t{color:var(--muted)}
 .planes-tag{font:600 12px "IBM Plex Mono",monospace;fill:var(--ink);paint-order:stroke;stroke:var(--land);stroke-width:3px}
@@ -181,7 +176,7 @@ button.on{background:var(--magenta)}
 .plane-ic div{font:600 11px "IBM Plex Mono",monospace;color:var(--ink);white-space:nowrap;text-shadow:0 0 3px var(--panel),0 0 3px var(--panel)}
 .plane-ic i{display:inline-block;width:10px;height:10px;border-radius:50%;border:2px solid var(--ink);background:var(--panel);margin-right:4px;vertical-align:-2px}
 .plane-ic.sel i{border-color:var(--magenta)}
-.sectors{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}
+.sectors{display:flex;flex-wrap:wrap;gap:3px 6px;margin-top:3px}
 .sectors span{font:500 12px "IBM Plex Mono",monospace;border:1px solid var(--line);border-radius:3px;padding:4px 7px;color:var(--muted)}
 .sectors span.on{border-color:var(--magenta);color:var(--magenta)}
 .log li{grid-template-columns:8ch 15ch 1fr}
@@ -189,20 +184,20 @@ button.on{background:var(--magenta)}
 .ac-ic svg{position:absolute;left:0;top:0;overflow:visible}
 .ac-lab{position:absolute;left:24px;top:-2px;font:600 11px "IBM Plex Mono",monospace;color:var(--ink);white-space:nowrap;text-shadow:0 0 3px var(--panel),0 0 3px var(--panel),0 0 3px var(--panel)}
 .ac-lab.m{color:var(--magenta)}
-.acbar{display:flex;flex-wrap:wrap;align-items:center;gap:6px 14px;margin-top:8px;font:500 12px "IBM Plex Mono",monospace;color:var(--muted)}
+.acbar{display:flex;flex-wrap:wrap;align-items:center;gap:3px 14px;margin-top:4px;font:500 12px "IBM Plex Mono",monospace;color:var(--muted)}
 .acbar label{display:inline-flex;gap:5px;align-items:center}
-.aclegend{display:inline-flex;flex-wrap:wrap;gap:4px 10px}
+.aclegend{display:inline-flex;flex-wrap:wrap;gap:2px 10px}
 .aclegend i{display:inline-block;width:9px;height:9px;border-radius:2px;margin-right:4px;vertical-align:-1px}
 </style>
 <style>
-.main2{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,1fr);gap:18px;align-items:start}
-@media (max-width:900px){.main2{grid-template-columns:1fr}}
-.feed{padding:14px 18px;display:grid;gap:10px}
-.feedbar{display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center}
+.main2{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,1fr);gap:9px 18px;align-items:start}
+@media (max-width:900px){.main2{grid-template-columns:minmax(0,1fr)}}
+.feed{padding:7px 18px;display:grid;gap:5px 10px}
+.feedbar{display:flex;flex-wrap:wrap;gap:4px 14px;align-items:center}
 .feedbar select,.feedbar input[type=text]{font:500 13px "IBM Plex Mono",monospace;background:var(--panel);color:var(--ink);border:1px solid var(--line);border-radius:4px;padding:6px 8px}
 .feedbar label{display:inline-flex;gap:6px;align-items:center;font:500 12px "IBM Plex Mono",monospace;color:var(--muted)}
 .plog{max-height:760px;overflow:auto;margin:0;padding:0;list-style:none;font:400 14px/1.45 "Barlow",sans-serif}
-.plog li{display:grid;grid-template-columns:22px 8ch 1fr;gap:4px 12px;border-top:1px solid var(--line);padding:7px 4px;cursor:pointer}
+.plog li{display:grid;grid-template-columns:22px 8ch 1fr;gap:2px 12px;border-top:1px solid var(--line);padding:4px 4px;cursor:pointer}
 .plog li:hover,.plog li.sel{background:var(--bg)}
 .plog .t{font:500 12px "IBM Plex Mono",monospace;color:var(--muted)}
 .plog .ch{font:500 12px "IBM Plex Mono",monospace;color:var(--muted);grid-column:3}
@@ -212,14 +207,14 @@ button.on{background:var(--magenta)}
 .plog .ns{color:var(--muted);font-style:italic}
 abbr.code{text-decoration:underline dotted var(--magenta);text-underline-offset:3px;cursor:help;color:var(--magenta)}
 .codes{margin:0;padding:0;list-style:none;font:400 13px "IBM Plex Mono",monospace}
-.codes li{border-top:1px solid var(--line);padding:3px 0}
+.codes li{border-top:1px solid var(--line);padding:2px 0}
 .codes b{color:var(--magenta);font-weight:500;margin-right:8px}
 .away{color:var(--c-alt)}
 
 #map{height:510px;border-radius:4px;background:var(--water)}
 .leaflet-container{font:500 12px "IBM Plex Mono",monospace}
 @media (prefers-color-scheme: dark){:root:not([data-theme="light"]) #map .leaflet-tile-pane{filter:invert(1) hue-rotate(180deg) brightness(.85) contrast(.9)}}
-.acbar{display:flex;flex-wrap:wrap;align-items:center;gap:6px 14px;margin-top:8px;font:500 12px "IBM Plex Mono",monospace;color:var(--muted)}
+.acbar{display:flex;flex-wrap:wrap;align-items:center;gap:3px 14px;margin-top:4px;font:500 12px "IBM Plex Mono",monospace;color:var(--muted)}
 .acbar i{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:4px;vertical-align:-1px}
 .pin-tip{font:500 12px "Barlow",sans-serif;max-width:280px;white-space:normal}
 .pin-lab{background:var(--panel);color:var(--ink);border:1px solid var(--line);box-shadow:none;font:600 11px/1.25 "IBM Plex Mono",monospace;padding:2px 5px;white-space:nowrap}
@@ -227,7 +222,7 @@ abbr.code{text-decoration:underline dotted var(--magenta);text-underline-offset:
 .pin-lab b{color:#D64545;font-weight:600}
 .pin-lab.old b{color:var(--muted)}
 .acts{max-height:260px;overflow:auto;margin:0;padding:0;list-style:none;font:400 13px/1.35 "Barlow",sans-serif}
-.acts li{display:grid;grid-template-columns:6ch 1fr;gap:2px 8px;border-top:1px solid var(--line);padding:4px 2px;cursor:pointer}
+.acts li{display:grid;grid-template-columns:6ch 1fr;gap:2px 8px;border-top:1px solid var(--line);padding:2px 2px;cursor:pointer}
 .acts li:hover{background:var(--bg)}
 .acts .t{font:500 12px "IBM Plex Mono",monospace;color:var(--muted)}
 .acts .a{font-weight:600}
@@ -240,13 +235,13 @@ abbr.code{text-decoration:underline dotted var(--magenta);text-underline-offset:
 .incs .a i,.inclegend i{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:6px;vertical-align:0}
 .incs .s{font:500 11px "IBM Plex Mono",monospace;color:var(--muted);align-self:center}
 .incs li.open .s{color:var(--ink)}
-.inclegend{display:inline-flex;flex-wrap:wrap;gap:4px 12px}
+.inclegend{display:inline-flex;flex-wrap:wrap;gap:2px 12px}
 .acbar select{font:500 12px "IBM Plex Mono",monospace;background:var(--panel);color:var(--ink);border:1px solid var(--line);border-radius:3px}
-.incbox{position:relative;display:grid;gap:8px;margin-top:10px;padding:12px 4px 2px;border-top:1px solid var(--line)}
+.incbox{position:relative;display:grid;gap:4px 8px;margin-top:5px;padding:6px 4px 2px;border-top:1px solid var(--line)}
 .incbox[hidden]{display:none}
 .incclose{position:absolute;right:4px;top:10px}
 .incbox .dhead{padding-right:80px}
-.steps{display:flex;flex-wrap:wrap;align-items:center;gap:4px 6px;font:500 12px "IBM Plex Mono",monospace}
+.steps{display:flex;flex-wrap:wrap;align-items:center;gap:2px 6px;font:500 12px "IBM Plex Mono",monospace}
 .steps span{border:1px solid var(--line);border-radius:3px;padding:2px 6px}
 .steps i{color:var(--muted);font-style:normal}
 .inctl{max-height:420px}
@@ -261,17 +256,14 @@ abbr.code{text-decoration:underline dotted var(--magenta);text-underline-offset:
     <div class="eyebrow"><a href="/" target="_top" style="color:inherit">sdrapp</a> · public safety · RX888 + B210</div>
     <div class="titlerow"><h1>Bay Public Safety, Live</h1>
       <nav class="seg modes" aria-label="Service"><a href="safety.html" class="on" aria-current="page">Public safety</a><a href="marine.html">Maritime</a></nav></div>
-    <p class="sub">Unencrypted public-safety radio around the Bay: CHP's low-band channels on the RX888 and VHF-high channels on the B210, both at the same time, recorded and transcribed on this Mac. Digital (P25/DMR) transmissions are logged, not decoded. Calls are grouped into incidents, typed from their radio codes and placed at the highway junction or town they name, with a timeline you can play back. Recordings and transcripts are deleted after 7 days.</p>
+    <p class="sub">Unencrypted public-safety radio around the Bay, from CHP's low band and VHF-high. Calls are grouped into incidents and placed on the map. Kept for 7 days.</p>
     <div class="facts">
-      <span><b>STATUS</b><em id="fLive" class="live off" style="font-style:normal"><i></i>–</em></span>
-      <span><b>NOW</b><em id="fWin" style="font-style:normal">–</em></span>
       <span><b>TRANSMISSIONS</b><em id="nTx" style="font-style:normal">–</em></span>
       <span><b>CHANNELS</b><em id="nCh" style="font-style:normal">–</em></span>
       <span><b>SESSION</b><select id="session" style="font:500 13px 'IBM Plex Mono',monospace;background:transparent;color:var(--ink);border:1px solid var(--line);border-radius:3px"></select></span>
-      <span id="focusBox"></span>
     </div>
     <div class="winsw" role="group" aria-label="Which band to listen to">
-      <b>BAND</b><span class="seg" id="winSeg"></span><span class="winnote" id="winNote"></span>
+      <b>BAND</b><span class="seg" id="winSeg"></span>
     </div>
   </header>
 
@@ -288,7 +280,7 @@ abbr.code{text-decoration:underline dotted var(--magenta);text-underline-offset:
         <p class="meta" id="incMeta"></p>
         <div class="steps" id="incSteps"></div>
         <ul class="plog inctl" id="incTl"></ul>
-        <p class="meta">Plates, phone numbers, addresses and names are taken out here. Types and places are read from the transcript, so treat them as a guide.</p>
+        <p class="meta">Personal details are taken out. Types and places are read from the transcript.</p>
       </div>
     </div>
     <div class="panel detail" aria-live="polite">
@@ -307,14 +299,14 @@ abbr.code{text-decoration:underline dotted var(--magenta);text-underline-offset:
         <p class="atc" id="dAtc" title="Click to show all of it" onclick="this.classList.toggle('open')"></p>
         <div class="txfoot"><p class="meta" id="dMeta"></p></div>
       </div>
-      <h2 style="margin-top:6px">Incidents <span id="incCount" style="font-weight:500;letter-spacing:0;text-transform:none"></span></h2>
+      <h2 style="margin-top:3px">Incidents <span id="incCount" style="font-weight:500;letter-spacing:0;text-transform:none"></span></h2>
       <ul class="acts incs" id="incs"></ul>
-      <h2 style="margin-top:6px">Codes heard</h2>
+      <h2 style="margin-top:3px">Codes heard</h2>
       <ul class="codes" id="codes"></ul>
     </div>
   </div>
 
-  <section class="panel sum" aria-labelledby="sumTitle" style="padding:14px 16px">
+  <section class="panel sum" aria-labelledby="sumTitle" style="padding:7px 16px">
     <div class="sumbar">
       <h2 id="sumTitle">Situation summary</h2>
       <span><select id="sumSpan" aria-label="Span to summarize">
@@ -346,8 +338,8 @@ abbr.code{text-decoration:underline dotted var(--magenta);text-underline-offset:
     <div class="tl tlscroll" id="tlBox" tabindex="0"><svg id="tlAxis" aria-hidden="true"></svg><svg id="timeline" role="img" aria-label="Timeline of transmissions by channel"></svg></div>
   </div>
 
-  <p class="caveat">The situation summary is written on this computer by a local model (LM Studio) from these transcripts, for the band shown. Plates, phone numbers, addresses, names and records checks are taken out first where they are recognized. It can misread or merge calls: check the transcript before relying on it.</p>
-  <p class="caveat">Transcripts are raw Whisper output from noisy FM audio, shown twice: plain, and with a police vocabulary hint. Code meanings are the common ones and vary by agency. Digital detection is a heuristic (steady level and a flat spectrum), so some noisy voice may be flagged digital and the other way round. The low band is heard all the time on the RX888. The B210 rotates through its airband, VHF-high and APRS windows, so VHF-high is heard part of the time; the header says what's being listened to now. Listening to unencrypted public-safety radio is generally legal in the US; publishing or acting on what you hear is restricted, so this stays on this Mac. Map positions are approximate: towns from a built-in list, highway + cross street looked up on OpenStreetMap (only road and place names are sent, never house numbers).</p>
+  <p class="caveat">The summary is written on this computer; recognized plates, phone numbers, addresses and names are taken out first. It can misread or merge calls, so check the transcript.</p>
+  <p class="caveat">Transcripts are automatic, from noisy audio, shown plain and with a police word hint. Code meanings vary by agency, and “digital” is a guess. Map positions are approximate; only road and place names are sent to OpenStreetMap. Listening to unencrypted public-safety radio is generally legal in the US; publishing or acting on what you hear is restricted.</p>
 </div>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
 <script>
@@ -361,12 +353,12 @@ if (RADIO === 'rx888') window.focusWant = 'hf';          // the low band is hear
 <script src="bayps.js?v=3"></script>
 <script src="audiofocus.js?v=3"></script>
 <script src="clips.js?v=2"></script>
-<script src="statsreset.js?v=3" data-page="safety"></script>
+<script src="statsreset.js?v=4" data-page="safety"></script>
 <script src="/api/region.js"></script>
 <script src="summary.js?v=1"></script>
-<script src="safety.js?v=32"></script>
-<script src="focus.js?v=3" data-focus="safety" data-what="public safety"></script>
-<script src="spectheme.js?v=3"></script>
-<script src="minispec.js?v=15"></script>
+<script src="safety.js?v=38"></script>
+<script src="focus.js?v=5" data-focus="safety"></script>
+<script src="spectheme.js?v=5"></script>
+<script src="minispec.js?v=23"></script>
 </body>
 </html>

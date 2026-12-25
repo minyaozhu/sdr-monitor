@@ -33,7 +33,7 @@ function drawTgs() {
       <td>${g.tg}</td><td>${g.active ? '<span class="badge b-live">on air</span>' : ago(g.last)}</td><td class="num">${g.grants}</td>
       <td>${mhz(g.hz)}</td><td>${g.src ?? '<span class="muted">–</span>'}</td>
       <td>${g.enc ? '<span class="badge b-enc" title="Encrypted: assigned in the clear, can\'t be heard">encrypted</span>' : ''}</td></tr>`).join('')
-    || `<tr><td colspan="6" class="empty">${S.trunk.running ? 'No calls yet. The control channel assigns a voice channel for every call; they appear here as they happen.' : 'Nothing decoded in this session.'}</td></tr>`;
+    || `<tr><td colspan="6" class="empty">${S.trunk.running ? 'No calls yet.' : 'Nothing decoded in this session.'}</td></tr>`;
 }
 
 // voice_session.py transcribes each clear call with Whisper; encrypted ones are skipped (they decode to noise)
@@ -137,8 +137,8 @@ $('tgs').addEventListener('click', (e) => {
 $('clearTg').addEventListener('click', () => { S.tg = null; drawTgs(); drawCalls(); });
 $('showEnc').addEventListener('change', drawCalls);
 if (window.statsReset) statsReset.onChange(() => poll());
-// "play new calls" is listening live: it switches the receiver here (focus.js); unticking doesn't release it
-$('auto').addEventListener('change', () => { if ($('auto').checked && window.receiverFocus) receiverFocus.ensure((f) => f === 'p25' || f === 'window:p25'); });
+// "play new calls" is listening live: it brings the B210 here (focus.js)
+$('auto').addEventListener('change', () => { if ($('auto').checked && window.receiverFocus) receiverFocus.claim(); });
 
 // ------------------------------------------------------------------ live (sdrapp/p25live.py)
 // dsd-fme follows the trunk to each clear call; Listen plays what it decodes. "Follow activity" stays with the
@@ -183,7 +183,7 @@ $('listen').addEventListener('click', () => {
   if (live.on) {
     player.pause(); S.queue = []; $('auto').checked = false;
     audioFocus.claim(liveOff);
-    if (window.receiverFocus) receiverFocus.ensure((f) => f === 'p25' || f === 'window:p25');
+    if (window.receiverFocus) receiverFocus.claim();
     if (!live.ctx) { live.ctx = new AudioContext(); live.gain = live.ctx.createGain(); live.gain.connect(live.ctx.destination); }
     live.ctx.resume(); live.gain.gain.value = +$('vol').value;
   } else audioFocus.release();
@@ -298,7 +298,7 @@ function drawSummary(st) {
   } else {
     $('sumNote').textContent = last ? (last.session ? `From session ${last.session} (no summary in this one yet; Summarize writes one): ` : '')
       + `${last.span} · written ${last.session ? new Date(last.made * 1000).toLocaleString() : hms(last.made)} in ${last.took_sec} s by ${last.model}`
-      : 'Reads the transcripts and writes what is going on: incidents, units, places, and what each talkgroup carries.';
+      : 'Writes up incidents, units and places from the transcripts.';
   }
   const key = last ? `${last.session || ''}:${last.made}:${last.pins ? last.pins.length : '-'}:${last.pins_error || ''}` : null;
   clearTimeout(SUM.timer);
@@ -332,8 +332,6 @@ async function poll() {
     const st = info.status || {}; S.live = info.live;
     // the voice session restarted: its new session is the live one (unless an old one was picked to read)
     if (!S.live && !S.picked && (await api('/api/p25')).session !== S.session) return loadSession();
-    $('fLive').className = 'live' + (S.live && st.listening ? '' : ' off');
-    $('fLive').lastChild.textContent = !S.live ? 'recorded' : st.listening ? 'decoding' : `away on ${st.window}`;
     const [trunk, threads] = await Promise.all([api('/api/p25/trunk' + q), api('/api/p25/threads' + q)]);
     S.trunk = trunk;
     S.threads = threads.map((th) => ({...th, calls: th.calls.filter((c) => counted(c.t))})).filter((th) => th.calls.length);   // Reset stats
@@ -342,7 +340,7 @@ async function poll() {
     const err = trunk.error || (st.p25 && st.p25.error);
     const notice = !S.live ? 'No P25 session is running: start voice_session.py with a p25 window (see sdrapp/README.md).'
       : err ? err
-      : !st.listening ? 'The P25 window runs only while the receiver is held here: press “Switch receiver here” above. (It is left out of the normal rotation.)'
+      : !st.listening ? ''
       : trunk.running && !trunk.locked ? 'Looking for the control channel…' : '';
     $('notice').textContent = notice; $('notice').style.display = notice ? '' : 'none';
     // play new calls as they finish

@@ -114,26 +114,9 @@
     if (on && st.bad_pct != null) f.push(`<span><b>ERRORS</b>${st.bad_pct < 0.05 ? '<0.05' : st.bad_pct.toFixed(st.bad_pct < 10 ? 2 : 0)} %</span>`);
     $('facts').innerHTML = f.join('');
     if (st.error) say(st.error);              // also why it stopped: another tab took the tuner
-    renderReceiver(st.receiver);
 
     if (st.state === 'live' && st.live) attach(); else if (st.state !== 'live') detach();
     renderStations();
-  }
-
-  // who has the receiver (instead of the other pages' "Switch receiver here" button: Watch / Find stations take it,
-  // Stop gives it back to the page that had it)
-  function renderReceiver(rx) {
-    const el = $('rxLine');
-    if (!el || !rx) return;
-    const b = (cls, text) => { const x = document.createElement('b'); if (cls) x.className = cls; x.textContent = text; return x; };
-    const back = (l) => (l === 'rotating through all windows' ? 'the voice session rotating through all windows' : l);
-    if (rx.held) {
-      el.replaceChildren('Receiver: ', b('held', 'held by the TV'), ` · Stop gives it back to ${back(rx.returns_to)}`);
-    } else if (rx.focus === 'pause') {
-      el.replaceChildren('Receiver: ', b('', 'paused for manual tuning'), ' · Watch or Find stations takes it');
-    } else {
-      el.replaceChildren('Receiver: on ', b('', rx.label), ' · Watch or Find stations takes it, Stop gives it back');
-    }
   }
 
   function renderStations() {
@@ -250,8 +233,9 @@
   // the header's top right corner like the other tabs' (minispec.js), drawn in the same spectrum theme (spectheme.js),
   // but fed from the TV receiver itself rather than the shared panel feed: 7.8 kHz bins of exactly this channel.
   const specCv = $('spec'), wfCv = $('wf');
+  const glow = window.specTheme && specTheme.trail();
   let smooth = null, range = null, specBusy = false, lastSpecT = 0, lastSp = null;
-  const T = () => window.specTheme ? specTheme.t() : {bg: '#1f2630', grid: '#313b47', gridText: '#8995a2', trace: '#6cc4ff', mark: '#e98fc0', lut: null};
+  const T = () => window.specTheme ? specTheme.t() : {bg: '#0b1530', grid: '#1d2b4d', gridText: '#8995a2', trace: '#6cc4ff', mark: '#e98fc0', lut: null};
   if (window.specTheme) $('specBar').append(specTheme.button());
   function fit(cv) {
     const dpr = window.devicePixelRatio || 1, w = Math.round(cv.clientWidth * dpr), h = Math.round(cv.clientHeight * dpr);
@@ -315,7 +299,11 @@
       for (let i = t0; i < t1; i++) { const px = x(i + 0.5), py = Math.min(H, y(arr[i])); i > t0 ? c.lineTo(px, py) : c.moveTo(px, py); }
       c.stroke(); c.globalAlpha = 1;
     };
-    trace(db, 1, 0.3);
+    if (glow) {                              // the last frames fading out
+      const key = `${sp.channel_hz[0]},${n}`;
+      if (scroll) glow.push(key, db.map((v, i) => i < t0 || i >= t1 ? NaN : v));
+      glow.draw(c, key, (i) => x(i + 0.5), (v) => Math.min(H, y(v)), d);
+    } else trace(db, 1, 0.3);
     trace(smooth, 1.3, 1);
 
     // waterfall: one CSS pixel per spectrum, newest on top (105 px at five a second: about 20 s)

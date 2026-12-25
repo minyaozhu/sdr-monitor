@@ -18,44 +18,17 @@ const BC = window.REGION || {mw: [530e3, 1700e3, 10e3], fm: [88.1e6, 107.9e6, 20
 const S = {stereo: {}, stereoAt: 0, sec: 'am', st: null, sw: null, hits: {am: {}, fm: {}, sw: {}}, scanned: {}, playing: null, chans: {}};
 
 // ------------------------------------------------------------------ receiver input
-// AM and shortwave are on the RX888; FM on the B210, tuned near the station. If that radio can
-// already hear it and another page holds the receiver there (Airband, FT8 ...), leave that hold alone and
-// just listen. If it can hear it but the voice session is rotating, hold it so it doesn't move away
-// mid-listen. Only when it can't hear it does this page take the receiver over.
-// scan: an FM scan steps the tuner across the band and puts it back, so any tuning will do.
+// AM and shortwave are on the RX888, which hears all of HF at once; FM is on the B210, whose tuner comes to the station unless
+// it covers it already. Either way the radio is this tab's from then on (sdrapp/ownership.py), and the other tabs keep what
+// the tuner still reaches. scan: an FM scan steps the tuner across the band and puts it back, so it needn't be there first.
 async function ensureInput(sec, freq, scan = false) {
   const fm = sec === 'fm', on = `?radio=${fm ? 'b210' : 'rx888'}`;            // which radio's calls (sdrmon/server.py)
-  const [h, f] = await Promise.all([api('/api/health' + on), api('/api/voice/focus' + on)]);
-  S.held = S.held || {}; S.held[fm ? 'b210' : 'rx888'] = 1;
-  const canHear = fm ? h.band === 'vhf' && (scan || (h.vhf && h.vhf.center_hz && Math.abs(h.vhf.center_hz - freq) < h.vhf.window_hz - 0.15e6))   // its window, less the channel's width
-    : h.band === 'hf';
-  if (canHear && f.focus) {
-    note(`Listening on what the receiver already hears; it stays with ${f.label || f.focus}.`);
-    return;
-  }
-  if (canHear) {                                    // the rotation would move it: hold it here
-    await post('/api/voice/focus' + on, {focus: fm ? 'pause' : 'hf'});
-    note(fm ? 'FM: the voice-session rotation is paused so the B210 stays here.' : 'AM / shortwave: the RX888 is held on HF (FT8, WSPR and SSTV run too).');
-    return;
-  }
-  if (fm) {
-    await post('/api/voice/focus' + on, {focus: 'pause'});
-    await new Promise((r) => setTimeout(r, 1500));             // it lets go within a second or so
-    if (h.band !== 'vhf' || !h.vhf || Math.abs((h.vhf.center_hz || 0) - freq) > h.vhf.window_hz - 0.15e6) await post('/api/band' + on, {band: 'vhf', center_hz: 98e6});   // all of FM at once
-    note('FM: the B210 is on the FM band and its voice-session rotation is paused.');
-  } else {
-    if (f.focus !== 'hf') await post('/api/voice/focus' + on, {focus: 'hf'});
-    if (h.band !== 'hf') { await post('/api/band' + on, {band: 'hf'}); await new Promise((r) => setTimeout(r, 1500)); }
-    note('AM / shortwave: the RX888 is held on HF (FT8, WSPR and SSTV run too).');
-  }
+  await post('/api/voice/focus' + on, {focus: fm ? 'pause' : 'hf', owner: 'broadcast', ...(fm && !scan ? {need: [freq - 0.15e6, freq + 0.15e6]} : {})});
+  window.dispatchEvent(new Event('receiver'));
 }
-function note(t) { $('noticeText').textContent = t; $('notice').style.display = ''; }
-$('resume').addEventListener('click', async () => {
-  stop();
-  for (const r of Object.keys(S.held || {})) await post('/api/voice/focus?radio=' + r, {focus: null});
-  S.held = {};
-  $('notice').style.display = 'none';
-});
+// the spectrum tile's click: the station playing, else the middle of FM
+window.receiverFocus = {me: 'broadcast',
+  claim: () => ensureInput('fm', S.playing && S.playing.sec === 'fm' ? S.playing.freq : (BC.fm[0] + BC.fm[1]) / 2).then(() => '', (e) => e.message)};
 
 // ------------------------------------------------------------------ player
 const audio = {ctx: null, gain: null, ws: null, next: 0, ssrc: null, retry: null};
@@ -112,7 +85,7 @@ function connect(ssrc) {
     audio.retry = setTimeout(async () => {
       audio.retry = null;
       if (!S.playing || audio.ssrc !== ssrc) return;
-      try { if (e.code === 4404) { const p = S.playing, band = p.sec === 'fm' ? 'vhf' : 'hf'; S.chans[band] = (await post('/api/channels', {freq_hz: p.freq, mode: p.sec === 'fm' ? 'wfm' : 'am', band, label: 'broadcast'})).ssrc; if (p.sec === 'fm') await setStereo(stereoPref()); } } catch (err) { /* sdrapp still starting: try again */ }
+      try { if (e.code === 4404) { const p = S.playing, band = p.sec === 'fm' ? 'vhf' : 'hf'; S.chans[band] = (await post('/api/channels', {freq_hz: p.freq, mode: p.sec === 'fm' ? 'wfm' : 'am', band, label: 'broadcast', keep_tuner: true})).ssrc; if (p.sec === 'fm') await setStereo(stereoPref()); } } catch (err) { /* sdrapp still starting: try again */ }
       connect(e.code === 4404 ? S.chans[S.playing.sec === 'fm' ? 'vhf' : 'hf'] : ssrc);
     }, 1000);
   };

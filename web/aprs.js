@@ -87,11 +87,8 @@ async function poll() {
     // the voice session restarted: its new session is the live one (unless an old one was picked to read)
     if (!S.live && !S.picked && (await api('/api/aprs')).session !== S.session) return loadSession();
     const st = S.status, a = st.aprs || {};
-    $('fLive').className = 'live' + (S.live && st.listening ? '' : ' off');
-    const left = st.next_switch ? Math.max(0, st.next_switch - Date.now() / 1000) : null;
-    $('fLive').lastChild.textContent = !S.live ? 'recorded' : st.listening ? `listening on ${APRS_MHZ}` : `away on ${st.window}${left != null ? ` · switch in ${Math.floor(left / 60)}:${String(Math.floor(left % 60)).padStart(2, '0')}` : ''}`;
     const notice = !S.live ? 'No APRS session is running. Start voice_session.py with an aprs window (see README).'
-      : a.error ? a.error : !st.listening ? `The receiver is on another window right now; APRS is decoded during its turn in the rotation. “Switch receiver here” keeps it on ${APRS_MHZ} MHz.` : '';
+      : a.error ? a.error : '';
     $('notice').textContent = notice; $('notice').style.display = notice ? '' : 'none';
     const [stn, pk] = await Promise.all([api(`/api/aprs/stations?session=${S.session}&since=${window.statsReset ? statsReset.since() : 0}`), api(`/api/aprs/packets?session=${S.session}&limit=300`)]);
     S.stations = stn.stations || []; S.packets = pk;

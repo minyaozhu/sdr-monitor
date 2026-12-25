@@ -524,16 +524,19 @@ class P25Receiver:
         self.decs.pop(dec.key, None)
         self.by_ssrc.pop(dec.ssrc, None)
         for f in (lambda: self.ctl.set_channel_lifetime(dec.ssrc, 1), lambda: self.ctl.remove_channel(dec.ssrc),
-                  lambda: dec.proc.terminate(), lambda: dec.proc.wait(3), lambda: dec.srv.close()):
+                  lambda: dec.proc.terminate(), lambda: dec.srv.close(),
+                  *(c.close for c in list(dec.clients))):       # dsd-fme ends only once its input is closed
             try:
                 f()
             except Exception:
                 pass
-        for c in dec.clients:
-            try:
-                c.close()
-            except OSError:
-                pass
+        try:
+            dec.proc.wait(1)
+        except subprocess.TimeoutExpired:
+            dec.proc.kill()
+            dec.proc.wait(1)
+        except Exception:
+            pass
         dec.q.put(None)
 
     def stop(self):

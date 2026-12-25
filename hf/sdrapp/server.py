@@ -28,6 +28,7 @@ from .adsb import AdsbFeed
 from .auth import Auth, AuthMiddleware
 from .broadcast import Eibi, stations as broadcast_stations
 from . import ssb
+from .ownership import OWNERS, Control
 from .panels import PanelHub
 from . import zoom
 from .vhf import WINDOW_HZ
@@ -1028,31 +1029,30 @@ FOCUS_VALUES = {"air": "airband windows", "safety": "public-safety windows", "ma
 
 class Focus(BaseModel):
     focus: Optional[str] = None         # air | safety | marine | hf | pause | window:<name> | null (rotate through everything)
+    owner: Optional[str] = None         # the tab this radio now belongs to (ownership.py OWNERS)
+    if_owner: Optional[str] = None      # only if it still belongs to that tab: a release can't undo a later click elsewhere
 
 
 def _focus_now():
-    try:
-        return json.loads(FOCUS_FILE.read_text()).get("focus")
-    except (OSError, ValueError):
-        return None
+    return Control(FOCUS_FILE).read()["focus"]
 
 
-def _write_focus(focus):
-    FOCUS_FILE.parent.mkdir(parents=True, exist_ok=True)
-    FOCUS_FILE.write_text(json.dumps({"focus": focus, "since": time.time()}))
-    S.store.event("voice_focus", focus=focus)
+def _write_focus(focus, owner=None):
+    if Control(FOCUS_FILE).write(focus, owner):
+        S.store.event("voice_focus", focus=focus, owner=owner)
 
 
 @app.get("/api/voice/focus")
 async def get_focus():
-    try:
-        d = json.loads(FOCUS_FILE.read_text())
-    except (OSError, ValueError):
-        d = {"focus": None}
-    return {**d, "label": focus_label(d.get("focus"))}
+    """Which tab this radio belongs to (owner), and what the voice session aims for and receives now."""
+    d = Control(FOCUS_FILE).read()
+    f = d["focus"]
+    return {**d, "label": focus_label(f, d["owner"]), "service": f, "live": ["hf", "safety"]}
 
 
-def focus_label(f):
+def focus_label(f, owner=None):
+    if owner in OWNERS:
+        return f"the {OWNERS[owner]} tab"
     if f and f.startswith("window:"):
         return f"the {f[7:]} window"
     return FOCUS_VALUES.get(f, "rotating through all windows")
@@ -1060,15 +1060,19 @@ def focus_label(f):
 
 @app.post("/api/voice/focus")
 async def set_focus(body: Focus):
-    """Hold the voice session on one kind of window (the pages' "switch the receiver here" buttons), or on one
-    window by name ("window:lowband", the names voice_session.py was started with)."""
+    """Give this radio to a tab (ownership.py). The RX888 hears all of 0-64 MHz at once, so nobody loses anything by it.
+    focus holds the voice session on one kind of window, or on one by name ("window:lowband")."""
     if body.focus is not None and body.focus not in FOCUS_VALUES and not re.fullmatch(r"window:[A-Za-z0-9_-]{1,32}", body.focus):
         raise HTTPException(400, f"focus is one of {', '.join(FOCUS_VALUES)}, window:<name> or null")
+    if body.owner is not None and body.owner not in OWNERS:
+        raise HTTPException(400, f"owner is one of {', '.join(OWNERS)}")
+    if body.if_owner and Control(FOCUS_FILE).read()["owner"] != body.if_owner:
+        return await get_focus()
     if S.tv.held and body.focus != "pause":
         await S.tv.taken_over()                     # the TV stops and gives the tuner back
         if S.tv.held:
             raise HTTPException(409, "the TV tab is searching for stations; wait for it or stop it there")
-    _write_focus(body.focus)
+    _write_focus(body.focus, body.owner)
     return await get_focus()
 
 

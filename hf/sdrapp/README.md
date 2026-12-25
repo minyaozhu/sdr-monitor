@@ -96,7 +96,7 @@ places are the Bay's. 8.33 kHz channels are shown by frequency (118.0083), not b
 | **SSB voice** | Known HF voice channels (amateur nets and calling frequencies, Pacific aviation and VOLMET, USAF HFGCS, Coast Guard) with a voice-band signal check, and conversations found anywhere in the amateur phone bands. See [SSB voice](#ssb-voice). |
 | **Recovery** | A supervisor restarts radiod when it stops answering (USB unplug, crash) and re-creates every channel with the same SSRC; open pages reconnect and re-create their channel. |
 
-Every tab other than Listen has a **spectrum tile** in its top right corner (`web/minispec.js`), always on that tab's own range: airband 118–137 MHz, the voice windows a tab uses, the decoded bands for FT8 / FT4 / WSPR / CW / SSTV, SSB's section (Amateur 160–10 m) when nothing plays. HF ranges are live from the RX888; a range the B210 isn't on keeps its last picture, greyed, with its age. Public safety's tile shows the band picked with its BAND buttons.
+Every tab other than Listen has a **spectrum tile** in its top right corner (`web/minispec.js`), always on that tab's own range: airband 118–137 MHz, the voice windows a tab uses, the decoded bands for FT8 / FT4 / WSPR / CW / SSTV, SSB's section (Amateur 160–10 m) when nothing plays. HF ranges are live from the RX888; a range the B210 isn't on keeps its last picture, dimmed, and says where the B210 is; a click brings it. Public safety's tile shows the band picked with its BAND buttons.
 
 ## The B210 and radiod
 
@@ -233,28 +233,33 @@ being received (the capture is decoded every 5 s), and the picture gallery with 
 kept, so audio playing in one tab keeps playing in another; the address names the tab (`/#airband`). The bar
 shows both radios' health.
 
-**Sharing a radio.** The RX888 hears all of HF, so its pages never get in each other's way. The B210 shows about 51 MHz at a
-time, and a page takes it over only when it can't hear what you picked: Broadcast plays an FM station inside the current
-window and leaves the hold of whichever page has it (Airband, P25 …) alone; only if the voice session is rotating does it
-hold it in place. Explore tunes freely, and pauses the B210's voice session when it moves the tuner past the window.
+**Sharing a radio.** The tab you last acted in owns the radio (`sdrapp/ownership.py`): its Listen, a click on its spectrum,
+a station or a channel picked. Only that moves the tuner, and it stays there until a click in another tab. Loading a page, a
+reconnect and a restart never move it. The others keep what the tuner still covers. The
+RX888 hears all of HF, so nobody there ever loses anything. The B210 hears about 51 MHz at a time: it stays put when it
+already covers the owner's pick, and otherwise goes where it covers that and as much as fits of what other tabs use, first
+what someone is listening to, then the windows the voice session is receiving. Airband, APRS, VHF-high and marine
+all fit together (tuner near 140 MHz); P25, UHF voice, most of Explore's range and most TV channels are too far from them.
 **One page plays audio at a time**: starting to listen on any page stops the audio on every other sdrapp page
 (`web/audiofocus.js`, a BroadcastChannel shared by the tab frames and other browser tabs).
 
-**Switch receiver here.** Each page has a button that holds its radio's voice session on that page's windows until
-released: Airband, Public safety, Maritime, APRS, P25 and UHF on the B210; FT8 / FT4 / WSPR, SSB and SSTV on the RX888.
-Explore, when it moves the tuner or surveys, and TV *pause* the B210's session altogether. It switches at once rather than waiting for a
-quiet moment. (`GET/POST /api/voice/focus {focus: air|safety|marine|aprs|p25|uhf|hf|pause|null}`, kept in each radio's
-`voice_control.json`, which its session reads every second.)
+**No receiver buttons.** A B210 page that isn't being received says so on its dimmed spectrum ("B210 is on UHF voice. Click to
+tune here."), and a click there brings the tuner without playing sound. The RX888's pages need nothing.
+(`GET/POST /api/voice/focus {focus: air|safety|marine|aprs|p25|uhf|hf|window:<name>|pause|null,
+owner, need: [lo, hi], if_owner}`, kept in each radio's `voice_control.json`, which its session reads twice a second. `pause`:
+the owner tunes by itself, to `need`; the voice session leaves the tuner alone and receives what is in view. A survey or a
+station search refuses until it is done, and shows as `busy`.)
 
 ## Voice sessions (airband and public safety)
 
-`voice_session.py` runs next to each sdrapp and rotates through *windows*: pieces of spectrum its radio sees at once.
+`voice_session.py` runs next to each sdrapp and receives *windows*, pieces of spectrum: on the B210 all those its tuner covers, at once.
 `sdrmon/services.py` starts both. The RX888's has one window, the low band, so it is heard all the time, with the FT8,
 WSPR, CW and SSTV monitors beside it:
 
     --windows lowband:hf:42.6:safety
 
-The B210's takes turns (300 s each, `--dwell`), and visits the `hold` windows only while their tab holds the B210:
+While no tab has the B210, its session goes round the windows that aren't in view together (300 s each, `--dwell`). The
+tuner goes to the `hold` windows only when their tab asks, but they too are received whenever they are in view:
 
     --windows vhfhigh:vhf:156.5/11.5:safety,airband:vhf:127.5/20:air,aprs:vhf:146.0:aprs,
               marine:vhf:159.9:marine:hold,p25:vhf:772.0:p25:hold,uhf:vhf:460.0/20:uhf:hold
@@ -262,8 +267,8 @@ The B210's takes turns (300 s each, `--dwell`), and visits the `hold` windows on
 Window syntax: `name:band:centre_MHz[/width_MHz][:service[:hold]]`. Without a width it is 8.4 MHz, what one of radiod's
 spectrum channels carries; wider ones, up to about 24 MHz, use several. Services: `air` (AM, 25 kHz grid), `safety`
 (FM, 2.5 kHz grid), `uhf`, `marine`, `aprs`, `p25`. `SDRMON_WINDOWS` replaces the B210's list. `--service-dwell
-SERVICE=SECONDS,...` overrides the dwell for one kind of window. If sdrapp refuses or fails a move (another page has the
-tuner, sdrapp restarting), the session stays where it was and tries again 5 s later.
+SERVICE=SECONDS,...` overrides the dwell for one kind of window. If sdrapp refuses or fails a move (a survey,
+sdrapp restarting), the session stays where it was and tries again 5 s later.
 Output goes to `data/hf/safety/<stamp>/` for the low band, and `data/vhf/<service>/<stamp>/` for the rest.
 A restart of `voice_session.py` starts a new session; an open Airband, Public safety, APRS, Maritime or P25
 page moves to it by itself (its live audio follows), unless an older session was picked in its list to read.
@@ -271,8 +276,8 @@ page moves to it by itself (its live audio follows), unless an older session was
 ## Public safety
 
 **Band.** *Low band* (RX888) and *VHF-high* (B210) under the header pick which recordings the page shows. Both are recorded
-at the same time as far as the radios allow: the low band always, VHF-high during its turn in the B210's rotation, or all
-the time while this page holds the B210.
+at the same time as far as the radios allow: the low band always, VHF-high whenever the B210's
+tuner covers it.
 
 *Follow activity* on this page is tuned for FM dispatch. It follows channels that **carry speech**: each channel's
 share of recent transmissions with words, from the page's own transcripts, counting neighbours within 12.5 kHz (a
@@ -401,8 +406,7 @@ of Bay Area stations) and shortwave broadcasters scheduled this hour in the 120 
 schedule (eibispace.de; downloaded for the current season, A = summer, B = winter, into `data/hf/eibi/`).
 *Scan* runs the band scanner (the shortwave bands all at once, `POST /api/scans/stream`) and adds a signal column (stations heard but not listed show as unlisted /
 unscheduled); *Listen* creates the page's own channel (AM on the RX888, or WFM on the B210) and plays it. AM and
-shortwave hold the RX888, FM pauses the B210's voice session and moves the tuner if needed; *Resume rotation*
-gives them back. API: `/api/broadcast/stations`, `/api/broadcast/sw/now?band=`, and the scanner's
+shortwave take the RX888, FM the B210, moving its tuner if needed. API: `/api/broadcast/stations`, `/api/broadcast/sw/now?band=`, and the scanner's
 `/api/scan/{am|fm|49m|...}`.
 
 ## WSPR
@@ -470,7 +474,7 @@ generated as Bell 202 audio (`hf/tests/afsk.py`).
 
 ## P25 (700 MHz trunked)
 
-A B210 window held on demand (`p25:vhf:772.0:p25:hold`; the page's "Switch receiver here"). The 700 MHz system
+A B210 window held on demand (`p25:vhf:772.0:p25:hold`; a click on the page's spectrum, or Listen). The 700 MHz system
 heard here (WACN BEE00, SYSID 5E4, NAC 5E1, site 1) is Motorola simulcast: control channel 772.30625 MHz,
 voice on Phase 2 TDMA channels (identifier 3: 762.00625 MHz + 12.5 kHz steps, two slots per carrier),
 seen at 772.606, 772.906, 773.181, 774.406 and 774.681 MHz. All of the 769–775 MHz
@@ -658,14 +662,11 @@ wide, so radiod hands the whole channel over as one 8 MS/s IQ channel from the B
   a waterfall, the channel's edges and its pilot marked. The readout gives the in-band level, how far the pilot
   stands above the data, and the ripple across the channel: a flat channel is within about ±2 dB, and
   multipath shows as dips. It costs next to no CPU, and leaves the B210's shared spectrum view alone.
-- **The tuner.** Watching or searching holds the tuner: the voice session is paused (focus `pause`) and its
-  focus is put back on Stop. Another tab that needs the tuner takes it: a tuner move from
-  elsewhere (tuning on Explore, a scan, a channel outside the window) or a voice focus change stops the TV first
-  (`Radio.on_takeover` → `Tv.taken_over`), leaves the focus to that tab, and the TV page says "stopped: another
+- **The tuner.** Watching or searching gives the B210 to the TV tab (`voice_control.json`: focus `pause`, owner `tv`); Stop
+  gives it back to the tab that had it. Another tab's click takes it. If the tuner already covers what that tab wants, the TV
+  plays on; if it has to move, the TV stops first (`Radio.on_takeover` → `Tv.taken_over`) and its page says "stopped: another
   tab took the tuner". Only a station search refuses (409/400) until it finishes. Spectrum sweeps wait while
-  the TV holds the tuner. TV also lets go when it gives up after 5 demodulator restarts. So the TV page has no
-  "Switch receiver here" button: a line under the title says who has the B210 ("on airband windows · Watch or
-  Find stations takes it", or "held by the TV · Stop gives it back to airband windows"; `/api/tv` `receiver`).
+  the TV holds the tuner. TV also lets go when it gives up after 5 demodulator restarts.
 - **The IQ.** `tv_iq.py` receives radiod's RTP itself rather than through `pcmrecord -c`: after lost packets
   pcmrecord could leave the IQ shifted by part of a sample, and the demodulator then never locked again (100%
   errors until restarted). tv_iq fills a gap in the RTP timestamps (which count complex samples) with that many

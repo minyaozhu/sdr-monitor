@@ -34,16 +34,16 @@
   --shadow:none;
 }
 *{box-sizing:border-box}
-body{background:var(--bg);color:var(--ink);font:15px/1.5 "Barlow",system-ui,-apple-system,"Segoe UI",sans-serif;padding:0 20px;}
-.wrap{max-width:1475px;margin:0 auto;padding-block:28px 48px;display:grid;gap:22px}
-header{display:grid;gap:6px}
+body{background:var(--bg);color:var(--ink);font:15px/1.5 "Barlow",system-ui,-apple-system,"Segoe UI",sans-serif;padding:0 20px;margin:0}
+.wrap{max-width:1475px;margin:0 auto;padding-block:18px 24px;display:grid;grid-template-columns:minmax(0,1fr);gap:11px}
+header{display:grid;gap:3px 6px}
 .eyebrow{font:600 13px/1 "Barlow Condensed",sans-serif;letter-spacing:.14em;text-transform:uppercase;color:var(--magenta)}
 h1{font:700 clamp(34px,5vw,54px)/1 "Barlow Condensed","Arial Narrow",sans-serif;letter-spacing:.01em;margin:0;text-wrap:balance}
 .sub{color:var(--muted);max-width:70ch;margin:0}
-.facts{display:flex;flex-wrap:wrap;gap:8px 22px;margin-top:6px;font:500 14px/1.3 "IBM Plex Mono",ui-monospace,monospace;color:var(--ink)}
+.facts{display:flex;flex-wrap:wrap;gap:4px 22px;margin-top:3px;font:500 14px/1.3 "IBM Plex Mono",ui-monospace,monospace;color:var(--ink)}
 .facts span b{font-weight:500;color:var(--muted);margin-right:6px}
-.main{display:grid;grid-template-columns:minmax(0,1.7fr) minmax(0,1fr);gap:18px;align-items:start}
-@media (max-width:860px){.main{grid-template-columns:1fr}}
+.main{display:grid;grid-template-columns:minmax(0,1.7fr) minmax(0,1fr);gap:9px 18px;align-items:start}
+@media (max-width:860px){.main{grid-template-columns:minmax(0,1fr)}}
 .panel{background:var(--panel);border:1px solid var(--line);border-radius:6px;box-shadow:var(--shadow)}
 .map{padding:10px}
 .map > svg{width:100%;height:auto;display:block}
@@ -53,26 +53,26 @@ h1{font:700 clamp(34px,5vw,54px)/1 "Barlow Condensed","Arial Narrow",sans-serif;
 .fixlabel{font:600 11px "IBM Plex Mono",monospace;fill:var(--muted)}
 .tag{font:600 12px "IBM Plex Mono",monospace;fill:var(--ink)}
 .note{font:italic 400 12px "Barlow",sans-serif;fill:var(--muted)}
-.detail{padding:18px 18px 16px;display:grid;gap:12px}
+.detail{padding:9px 18px 8px;display:grid;gap:6px 12px}
 .detail h2{font:700 13px/1 "Barlow Condensed",sans-serif;letter-spacing:.14em;text-transform:uppercase;color:var(--muted);margin:0}
-.dhead{display:flex;flex-wrap:wrap;align-items:baseline;gap:6px 12px}
+.dhead{display:flex;flex-wrap:wrap;align-items:baseline;gap:3px 12px}
 .dtime{font:500 22px/1 "IBM Plex Mono",monospace}
 .dflight{font:700 22px/1 "Barlow Condensed",sans-serif;letter-spacing:.03em}
 .chip{display:inline-flex;align-items:center;gap:6px;font:600 12px/1 "Barlow Condensed",sans-serif;letter-spacing:.08em;text-transform:uppercase;padding:5px 8px;border-radius:3px;border:1px solid currentColor}
-.raw{font:400 14px/1.45 "IBM Plex Mono",monospace;background:var(--bg);border-left:3px solid var(--line);padding:10px 12px;margin:0;overflow-wrap:anywhere}
+.raw{font:400 14px/1.45 "IBM Plex Mono",monospace;background:var(--bg);border-left:3px solid var(--line);padding:5px 12px;margin:0;overflow-wrap:anywhere}
 .meaning{margin:0;font-size:16px}
 .meta{font:400 13px "IBM Plex Mono",monospace;color:var(--muted);margin:0}
-.flights{display:grid;gap:4px;margin:4px 0 0;padding:0;list-style:none;font-size:14px}
-.flights li{display:flex;justify-content:space-between;gap:10px;border-top:1px solid var(--line);padding-top:5px}
+.flights{display:grid;gap:2px 4px;margin:2px 0 0;padding:0;list-style:none;font-size:14px}
+.flights li{display:flex;justify-content:space-between;gap:5px 10px;border-top:1px solid var(--line);padding-top:3px}
 .flights li span:last-child{color:var(--muted);text-align:right}
-.controls{display:flex;flex-wrap:wrap;align-items:center;gap:12px 16px;padding:12px 16px}
+.controls{display:flex;flex-wrap:wrap;align-items:center;gap:6px 16px;padding:6px 16px}
 button{font:600 14px/1 "Barlow Condensed",sans-serif;letter-spacing:.1em;text-transform:uppercase;background:var(--ink);color:var(--bg);border:0;border-radius:4px;padding:10px 14px;cursor:pointer;min-width:84px}
 button:focus-visible,input:focus-visible{outline:2px solid var(--magenta);outline-offset:2px}
 #scrub{flex:1 1 260px;accent-color:var(--magenta)}
 #clock{font:500 18px "IBM Plex Mono",monospace;font-variant-numeric:tabular-nums;min-width:8ch}
-.legend{display:flex;flex-wrap:wrap;gap:6px 14px;font:600 13px "Barlow Condensed",sans-serif;letter-spacing:.06em;text-transform:uppercase;color:var(--muted)}
+.legend{display:flex;flex-wrap:wrap;gap:3px 14px;font:600 13px "Barlow Condensed",sans-serif;letter-spacing:.06em;text-transform:uppercase;color:var(--muted)}
 .legend i{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:6px;vertical-align:-1px}
-.tl{padding:8px 0 4px}
+.tl{padding:4px 0 2px}
 .tlscroll{overflow-x:auto}
 .tl svg{display:block;min-width:760px;width:100%;height:auto}
 .lane{font:600 13px "Barlow Condensed",sans-serif;letter-spacing:.05em;fill:var(--ink)}
@@ -82,30 +82,26 @@ button:focus-visible,input:focus-visible{outline:2px solid var(--magenta);outlin
 .ev:focus{outline:none}
 .ev:focus-visible circle,.ev.sel circle{stroke:var(--ink);stroke-width:2.5}
 .caveat{color:var(--muted);font-size:13.5px;max-width:95ch;margin:0}
-.vids{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:16px}
-.vids figure{margin:0;display:grid;gap:6px}
+.vids{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:8px 16px}
+.vids figure{margin:0;display:grid;gap:3px 6px}
 .vids video{width:100%;max-height:520px;background:#000;border-radius:4px}
 .vids figcaption{color:var(--muted);font-size:14px}
 @media (prefers-reduced-motion: reduce){*{transition:none!important;animation:none!important}}
 </style>
 <style>
-.live{display:inline-flex;align-items:center;gap:6px;color:var(--c-app)}
-.live i{width:9px;height:9px;border-radius:50%;background:currentColor;display:inline-block;animation:pulse 1.4s infinite}
-.live.off{color:var(--muted)} .live.off i{animation:none}
-@keyframes pulse{50%{opacity:.25}}
-.chans{display:flex;flex-wrap:wrap;gap:6px;margin:2px 0 0;padding:0;list-style:none}
-.chans li{font:500 12px/1 "IBM Plex Mono",monospace;border:1px solid var(--line);border-radius:3px;padding:5px 7px;cursor:pointer;color:var(--muted)}
+.chans{display:flex;flex-wrap:wrap;gap:3px 6px;margin:2px 0 0;padding:0;list-style:none}
+.chans li{font:500 12px/1 "IBM Plex Mono",monospace;border:1px solid var(--line);border-radius:3px;padding:3px 7px;cursor:pointer;color:var(--muted)}
 .chans li b{font-weight:500;color:var(--ink)}
 .chans li.on{border-color:var(--magenta);color:var(--magenta);box-shadow:0 0 0 1px var(--magenta) inset}
 .chans li.sel{background:var(--bg)}
-.player{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px}
+.player{display:flex;flex-wrap:wrap;align-items:center;gap:4px 12px}
 .player select{font:500 13px "IBM Plex Mono",monospace;background:var(--panel);color:var(--ink);border:1px solid var(--line);border-radius:4px;padding:7px 8px}
 .player input[type=range]{width:110px;accent-color:var(--magenta)}
 button.on{background:var(--magenta)}
 .clipbtn{min-width:0;padding:6px 10px;font-size:12px}
 .atc{font:400 13px/1.45 "IBM Plex Mono",monospace;color:var(--muted);margin:0}
 .log{max-height:340px;overflow:auto;margin:0;padding:0;list-style:none;font:400 13px/1.45 "IBM Plex Mono",monospace}
-.log li{display:grid;grid-template-columns:8ch 8ch 1fr;gap:10px;border-top:1px solid var(--line);padding:4px 2px;cursor:pointer}
+.log li{display:grid;grid-template-columns:8ch 8ch 1fr;gap:5px 10px;border-top:1px solid var(--line);padding:2px 2px;cursor:pointer}
 .log li:hover{background:var(--bg)} .log li .f{color:var(--muted)} .log li.sel{background:var(--bg)}
 .log li .t{color:var(--muted)}
 .planes-tag{font:600 12px "IBM Plex Mono",monospace;fill:var(--ink);paint-order:stroke;stroke:var(--land);stroke-width:3px}
@@ -127,7 +123,7 @@ button.on{background:var(--magenta)}
 .plane-ic div{font:600 11px "IBM Plex Mono",monospace;color:var(--ink);white-space:nowrap;text-shadow:0 0 3px var(--panel),0 0 3px var(--panel)}
 .plane-ic i{display:inline-block;width:10px;height:10px;border-radius:50%;border:2px solid var(--ink);background:var(--panel);margin-right:4px;vertical-align:-2px}
 .plane-ic.sel i{border-color:var(--magenta)}
-.sectors{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}
+.sectors{display:flex;flex-wrap:wrap;gap:3px 6px;margin-top:3px}
 .sectors span{font:500 12px "IBM Plex Mono",monospace;border:1px solid var(--line);border-radius:3px;padding:4px 7px;color:var(--muted)}
 .sectors span.on{border-color:var(--magenta);color:var(--magenta)}
 .log li{grid-template-columns:8ch 15ch 1fr}
@@ -135,28 +131,28 @@ button.on{background:var(--magenta)}
 .ac-ic svg{position:absolute;left:0;top:0;overflow:visible}
 .ac-lab{position:absolute;left:24px;top:-2px;font:600 11px "IBM Plex Mono",monospace;color:var(--ink);white-space:nowrap;text-shadow:0 0 3px var(--panel),0 0 3px var(--panel),0 0 3px var(--panel)}
 .ac-lab.m{color:var(--magenta)}
-.acbar{display:flex;flex-wrap:wrap;align-items:center;gap:6px 14px;margin-top:8px;font:500 12px "IBM Plex Mono",monospace;color:var(--muted)}
+.acbar{display:flex;flex-wrap:wrap;align-items:center;gap:3px 14px;margin-top:4px;font:500 12px "IBM Plex Mono",monospace;color:var(--muted)}
 .acbar label{display:inline-flex;gap:5px;align-items:center}
-.aclegend{display:inline-flex;flex-wrap:wrap;gap:4px 10px}
+.aclegend{display:inline-flex;flex-wrap:wrap;gap:2px 10px}
 .aclegend i{display:inline-block;width:9px;height:9px;border-radius:2px;margin-right:4px;vertical-align:-1px}
 </style>
 <style>
 .chtable{width:100%;border-collapse:collapse;font:500 13px "IBM Plex Mono",monospace}
-.chtable th{font:600 12px "Barlow Condensed",sans-serif;letter-spacing:.1em;text-transform:uppercase;color:var(--muted);text-align:left;padding:6px 8px;border-bottom:1px solid var(--line)}
-.chtable td{padding:7px 8px;border-bottom:1px solid var(--line);vertical-align:middle}
+.chtable th{font:600 12px "Barlow Condensed",sans-serif;letter-spacing:.1em;text-transform:uppercase;color:var(--muted);text-align:left;padding:3px 8px;border-bottom:1px solid var(--line)}
+.chtable td{padding:4px 8px;border-bottom:1px solid var(--line);vertical-align:middle}
 .chtable tr.cap td{background:var(--bg)}
 .meter{display:inline-block;width:90px;height:8px;border-radius:4px;background:var(--line);vertical-align:middle;position:relative;overflow:hidden}
 .meter b{position:absolute;left:0;top:0;bottom:0;background:var(--c-app)}
 .meter i{position:absolute;top:-2px;bottom:-2px;width:2px;background:var(--magenta)}
 .capture{color:var(--magenta);font-weight:600}
 .smallbtn{min-width:0;padding:6px 10px;font-size:12px}
-.gal{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:14px}
-.gal figure{margin:0;background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:8px;cursor:zoom-in}
+.gal{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:7px 14px}
+.gal figure{margin:0;background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:4px 8px;cursor:zoom-in}
 .gal img{width:100%;display:block;border-radius:3px;aspect-ratio:320/256;object-fit:contain;background:#000}
-.gal figcaption{display:flex;justify-content:space-between;gap:6px;flex-wrap:wrap;font:500 12px "IBM Plex Mono",monospace;color:var(--muted);padding-top:6px}
+.gal figcaption{display:flex;justify-content:space-between;gap:3px 6px;flex-wrap:wrap;font:500 12px "IBM Plex Mono",monospace;color:var(--muted);padding-top:3px}
 .gal .partial{color:var(--c-alt)}
 .empty{color:var(--muted);font-size:15px;max-width:70ch}
-.bar2{display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center;margin-bottom:12px}
+.bar2{display:flex;flex-wrap:wrap;gap:4px 14px;align-items:center;margin-bottom:6px}
 .bar2 select{font:500 13px "IBM Plex Mono",monospace;background:var(--panel);color:var(--ink);border:1px solid var(--line);border-radius:4px;padding:6px 8px}
 .lb{position:fixed;inset:0;background:rgba(0,0,0,.82);display:none;align-items:center;justify-content:center;z-index:50;padding:20px}
 .lb.on{display:flex}
@@ -164,10 +160,10 @@ button.on{background:var(--magenta)}
 .lb img{max-width:100%;max-height:72vh;display:block;margin:0 auto;image-rendering:auto}
 .lb .row{display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center;justify-content:space-between;font:500 13px "IBM Plex Mono",monospace}
 .away{color:var(--c-alt)}
-.livewrap{display:flex;flex-wrap:wrap;gap:16px}
-.livepic{display:grid;gap:6px;width:min(100%,520px)}
+.livewrap{display:flex;flex-wrap:wrap;gap:8px 16px}
+.livepic{display:grid;gap:3px 6px;width:min(100%,520px)}
 .livepic img{width:100%;aspect-ratio:320/256;object-fit:contain;background:#000;border-radius:4px;border:2px solid var(--magenta)}
-.livepic .cap{display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;font:500 13px "IBM Plex Mono",monospace}
+.livepic .cap{display:flex;justify-content:space-between;gap:4px 8px;flex-wrap:wrap;font:500 13px "IBM Plex Mono",monospace}
 .prog{height:6px;border-radius:3px;background:var(--line);overflow:hidden}
 .prog b{display:block;height:100%;background:var(--magenta);transition:width .5s}
 </style>
@@ -177,17 +173,14 @@ button.on{background:var(--magenta)}
   <header>
     <div class="eyebrow"><a href="/" target="_top" style="color:inherit">sdrapp</a> · slow-scan television · RX888</div>
     <h1>SSTV Pictures</h1>
-    <p class="sub">Pictures sent by radio amateurs on the SSTV calling frequencies, decoded on this Mac. Each frequency is watched for SSTV's tones; a transmission is captured from 40 s before it's spotted until it ends, and decoded (Martin, Scottie, Robot, PD and other modes). Busiest on weekend daytimes, on 14.230 MHz.</p>
+    <p class="sub">Pictures sent by radio amateurs, decoded as they arrive. Busiest on weekend daytimes, on 14.230 MHz.</p>
     <div class="facts">
-      <span><b>MONITOR</b><em id="fMon" class="live off" style="font-style:normal"><i></i>–</em></span>
-      <span><b>RECEIVER</b><em id="fRx" style="font-style:normal">–</em></span>
       <span><b>PICTURES</b><em id="fPics" style="font-style:normal">–</em></span>
       <span><b>LAST</b><em id="fLast" style="font-style:normal">–</em></span>
-      <span id="focusBox"></span>
     </div>
   </header>
 
-  <div class="panel" style="padding:14px 18px;display:grid;gap:10px">
+  <div class="panel" style="padding:7px 18px;display:grid;grid-template-columns:minmax(0,1fr);gap:5px 10px">
     <div class="bar2">
       <h2 style="font:700 13px/1 'Barlow Condensed',sans-serif;letter-spacing:.14em;text-transform:uppercase;color:var(--muted);margin:0">Frequencies</h2>
       <button id="toggle" type="button" class="smallbtn">–</button>
@@ -195,20 +188,20 @@ button.on{background:var(--magenta)}
       <span id="now" class="lanesub"></span>
       <label class="lanesub" style="display:inline-flex;gap:6px;align-items:center">vol <input id="vol" type="range" min="0" max="3" step="0.05" value="1"></label>
     </div>
-    <table class="chtable"><thead><tr><th>Band</th><th>Frequency</th><th>State</th><th>SSTV detector</th><th>Captures</th><th>Pictures</th><th></th></tr></thead>
-      <tbody id="rows"></tbody></table>
-    <p class="caveat" style="margin:0">The detector bar is the share of the audio in SSTV's 1500–2300 Hz picture band (band noise alone sits near 0.33); a capture starts above the mark at 0.48 when there is also little energy at 300–1100 Hz, where speech lives, and some 1200 Hz line sync. Hover the bar for all three. A capture without a decodable picture is kept in <code>sstv/failed/</code> (the last 10). Weak pictures are decoded too: when the standard decoder finds nothing, a noise-tolerant one reads the picture from its line sync (no header needed), down to about 0 dB SNR.</p>
+    <div style="overflow-x:auto;min-width:0"><table class="chtable"><thead><tr><th>Band</th><th>Frequency</th><th>State</th><th>SSTV detector</th><th>Captures</th><th>Pictures</th><th></th></tr></thead>
+      <tbody id="rows"></tbody></table></div>
+    <p class="caveat" style="margin:0">The bar shows how much of the audio is in SSTV's picture band; capture starts above the mark at 0.48 if it doesn't sound like speech. Hover for details. Captures without a picture are kept in <code>sstv/failed/</code> (the last 10).</p>
   </div>
 
-  <div class="panel" style="padding:14px 18px">
+  <div class="panel" style="padding:7px 18px">
     <div class="bar2">
       <h2 style="font:700 13px/1 'Barlow Condensed',sans-serif;letter-spacing:.14em;text-transform:uppercase;color:var(--muted);margin:0">Receiving now</h2>
-      <span class="lanesub">the picture builds up line by line, updated every 5 s</span>
+      <span class="lanesub">updated every 5 s</span>
     </div>
     <div id="live" class="livewrap"></div>
   </div>
 
-  <div class="panel" style="padding:14px 18px">
+  <div class="panel" style="padding:7px 18px">
     <div class="bar2">
       <h2 style="font:700 13px/1 'Barlow Condensed',sans-serif;letter-spacing:.14em;text-transform:uppercase;color:var(--muted);margin:0">Gallery</h2>
       <select id="fBand" aria-label="Band"><option value="">all bands</option></select>
@@ -227,10 +220,10 @@ button.on{background:var(--magenta)}
   </div>
 </div>
 <script src="audiofocus.js?v=3"></script>
-<script src="statsreset.js?v=3" data-page="sstv"></script>
-<script src="sstv.js?v=11"></script>
-<script src="focus.js?v=3" data-focus="hf" data-what="the RX888, so SSTV (and FT8) run all the time"></script>
-<script src="spectheme.js?v=3"></script>
-<script src="minispec.js?v=15"></script>
+<script src="statsreset.js?v=4" data-page="sstv"></script>
+<script src="sstv.js?v=15"></script>
+<script src="focus.js?v=5" data-focus="hf"></script>
+<script src="spectheme.js?v=5"></script>
+<script src="minispec.js?v=23"></script>
 </body>
 </html>

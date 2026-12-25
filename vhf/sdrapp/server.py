@@ -31,7 +31,8 @@ from .broadcast import Eibi, stations as broadcast_stations
 from . import ssb
 from .panels import PanelHub
 from . import zoom
-from .vhf import GAIN_DB, WINDOW_HZ
+from .ownership import OWNERS, SPIKE_HZ, Control, reaches
+from .vhf import GAIN_DB, LO_OFFSET_HZ, WINDOW_HZ
 from .bandfall import Fall, Falls
 from .ft8 import FT4, Ft8, conversations
 from . import sessions
@@ -43,7 +44,7 @@ from .hfgain import GAIN_MAX, SLIDER_MIN, HfGain
 from .jobs import BANDS, Recorder, Scanner
 from .region import REGION, REGIONS, centre as region_centre, info as region_info_dict, load as region_load
 from .monitor import Monitor
-from .radio import Radio
+from .radio import LISTEN_HZ, Radio
 from .rtp import RtpHub
 from .spectrum import Spectrum
 from .sstvmon import SstvMonitor
@@ -156,11 +157,12 @@ async def lifespan(app):
             await S.spectrum.band_changed("hf")
         except Exception as e:
             log.warning("could not restore VHF: %s", e)
-    S.tv = tvmod.Tv(S.radio, S.spectrum, CONFIG.data_dir, get_focus=_focus_now, set_focus=_write_focus,
+    S.tv = tvmod.Tv(S.radio, S.spectrum, CONFIG.data_dir, control=Control(FOCUS_FILE), set_focus=_write_focus,
                     event=S.store.event)
     S.adsb_live = AdsbLive(S.radio, CONFIG.data_dir / "adsb",      # aircraft, while the tuner is parked at 1090 MHz
                            busy=lambda: S.tv.held or S.scanner.lock.locked() or S.spectrum.sweeping)
     S.adsb_live.start()
+    S.radio.others = _in_use                            # a move for one tab keeps what it can of the others'
     S.radio.on_takeover = S.tv.taken_over               # another tab tuning stops the TV instead of failing
     S.panels = PanelHub(S.radio, S.spectrum)
     S.panels.scan_state = S.scanner.state                # the spectrum tiles show a scan's range and highlight its window
@@ -246,7 +248,7 @@ async def info():
     return {"modes": list(MODES), "band_modes": BAND_MODES, "bands": {k: vars(b) for k, b in BANDS.items()},
             "max_freq_hz": CONFIG.max_freq_hz, "vhf_range_hz": [VHF_MIN_HZ, VHF_MAX_HZ],
             "adc_rates_hz": sorted(RADIOD_CONFS), "adc_rate_hz": RUNTIME.adc_rate_hz,
-            "band": S.radio.band, "vhf": S.radio.vhf.info(), "spectrum": S.spectrum.info(),
+            "band": S.radio.band, "vhf": {**S.radio.vhf.info(), "busy": _tuner_busy()}, "spectrum": S.spectrum.info(),
             "hf_gain": {"db": RUNTIME.hf_gain_db, "min": SLIDER_MIN, "max": GAIN_MAX}}
 
 
@@ -1049,31 +1051,82 @@ FOCUS_VALUES = {"air": "airband windows", "safety": "public-safety windows", "ma
 
 class Focus(BaseModel):
     focus: Optional[str] = None         # air | safety | marine | hf | pause | window:<name> | null (rotate through everything)
+    owner: Optional[str] = None         # the tab this radio now belongs to (ownership.py OWNERS)
+    if_owner: Optional[str] = None      # only if it still belongs to that tab: a release can't undo a later click elsewhere
+    need: Optional[List[float]] = None  # with "pause": [lo, hi] Hz the owner wants to hear; the tuner goes there if it isn't
+
+
+class Aim(BaseModel):
+    need: List[float]                   # [lo, hi] Hz
 
 
 def _focus_now():
+    return Control(FOCUS_FILE).read()["focus"]
+
+
+def _write_focus(focus, owner=None):
+    if Control(FOCUS_FILE).write(focus, owner):
+        S.store.event("voice_focus", focus=focus, owner=owner)
+
+
+def _voice_state() -> dict:
+    """What voice_session.py last said: its windows (name, service, the span each needs) and which it is receiving."""
     try:
-        return json.loads(FOCUS_FILE.read_text()).get("focus")
-    except (OSError, ValueError):
-        return None
+        d = json.loads((CONFIG.data_dir / "voice_state.json").read_text())
+        return d if time.time() - d["t"] < 15 else {"windows": d["windows"], "live": []}
+    except (OSError, ValueError, KeyError, TypeError):
+        return {"windows": [], "live": []}
 
 
-def _write_focus(focus):
-    FOCUS_FILE.parent.mkdir(parents=True, exist_ok=True)
-    FOCUS_FILE.write_text(json.dumps({"focus": focus, "since": time.time()}))
-    S.store.event("voice_focus", focus=focus)
+def _focus_windows(focus) -> List[dict]:
+    ws = _voice_state()["windows"]
+    if focus and focus.startswith("window:"):
+        return [w for w in ws if w["name"] == focus[7:]]
+    return [w for w in ws if w["service"] == focus]
+
+
+def _in_use(everything: bool = False) -> List[tuple]:
+    """What the tabs use on the B210 besides the one tuning, the most important first: what someone is listening to, then the
+    voice session's windows (those it receives now, or everything it could)."""
+    st, heard, spans = _voice_state(), set(), []
+    for ch in S.radio.channels.values():
+        if S.rtp.subs.get(ch.ssrc) and not ch.parked and ch.band == "vhf":
+            if ch.kind == "listen":
+                spans.append((ch.freq_hz - LISTEN_HZ, ch.freq_hz + LISTEN_HZ))
+            heard.add(ch.kind)
+    if S.p25live.subs:
+        heard.add("p25")
+    ws = [w for w in st["windows"] if everything or w["name"] in st["live"]]
+    ws.sort(key=lambda w: w["service"] not in heard)              # stable: else the session's own order
+    return spans + [(w["lo"], w["hi"]) for w in ws]
+
+
+def _tuner_busy() -> bool:
+    """A survey or a scan is stepping the tuner."""
+    return S.scanner.lock.locked() or S.spectrum.sweeping or S.radio.vhf_paused
+
+
+def _busy_with() -> Optional[str]:
+    """What the B210 can't be taken from until it is done, for the pages."""
+    if S.tv.state == "scanning":
+        return "the TV tab is searching for stations"
+    return "a survey or scan is running" if _tuner_busy() else None
 
 
 @app.get("/api/voice/focus")
 async def get_focus():
-    try:
-        d = json.loads(FOCUS_FILE.read_text())
-    except (OSError, ValueError):
-        d = {"focus": None}
-    return {**d, "label": focus_label(d.get("focus"))}
+    """Which tab this radio belongs to (owner), and what the voice session aims for and receives now."""
+    d = Control(FOCUS_FILE).read()
+    f = d["focus"]
+    st = _voice_state()
+    by = {w["name"]: w["service"] for w in st["windows"]}
+    return {**d, "label": focus_label(f, d["owner"]), "service": by.get(f[7:]) if f and f.startswith("window:") else f,
+            "live": sorted({by[n] for n in st["live"] if n in by}), "busy": _busy_with()}
 
 
-def focus_label(f):
+def focus_label(f, owner=None):
+    if owner in OWNERS:
+        return f"the {OWNERS[owner]} tab"
     if f and f.startswith("window:"):
         return f"the {f[7:]} window"
     return FOCUS_VALUES.get(f, "rotating through all windows")
@@ -1081,16 +1134,53 @@ def focus_label(f):
 
 @app.post("/api/voice/focus")
 async def set_focus(body: Focus):
-    """Hold the voice session on one kind of window (the pages' "switch the receiver here" buttons), or on one
-    window by name ("window:lowband", the names voice_session.py was started with)."""
+    """Give the B210 to a tab (ownership.py). focus says what the voice session aims for: a kind of window ("air"), one by
+    name ("window:uhf", the names voice_session.py was started with), "pause" (the tab tunes by itself: need), or null (its
+    own rotation). What other tabs use stays on as far as the tuner reaches."""
     if body.focus is not None and body.focus not in FOCUS_VALUES and not re.fullmatch(r"window:[A-Za-z0-9_-]{1,32}", body.focus):
         raise HTTPException(400, f"focus is one of {', '.join(FOCUS_VALUES)}, window:<name> or null")
+    if body.owner is not None and body.owner not in OWNERS:
+        raise HTTPException(400, f"owner is one of {', '.join(OWNERS)}")
+    need = _span(body.need) if body.need else None
+    if body.if_owner and Control(FOCUS_FILE).read()["owner"] != body.if_owner:
+        return await get_focus()
+    if body.focus and not body.if_owner and _busy_with():        # (a survey putting back what it found may)
+        raise HTTPException(409, f"B210 is busy: {_busy_with()}")
     if S.tv.held and body.focus != "pause":
-        await S.tv.taken_over()                     # the TV stops and gives the tuner back
-        if S.tv.held:
-            raise HTTPException(409, "the TV tab is searching for stations; wait for it or stop it there")
-    _write_focus(body.focus)
+        ws = _focus_windows(body.focus)
+        if not any(reaches(S.radio.vhf.center_hz, (w["lo"], w["hi"]), WINDOW_HZ) for w in ws):
+            await S.tv.taken_over()                 # the TV stops and gives the tuner back
+            if S.tv.held:
+                raise HTTPException(409, "the TV tab is searching for stations; wait for it or stop it there")
+    was = Control(FOCUS_FILE).read()
+    _write_focus(body.focus, body.owner)
+    if need:
+        try:
+            await S.radio.aim(need)
+        except ValueError as e:
+            _write_focus(was["focus"], was["owner"])
+            raise HTTPException(409, str(e))
     return await get_focus()
+
+
+def _span(x) -> tuple:
+    if len(x) != 2 or not VHF_MIN_HZ <= x[0] < x[1] <= VHF_MAX_HZ:
+        raise HTTPException(400, f"need is [low, high] in Hz, within {VHF_MIN_HZ / 1e6:.0f}-{VHF_MAX_HZ / 1e6:.0f} MHz")
+    return tuple(x)
+
+
+@app.post("/api/voice/aim")
+async def voice_aim(body: Aim):
+    """voice_session.py: put this window in view, with as many of its other windows as fit. Refused while the tuner is
+    someone else's, checked here so that a late request can't undo their click."""
+    need = _span(body.need)
+    if _focus_now() == "pause" or _tuner_busy():
+        raise HTTPException(409, "another tab has the tuner")
+    try:
+        await S.radio.aim(need, max(sum(need) / 2 + LO_OFFSET_HZ, need[1] + SPIKE_HZ), others=_in_use(everything=True))
+    except ValueError as e:
+        raise HTTPException(409, str(e))
+    return {"center_hz": S.radio.vhf.center_hz}
 
 
 # ---------------------------------------------------------------- ignored frequencies (voice_session.py reads this)
@@ -1641,9 +1731,9 @@ class TvScan(BaseModel):
 async def tv_info():
     """The TV's state, plus who has the receiver: the page's "Receiver: ..." line (the TV takes it on Watch / Find
     stations and gives it back on Stop, so the page has no "switch receiver here" button)."""
-    focus = _focus_now()
-    rx = {"held": S.tv.held, "focus": focus, "label": focus_label(focus),
-          "returns_to": focus_label(S.tv.prev_focus) if S.tv.held else None}
+    c = Control(FOCUS_FILE).read()
+    rx = {"held": S.tv.held, "focus": c["focus"], "label": focus_label(c["focus"], c["owner"]),
+          "returns_to": focus_label(*S.tv.prev) if S.tv.held else None}
     return {**S.tv.info(), "receiver": rx}
 
 
@@ -1763,12 +1853,7 @@ async def survey_stream(lo_mhz: float = 200.0, hi_mhz: float = 1000.0, secs: flo
     window's floor), then {"done": the whole survey}, also kept as that page's last survey (survey.py: a part goes into it). It steps the tuner, so
     the voice session must be paused ("pause" focus)."""
     out = _survey_file(page)
-    focus = None
-    try:
-        focus = json.loads(FOCUS_FILE.read_text()).get("focus")
-    except (OSError, ValueError):
-        pass
-    if focus != "pause":
+    if _focus_now() != "pause":
         raise HTTPException(409, "pause the voice session first (it would move the tuner during the survey)")
     secs = max(0.5, min(secs, 20.0))
     was = await survey_last(page) or {}          # the noise floor found then helps a short sweep inside a wide signal

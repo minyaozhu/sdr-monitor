@@ -15,6 +15,7 @@ HF_LIMIT = 64.8e6                   # above this the B210 listens, whatever cove
 HF_MODES = ["am", "sam", "usb", "lsb", "cwu", "cwl", "nfm"]
 VHF_MODES = ["am", "usb", "lsb", "cwu", "nfm", "wfm"]
 VHF_RANGE, GAIN = (50e6, 6000e6), (0.0, 76.0)
+LISTEN_HZ = 0.15e6                  # what a channel needs either side of its frequency
 
 
 class Refused(ValueError):
@@ -96,14 +97,23 @@ class Radio:
             await asyncio.sleep(1)
 
     # -- our channels ---------------------------------------------------------------------------------
-    async def create(self, freq, mode):
+    # auto: Explore puts back a channel a restart lost. Nobody clicked, so the radio stays with the tab that has it.
+    async def claim(self, freq):
+        """Explore was clicked: this radio is its now (sdrapp/ownership.py)."""
+        await self.call("POST", "/api/voice/focus", {"focus": "hf", "owner": "explore"})
+
+    async def create(self, freq, mode, auto=False):
         if not self.last["ok"]:
             raise ConnectionError(self.last["error"])
-        d = await self.call("POST", "/api/channels", {"freq_hz": freq, "mode": mode, "label": LABEL, "band": self.band})
+        if not auto:
+            await self.claim(freq)
+        d = await self.call("POST", "/api/channels", {"freq_hz": freq, "mode": mode, "label": LABEL, "band": self.band, "keep_tuner": auto})
         self.channels[d["ssrc"]] = d
         return d
 
     async def tune(self, ssrc, body):
+        if body.get("freq_hz"):
+            await self.claim(body["freq_hz"])
         d = self.channels[ssrc] = await self.call("PATCH", f"/api/channels/{ssrc}", body)
         return d
 
@@ -161,24 +171,12 @@ class B210(Radio):
         v = self.health.get("vhf") or {}
         return {"id": 0, "center_hz": v.get("center_hz"), "span_hz": 2 * v.get("window_hz", 11.04e6), "gain_db": v.get("gain_db")}
 
-    async def hold(self, freq):
-        """Someone tunes by hand: keep the voice session from moving the tuner away, unless a page already holds it
-        where this station can be heard."""
-        f = (await self.call("GET", "/api/voice/focus"))["focus"]
-        v = self.health.get("vhf") or {}
-        near = abs(freq - (v.get("center_hz") or 0)) < v.get("window_hz", 0)
-        if f != "pause" and not (f and near):
-            await self.call("POST", "/api/voice/focus", {"focus": "pause"})
-            await asyncio.sleep(1.5)            # it looks once a second
+    async def claim(self, freq):
+        """The tuner goes to freq unless it hears it already, and keeps what it can of what other tabs use. The voice session
+        carries on with the windows still in view."""
+        await self.call("POST", "/api/voice/focus", {"focus": "pause", "owner": "explore", "need": [freq - LISTEN_HZ, freq + LISTEN_HZ]})
 
-    async def create(self, freq, mode):
-        if not VHF_RANGE[0] <= freq <= VHF_RANGE[1]:
+    async def create(self, freq, mode, auto=False):
+        if not VHF_RANGE[0] + LISTEN_HZ <= freq <= VHF_RANGE[1] - LISTEN_HZ:
             raise ValueError("the B210 covers 50 MHz to 6 GHz")
-        if self.last["ok"]:
-            await self.hold(freq)
-        return await super().create(freq, mode)
-
-    async def tune(self, ssrc, body):
-        if body.get("freq_hz"):
-            await self.hold(body["freq_hz"])
-        return await super().tune(ssrc, body)
+        return await super().create(freq, mode, auto)

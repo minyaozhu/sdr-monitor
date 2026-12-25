@@ -1,8 +1,11 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Record and transcribe every voice channel in the receiver's window, across a rotation of windows.
+"""Record and transcribe every voice channel the B210's tuner covers, window by window.
 
 Runs next to sdrapp (which must be running). Each *window* is a piece of spectrum the B210 can see at
-once: a slice of its window, up to about 24 MHz. (CHP's 39-46 MHz low band is on the RX888: hf/voice_session.py.) The session visits the windows in turn and, in each one:
+once: a slice of its window, up to about 24 MHz. (CHP's 39-46 MHz low band is on the RX888: hf/voice_session.py.) Every window
+that lies wholly in the tuner's 51 MHz is received at the same time (airband, APRS, VHF-high and marine fit together); the
+tuner goes round the ones that don't fit. While another tab has the tuner (sdrapp/ownership.py), this session never moves it
+and keeps the windows still in view. In each window it:
 
   * watches radiod's spectrum of the window (a private spectrum stream; the page's view is untouched)
     for carriers keying up on the window's channel grid;
@@ -23,7 +26,7 @@ after SAFETY_KEEP_DAYS. At the end the session removes its channels and puts sdr
     .venv/bin/python voice_session.py --retranscribe data/vhf/airband/<stamp>
 
 Window syntax: name:band:centre_MHz[:service[:hold]], band = vhf | hf, service = air (default) | safety | marine | aprs | p25 | uhf;
-"hold" = visit this window only while the receiver is held on its service (the page's button).
+"hold" = don't go round to this window; the tuner goes there only when its page asks (it is received whenever it is in view).
 (The older name:centre_MHz means a VHF airband window.) Live pages: /airband.html, /safety.html.
 """
 
@@ -44,7 +47,7 @@ import wave
 from collections import defaultdict, deque
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Dict, List, Tuple
+from typing import Dict, List, Optional, Tuple
 
 import numpy as np
 from ka9q import RadiodControl
@@ -52,6 +55,7 @@ from ka9q import RadiodControl
 from sdrapp.addr import maddr
 from sdrapp.adsb1090 import Tracker
 from sdrapp.config import CONFIG, RUNTIME
+from sdrapp.ownership import OWNERS, Control, reaches
 from sdrapp.region import REGION
 from sdrapp.spectrum import LeasedSpectrumStream
 from sdrapp.vhf import LO_OFFSET_HZ, WINDOW_HZ
@@ -181,6 +185,12 @@ class Window:
     @property
     def half(self) -> float:
         return self.tiles * BINS * BIN_HZ / 2 * 0.98
+
+    @property
+    def span(self) -> Tuple[float, float]:
+        """What the tuner has to cover for this window."""
+        half = self.tiles * BINS * BIN_HZ / 2
+        return self.centre - half, self.centre + half
 
     @property
     def tuner(self) -> float:
@@ -787,20 +797,22 @@ class AdsbHopper(Tracker):
 
 # ---- the session -------------------------------------------------------------------------
 class Session:
-    def __init__(self, windows: List[Window], minutes, stamp, dwell_sec=300.0, preload=(), adsb_plan=(), ignore=(),
-                 service_dwell=None):
-        self.windows = windows
-        self.minutes, self.dwell = minutes, dwell_sec
-        self.service_dwell = dict(service_dwell or {})   # e.g. {"air": 60}: that service's windows switch sooner
+    """One window: its carriers, channels and recordings. The Crew says when it is in the tuner's view."""
+
+    def __init__(self, win: Window, stamp, preload=(), adsb_plan=None, ignore=()):
+        self.win = win
+        self.on = False               # in view and receiving
+        self.again = 0.0              # opening it failed: not before this
         self.preload = list(preload)
         self.outs = {}
-        for prof in {w.profile for w in windows}:
-            d = CONFIG.data_dir / ("airband" if prof.service == "air" else prof.service) / stamp
-            d.mkdir(parents=True, exist_ok=True)
-            self.outs[prof.service] = d
-        self.w = 0
+        d = CONFIG.data_dir / ("airband" if win.profile.service == "air" else win.profile.service) / stamp
+        d.mkdir(parents=True, exist_ok=True)
+        self.outs[win.profile.service] = d
         self.window_since = time.time()
         self.settle_until = 0.0
+        self.last_frame = time.time()
+        self.lo = self.hi = 0.0
+        self.grid = np.zeros(0)
         self.channels = {}            # freq -> {"ssrc", "rate", "profile", "band"}
         self.cli_ignored = ignored_set(ignore)   # --ignore: never opened, like a spur
         self.spurs = set(self.cli_ignored)
@@ -815,28 +827,18 @@ class Session:
         self.pending = {}             # freq -> (first frame time, consecutive frames) before it counts
         self.frames = queue.Queue()
         self.n_tx = 0
-        self.end = None
         self.streams = []
         self.spec_freq = None
-        self.last_prune = 0.0
-        self.focus = None             # air | safety | marine | hf | pause | None (all windows), from sdrapp
-        self.focus_checked = 0.0
         self.ais = AisReceiver(self.outs["marine"]) if "marine" in self.outs else None
         self.aprs = AprsReceiver(self.outs["aprs"]) if "aprs" in self.outs else None
         from sdrapp.p25 import P25Receiver
         self.p25 = P25Receiver(self.outs["p25"]) if "p25" in self.outs else None
         self.weather = {}             # NOAA weather radio frequency -> sdrapp channel (listen only)
-        air = self.outs.get("air") or CONFIG.data_dir / "airband" / stamp
-        air.mkdir(parents=True, exist_ok=True)
-        self.adsb = AdsbHopper(air, adsb_plan or None) if adsb_plan is not None else None
+        self.adsb = AdsbHopper(d, adsb_plan) if adsb_plan and "air" in self.outs else None
         self.activity = deque()       # (frame time, any voice channel on the air) over the last ACTIVITY_SEC
         self.wx_bin = {}              # NOAA frequency -> spectrum bin, while the window covers it
         self.wx_db = {}               # NOAA frequency -> carrier above the floor (dB, smoothed)
         self.healed = 0.0
-
-    @property
-    def win(self) -> Window:
-        return self.windows[self.w]
 
     def transcribe_p25(self, now):
         """Queue each finished, unencrypted P25 call for Whisper (data/vhf/p25/<stamp>/transcripts.jsonl, by
@@ -865,44 +867,15 @@ class Session:
                    "wav": str(self.p25.calls / c["clip"]), "clip": c["clip"], "tg": c["tg"], "src": c["src"]}
             self.tx.q.put((rec, out, P25, 8000))
 
-    # -- setup / teardown ------------------------------------------------------------
-    def start(self):
-        info = call("GET", "/info")
-        self.prev_band = info["band"]
-        self.ctl = RadiodControl(maddr(CONFIG.status_name), client_id="voice", interface=CONFIG.iface_addr)
-        self.audio = Audio(maddr(CONFIG.pcm_name))
-        self.tx = Transcriber()
-        self.tx.start()
-        first = next((i for i, w in enumerate(self.windows) if self.allowed(w)), 0)
-        self._set_window(first)                           # at start-up a failure should stop us
-
-    def set_window(self, w):
-        """Move to window w. If sdrapp refuses or fails (another page is moving the tuner, sdrapp restarting),
-        stay on the old window and try again in 5 s, rather than stop the whole session."""
-        try:
-            self._set_window(w)
-            self.pending_window = None
-        except (urllib.error.URLError, OSError, ValueError, KeyError) as e:   # HTTPError is a URLError
-            log.warning("switching to window %s failed (%s); trying again in 5 s", self.windows[w].name, e)
-            self.pending_window = (w, time.time() + 5)
-
-    def _set_window(self, w):
-        """Move to window w: switch sdrapp's input (and tuner), re-aim the spectrum. Transmissions in
-        progress end here; sdrapp parks the channels the new window can't hear and restores the others."""
-        now = time.time()
-        for f in list(self.keyed_since):
-            self.finish(f, self.keyed_since.pop(f), self.last_keyed.get(f, now))
-        self.activity.clear()                             # busyness is per window
-        win = self.windows[w]
-        if win.band == "vhf":
-            call("POST", "/band", {"band": "vhf", "center_hz": win.tuner})
-            info = call("GET", "/info")
-            # tuner_hz: the middle of the window watched; the B210's tuner sits beside it
-            self.tuner_hz, spec_f = win.centre, win.centre
-        else:
-            call("POST", "/band", {"band": "hf"})
-            self.tuner_hz, spec_f = win.centre, win.centre
-        self.w, self.window_since = w, time.time()
+    # -- in and out of view ----------------------------------------------------------
+    def watch(self, tuner_hz: float):
+        """The tuner covers this window: receive it. (Again after sdrapp restarted: everything is opened afresh.)"""
+        now, win = time.time(), self.win
+        self.cut_off(now)
+        self.activity.clear()                             # busyness is per visit
+        self.tuner_hz, spec_f = win.centre, win.centre    # tuner_hz: the middle of the window watched, wherever the tuner is
+        self.on, self.window_since = True, now
+        self.last_frame = now                             # none came while it was out of view
         n, half = win.tiles * BINS, win.half
         rf_of_bin = win.centre + (np.arange(n) - n // 2) * BIN_HZ
         lo, hi = self.tuner_hz - half, self.tuner_hz + half
@@ -923,7 +896,7 @@ class Session:
                 for f in NOAA_HZ:                         # weather radio: listen only, never transcribed
                     if lo <= f <= hi and f not in self.weather:
                         try:
-                            ch = call("POST", "/channels", {"freq_hz": f, "mode": "nfm", "band": "vhf",
+                            ch = call("POST", "/channels", {"freq_hz": f, "mode": "nfm", "band": "vhf", "keep_tuner": True,
                                                             "label": f"NOAA {f / 1e6:.3f}", "kind": "marine"})
                             self.weather[f] = ch["ssrc"]
                         except Exception as e:
@@ -938,7 +911,7 @@ class Session:
         if self.p25 is not None:
             from sdrapp.p25 import CC_HZ
             if prof.service == "p25" and win.band == "vhf" and lo <= CC_HZ <= hi:
-                self.p25.start(self.ctl, self.tuner_hz, info["vhf"]["if_hz"], maddr, CONFIG.rtp_port, CONFIG.iface_addr)
+                self.p25.start(self.ctl, self.tuner_hz, tuner_hz, maddr, CONFIG.rtp_port, CONFIG.iface_addr)
             else:
                 self.p25.stop()
         self.settle_until = time.time() + 1.0       # spectrum frames from before the move, PLL settling
@@ -949,46 +922,41 @@ class Session:
             if any(a <= g <= b for a, b in rng):
                 self.ensure_channel(g)
 
-    # -- focus: the pages' "switch the receiver here" buttons ---------------------------
-    def allowed(self, w: Window) -> bool:
-        if self.focus and self.focus.startswith("window:"):
-            return w.name == self.focus[7:]               # held on one window (e.g. the safety page's low band)
-        if w.on_demand and self.focus != w.profile.service:
-            return False                                  # e.g. marine: only while held there
-        if self.focus in (None, ""):
-            return True
-        if self.focus == "hf":
-            return w.band == "hf"
-        return w.profile.service == self.focus
+    def cut_off(self, now):
+        """End the transmissions in progress here."""
+        for f in list(self.keyed_since):
+            self.finish(f, self.keyed_since.pop(f), self.last_keyed.get(f, now))
+        self.pending.clear()
 
-    def read_focus(self, now):
-        """sdrapp writes the focus to voice_control.json; check it once a second."""
-        if now - self.focus_checked < 1.0:
-            return
-        self.focus_checked = now
+    def rest(self):
+        """The tuner no longer covers this window: stop until it does. sdrapp parks the channels out of its reach."""
+        self.cut_off(time.time())
+        self.on = False
+        self._close_spectrum()
+        self.spec_freq = None
+        for x in (self.ais, self.aprs, self.p25):
+            if x is not None:
+                x.stop()
+        log.info("window %s: out of the tuner's view", self.win.name)
+
+    def pump(self) -> bool:
+        """Take one spectrum frame, if there is one."""
+        now = time.time()
         try:
-            f = json.loads((CONFIG.data_dir / "voice_control.json").read_text()).get("focus")
-        except (OSError, ValueError):
-            f = None
-        if f == self.focus:
-            return
-        was, self.focus = self.focus, f
-        log.info("focus: %s -> %s", was or "all", f or "all")
-        if f == "pause":
-            for g in list(self.keyed_since):
-                self.finish(g, self.keyed_since.pop(g), self.last_keyed.get(g, now))
-            if getattr(self, "p25", None) is not None:
-                self.p25.stop()                           # manual tuning moves the tuner off the trunk
-            return
-        if f == "hf" and not any(w.band == "hf" for w in self.windows):
-            call("POST", "/band", {"band": "hf"})          # no HF window: just put the radio on HF and wait
-            return
-        # from pause (manual tuning) or hf (with no HF window the radio was just put on HF, the window left as it
-        # was): the receiver isn't on the window any more, so aim it again now. Else the session watches the
-        # window's grid while hearing HF, and opens shortwave signals as its channels (64 of them, issue #1).
-        if was in ("pause", "hf") or not self.allowed(self.win):
-            nxt = next((i for i in range(len(self.windows)) if self.allowed(self.windows[(self.w + i) % len(self.windows)])), 0)
-            self.set_window((self.w + nxt) % len(self.windows))   # now, not at the next quiet moment
+            t, db = self.frames.get_nowait()
+        except queue.Empty:
+            if now - self.last_frame > 10:
+                log.warning("window %s: no spectrum for 10 s (radiod restarted?); reopening", self.win.name)
+                self.last_frame = now
+                self._open_spectrum(*self.spec_freq)
+            return False
+        self.last_frame = max(self.last_frame, t)         # (one queued before the window left view is old)
+        self.read_ignored(t)
+        self.retry_spurs(t)
+        self.heal(t)
+        if self.on and t >= self.settle_until and len(self.grid):
+            self.step(t, db)
+        return True
 
     def read_ignored(self, now):
         """sdrapp's ignore list (voice_ignore.json, the pages' "Ignore this frequency" button); checked once a
@@ -1020,28 +988,6 @@ class Session:
                 self.spurs.discard(f)
                 log.info("%.4f MHz no longer ignored", f / 1e6)
 
-    def dwell_of(self, w: Window) -> float:
-        """Seconds on window w before moving on: its service's own dwell (--service-dwell), else --dwell."""
-        return getattr(self, "service_dwell", {}).get(w.profile.service, self.dwell)
-
-    @property
-    def idle(self) -> bool:
-        return self.focus == "pause" or (self.focus == "hf" and not any(w.band == "hf" for w in self.windows))
-
-    def maybe_switch(self, now):
-        """After the dwell time, move to the next (allowed) window in a quiet moment (or after another
-        minute regardless), so a conversation isn't cut in half."""
-        dwell = self.dwell_of(self.win)
-        if self.idle or now - self.window_since < dwell:
-            return
-        order = [(self.w + i) % len(self.windows) for i in range(1, len(self.windows) + 1)]
-        nxt = next((i for i in order if self.allowed(self.windows[i])), self.w)
-        if nxt == self.w:
-            return
-        quiet = not self.keyed_since and all(now - t >= 3.0 for t in self.last_keyed.values() if t)
-        if quiet or now - self.window_since >= dwell + 60:
-            self.set_window(nxt)
-
     ACTIVITY_SEC = 120.0
     MIN_HISTORY_SEC = 30.0
     GAP_SEC = 3.0                 # a reply usually comes within this of a transmission's end: don't hop into it
@@ -1061,8 +1007,8 @@ class Session:
         """An ADS-B hop (AdsbHopper) during a VHF window: longer and more often while voice is quiet. It waits
         for a gap (nothing on the air for GAP_SEC), or goes regardless once half an interval overdue."""
         a = self.adsb
-        if a is None or self.idle or self.win.band != "vhf" or self.win.profile.service == "p25":
-            return                                    # P25: a hop would drop the control channel mid-call
+        if a is None:
+            return
         a.plan(self.busy(now))
         if not a.due(now):
             return
@@ -1072,7 +1018,7 @@ class Session:
             return
         for f in list(self.keyed_since):                  # cut cleanly: the rest arrives as a new transmission
             self.finish(f, self.keyed_since.pop(f), self.last_keyed.get(f, now))
-        a.hop(self.ctl, self.tuner_hz)
+        a.hop(self.ctl, self.win.tuner - LO_OFFSET_HZ)
         self.settle_until = time.time() + 0.5             # spectrum frames from the hop and the retune: skip
 
     def _close_spectrum(self):
@@ -1110,35 +1056,19 @@ class Session:
             self.streams.append(st)
         self.spec_freq = (freq, tiles)
 
-    def stop(self):
+    def close(self):
         for d in self.outs.values():
             (d / "status.json").unlink(missing_ok=True)
+        self.cut_off(time.time())
         self._close_spectrum()
-        if self.ais is not None:
-            self.ais.stop()
-        if self.aprs is not None:
-            self.aprs.stop()
-        if self.p25 is not None:
-            self.p25.stop()
-        for f, ssrc in list(self.weather.items()):
+        for x in (self.ais, self.aprs, self.p25):
+            if x is not None:
+                x.stop()
+        for f, ssrc in [*self.weather.items(), *((f, c["ssrc"]) for f, c in self.channels.items())]:
             try:
                 call("DELETE", f"/channels/{ssrc}")
-            except Exception:
-                pass
-        for f, ch in list(self.channels.items()):
-            try:
-                call("DELETE", f"/channels/{ch['ssrc']}")
             except Exception as e:
                 log.warning("remove %.4f: %s", f / 1e6, e)
-        try:
-            call("POST", "/band", {"band": self.prev_band})
-            log.info("input back to %s", self.prev_band.upper())
-        except Exception as e:
-            log.warning("could not switch back: %s", e)
-        self.audio.running = False
-        self.tx.q.put(None)
-        log.info("waiting for %d transcriptions", self.tx.q.qsize())
-        self.tx.join()
 
     # -- channels ----------------------------------------------------------------------
     def canonical(self, f):
@@ -1153,13 +1083,13 @@ class Session:
     def ensure_channel(self, f):
         if f in self.channels or f in self.spurs:
             return
-        if not self.lo <= f <= self.hi:     # outside the window: on VHF sdrapp would move the tuner for it
+        if not self.lo <= f <= self.hi:
             return
         if len(self.channels) >= MAX_CHANNELS and not self.close_quietest():
             return
         prof, win = self.win.profile, self.win
         try:
-            body = {"freq_hz": float(f), "mode": prof.mode, "band": win.band,
+            body = {"freq_hz": float(f), "mode": prof.mode, "band": win.band, "keep_tuner": True,
                     "label": f"{prof.label} {f / 1e6:.4f}", "kind": prof.service}
             if prof.mode in ("nfm", "fm"):
                 body["squelch_db"] = list(FM_SQUELCH_DB)
@@ -1190,14 +1120,13 @@ class Session:
         return True
 
     def heal(self, now):
-        """sdrapp restarted (it forgets every channel) or moved the receiver: put back what this session needs.
-        Checked every 10 s; quietly skipped while sdrapp itself is down."""
+        """sdrapp restarted and forgot every channel: put back what this window needs. Checked every 10 s; quietly
+        skipped while sdrapp itself is down."""
         if now - self.healed < 10:
             return
         self.healed = now
         try:
             have = {c["ssrc"] for c in call("GET", "/channels")}
-            info = call("GET", "/info")
         except Exception:
             return                                         # sdrapp restarting: try again in 10 s
         lost = [f for f, c in self.channels.items() if c["ssrc"] not in have]
@@ -1205,17 +1134,18 @@ class Session:
             ch = self.channels.pop(f)
             self.audio.wanted.discard(ch["ssrc"])
             self.keyed_since.pop(f, None)
-        for f in [f for f, ssrc in self.weather.items() if ssrc not in have]:
-            del self.weather[f]                            # reopened by the next marine window
-        win = self.win
-        moved = info["band"] != win.band or (win.band == "vhf" and abs((info["vhf"]["center_hz"] or 0) - win.tuner) > 1e3)
-        moved, self.was_moved = moved and getattr(self, "was_moved", False), moved   # twice running: not a scan passing
-        if lost or (moved and not self.idle):
-            log.info("sdrapp lost %d channel(s)%s: restoring", len(lost), " and moved the receiver" if moved else "")
-            if not self.idle:
-                self.set_window(self.w)                    # re-aims the input/tuner and preloads
-                for f in lost:
-                    self.ensure_channel(f)                 # the ones heard here before
+        gone = [f for f, ssrc in self.weather.items() if ssrc not in have]
+        for f in gone:
+            del self.weather[f]
+        if lost or gone:
+            log.info("window %s: sdrapp lost %d channel(s): restoring", self.win.name, len(lost) + len(gone))
+            try:
+                self.watch(self.win.tuner)
+            except Exception as e:                         # it is still starting: the Crew opens the window again
+                log.warning("window %s: %s", self.win.name, e)
+                return self.rest()
+            for f in lost:
+                self.ensure_channel(f)                     # the ones heard here before
 
     def drop_spur(self, f):
         self.spurs.add(f)
@@ -1234,95 +1164,6 @@ class Session:
             self.history.pop(f, None)
             if f not in self.cli_ignored and f not in self.ignored:
                 self.spurs.discard(f)
-
-    def write_status(self, now):
-        """status.json per service: what the live pages show (channels, who is on the air, windows)."""
-        nxt = self.window_since + self.dwell_of(self.win) if sum(self.allowed(w) for w in self.windows) > 1 else None
-        for service, d in self.outs.items():
-            here = self.win.profile.service == service
-            mine = {f: c for f, c in self.channels.items() if c["profile"].service == service}
-            st = {"t": now, "tuner_hz": self.tuner_hz, "lo": self.lo if here else None, "hi": self.hi if here else None,
-                  "transmissions": self.n_tx, "window": self.win.name, "window_service": self.win.profile.service,
-                  "window_since": self.window_since, "next_switch": None if self.idle else nxt,
-                  "listening": here and not self.idle, "focus": self.focus,
-                  "windows": [{"name": w.name, "band": w.band, "service": w.profile.service, "on_demand": w.on_demand,
-                               "lo": max(w.profile.ranges[0][0], w.centre - w.half) if w.profile.ranges else w.centre - w.half,
-                               "hi": min(w.profile.ranges[-1][1], w.centre + w.half) if w.profile.ranges else w.centre + w.half}
-                              for w in self.windows],
-                  "channels": {f"{f:.0f}": c["ssrc"] for f, c in mine.items() if here and self.lo <= f <= self.hi},
-                  "known": sorted(f"{f:.0f}" for f in mine),
-                  "keyed": {f"{f:.0f}": round(self.peak.get(f, 0), 1) for f in self.keyed_since if f in mine},
-                  "keyed_t0": {f"{f:.0f}": round(t0, 2) for f, t0 in self.keyed_since.items() if f in mine},
-                  "spurs": [f"{f:.0f}" for f in sorted(self.spurs)], "end": self.end}
-            if service == "uhf":
-                st["dmr"] = [f"{f:.0f}" for f in list(self.tx.dmr_hz)]
-            if service == "aprs":
-                st["aprs"] = {"running": bool(self.aprs.running), "error": self.aprs.error,
-                              "packets": self.aprs.stations.packets, "stations": len(self.aprs.stations.s)}
-            if service == "p25":
-                st["p25"] = {"running": bool(self.p25 and self.p25.running), "error": self.p25 and self.p25.error}
-            if service == "marine":
-                st["weather"] = {f"{f:.0f}": ssrc for f, ssrc in self.weather.items()} if here else {}
-                st["weather_db"] = {f"{f:.0f}": round(x, 1) for f, x in self.wx_db.items()} if here else {}
-                st["ais"] = {"running": bool(self.ais and self.ais.running), "error": self.ais and self.ais.error,
-                             "messages": self.ais.vessels.messages if self.ais else 0,
-                             "vessels": len(self.ais.vessels.v) if self.ais else 0}
-            d.mkdir(parents=True, exist_ok=True)
-            tmp = d / "status.json.tmp"
-            tmp.write_text(json.dumps(st))
-            tmp.replace(d / "status.json")
-
-    # -- main loop --------------------------------------------------------------------
-    def run(self):
-        self.end = time.time() + self.minutes * 60 if self.minutes > 0 else None
-        last_frame = last_status = time.time()
-        while self.end is None or time.time() < self.end:
-            if time.time() - last_status >= 0.25:     # the pages follow who's on the air from this
-                self.write_status(time.time())
-                last_status = time.time()
-                if self.ais is not None and self.ais.running:
-                    self.ais.write(time.time())
-                if self.aprs is not None and self.aprs.running:
-                    self.aprs.write(time.time())
-                if self.p25 is not None and self.p25.running:
-                    self.p25.write(time.time())
-                    self.transcribe_p25(time.time())
-            if ({"safety", "p25", "uhf"} & set(self.outs)) and time.time() - self.last_prune > 3600:
-                n = (prune(CONFIG.data_dir / "safety", SAFETY_KEEP_DAYS) + prune(CONFIG.data_dir / "uhf", SAFETY_KEEP_DAYS)
-                     + prune_p25(SAFETY_KEEP_DAYS))
-                if n:
-                    log.info("retention: deleted %d public-safety recordings older than %d days", n, SAFETY_KEEP_DAYS)
-                self.last_prune = time.time()
-            try:
-                t, db = self.frames.get(timeout=5)
-            except queue.Empty:
-                # No spectrum: the tuner may be off this window (manual tuning, then a radiod restart). A page's
-                # "switch the receiver here" has to work now too, or nothing would ever bring the tuner back.
-                now, was = time.time(), self.spec_freq
-                pw = getattr(self, "pending_window", None)
-                if pw and now >= pw[1]:
-                    self.set_window(pw[0])
-                self.read_focus(now)
-                if self.spec_freq != was:
-                    last_frame = now                      # just opened on another window: give it its 10 s
-                elif time.time() - last_frame > 10:
-                    log.warning("no spectrum for 10 s (radiod restarted?); reopening")
-                    self._open_spectrum(*self.spec_freq)
-                    last_frame = time.time()
-                continue
-            last_frame = t
-            pw = getattr(self, "pending_window", None)
-            if pw and t >= pw[1]:
-                self.set_window(pw[0])
-            self.read_focus(t)
-            self.read_ignored(t)
-            self.retry_spurs(t)
-            self.heal(t)
-            self.maybe_switch(t)
-            self.maybe_adsb(time.time())
-            if self.idle or t < self.settle_until or not len(self.grid) or getattr(self, "pending_window", None):
-                continue
-            self.step(t, db)
 
     def step(self, t, db):
         if hasattr(self, "activity"):
@@ -1425,6 +1266,210 @@ class Session:
         rec = {"t0": t0, "t1": t1, "freq_hz": float(f), "peak_db": round(peak, 1), "wav": str(path),
                "service": prof.service, "band": ch["band"], "rate": rate}
         self.tx.q.put((rec, out / "transmissions.jsonl", prof, rate))
+
+
+class Crew:
+    """Every window, and the tuner. Which windows are received follows from where the tuner is; where it goes is decided here
+    only while the B210 is the voice session's (the focus is not "pause"), and then through sdrapp, which knows what the
+    other tabs use (POST /api/voice/aim)."""
+    LOOK_SEC = 0.5                # how often it looks where the tuner is
+
+    def __init__(self, windows: List[Window], minutes, stamp, dwell_sec=300.0, preload=(), adsb_plan=None, ignore=(),
+                 service_dwell=None):
+        self.windows = windows
+        self.sessions = [Session(w, stamp, preload, adsb_plan, ignore) for w in windows]
+        self.minutes, self.dwell = minutes, dwell_sec
+        self.service_dwell = dict(service_dwell or {})   # e.g. {"air": 60}: that service's windows switch sooner
+        self.focus = self.owner = None
+        self.target = 0                                  # the window the tuner was last sent to
+        self.target_since = time.time()
+        self.centre = None                               # the tuner now (None: not known, or a survey is stepping it)
+        self.looked = self.retry_at = self.last_prune = 0.0
+        self.aimed = False                               # sent there since the focus last changed
+        self.end = None
+
+    # -- the tuner ---------------------------------------------------------------------
+    def allowed(self, w: Window) -> bool:
+        """May the tuner be sent to w? A window in view is received whether or not it may."""
+        if self.focus in ("pause", "hf"):
+            return False
+        if self.focus and self.focus.startswith("window:"):
+            return w.name == self.focus[7:]
+        return w.profile.service == self.focus if self.focus else not w.on_demand
+
+    def sees(self, w: Window) -> bool:
+        return reaches(self.centre, w.span, WINDOW_HZ)
+
+    def dwell_of(self, w: Window) -> float:
+        return self.service_dwell.get(w.profile.service, self.dwell)
+
+    def choose(self, now) -> Optional[int]:
+        """The window to send the tuner to now, or None to leave it. A held window at once; the round moves on after the dwell
+        time, in a quiet moment (or a minute later regardless), and only to windows that aren't in view already."""
+        ok = [i for i, w in enumerate(self.windows) if self.allowed(w)]
+        if not ok:
+            return None
+        if not self.aimed:                               # just given to us: keep what is in view, if any of it will do
+            return self.target if self.target in ok and self.focus is None else ok[0]
+        if self.target not in ok or not self.sees(self.windows[self.target]):
+            return self.target if self.target in ok else ok[0]                     # moved away (a scan, a restart)
+        n = len(self.windows)
+        unseen = [i for i in ((self.target + k) % n for k in range(1, n)) if i in ok and not self.sees(self.windows[i])]
+        dwell = self.dwell_of(self.windows[self.target])
+        if not unseen or now - self.target_since < dwell:
+            return None
+        on = [s for s in self.sessions if s.on]
+        quiet = not any(s.keyed_since for s in on) and all(now - t >= 3.0 for s in on for t in s.last_keyed.values() if t)
+        return unseen[0] if quiet or now - self.target_since >= dwell + 60 else None
+
+    def look(self, now):
+        """Read who has the B210 and where its tuner is, move it if it is ours, then start and stop windows to match."""
+        if now - self.looked < self.LOOK_SEC:
+            return
+        self.looked = now
+        c = Control(CONFIG.data_dir / "voice_control.json").read()
+        if (c["focus"], c["owner"]) != (self.focus, self.owner):
+            log.info("the B210: %s -> %s (%s)", self.focus or "all windows", c["focus"] or "all windows", c["owner"] or "no tab")
+            self.aimed = self.aimed and c["focus"] == self.focus
+            self.focus, self.owner = c["focus"], c["owner"]
+            self.retry_at = 0.0
+        try:
+            info = call("GET", "/info", timeout=5)
+        except Exception:
+            return                                       # sdrapp restarting
+        v = info["vhf"]
+        self.place(None if v.get("busy") or info["band"] != "vhf" else v["center_hz"], now)
+        go = None if v.get("busy") or now < self.retry_at else self.choose(now)
+        if go is not None:
+            try:
+                self.write_state(now)                    # sdrapp plans the move from the windows in it
+                centre = call("POST", "/voice/aim", {"need": list(self.windows[go].span)})["center_hz"]
+            except (urllib.error.URLError, OSError, ValueError, KeyError) as e:       # HTTPError is a URLError
+                log.warning("window %s: the tuner didn't go there (%s); trying again in 5 s", self.windows[go].name, e)
+                self.retry_at = now + 5
+                return
+            self.aimed, self.target, self.target_since = True, go, now
+            self.place(centre, now)
+
+    def place(self, centre: Optional[float], now):
+        """The tuner is at centre: receive the windows it covers, and no others."""
+        moved, self.centre = centre != self.centre, centre
+        for s in self.sessions:
+            if s.on and not self.sees(s.win):
+                s.rest()
+        for s in self.sessions:
+            if s.on:
+                if moved:
+                    s.cut_off(now)
+                    s.settle_until = now + 1.0           # frames from before the move, the PLL settling
+            elif self.sees(s.win) and now >= s.again:
+                try:
+                    s.watch(centre)
+                except Exception as e:                   # sdrapp or radiod restarting
+                    log.warning("window %s: %s; trying again in 5 s", s.win.name, e)
+                    s.rest()
+                    s.again = now + 5
+
+    # -- what the pages show -------------------------------------------------------------
+    def write_state(self, now):
+        """voice_state.json: for sdrapp's planning and the pages' "also live here"."""
+        path = CONFIG.data_dir / "voice_state.json"
+        tmp = path.with_name(path.name + ".tmp")
+        tmp.write_text(json.dumps({"t": now, "live": [s.win.name for s in self.sessions if s.on], "windows": [
+            {"name": w.name, "service": w.profile.service, "lo": w.span[0], "hi": w.span[1]} for w in self.windows]}))
+        tmp.replace(path)
+
+    def write_status(self, now):
+        """status.json per service: what the live pages show (channels, who is on the air, windows)."""
+        on = [s for s in self.sessions if s.on]
+        round_ = [i for i, w in enumerate(self.windows) if self.allowed(w) and not self.sees(w)]
+        nxt = self.target_since + self.dwell_of(self.windows[self.target]) if round_ and self.aimed else None
+        windows = [{"name": w.name, "band": w.band, "service": w.profile.service, "on_demand": w.on_demand,
+                    "lo": max(w.profile.ranges[0][0], w.centre - w.half) if w.profile.ranges else w.centre - w.half,
+                    "hi": min(w.profile.ranges[-1][1], w.centre + w.half) if w.profile.ranges else w.centre + w.half}
+                   for w in self.windows]
+        for service in {w.profile.service for w in self.windows}:
+            mine = [s for s in self.sessions if s.win.profile.service == service]
+            here = [s for s in mine if s.on]
+            shown = (here or on or [self.sessions[self.target]])[0]      # this page's window, else one that is being received
+            st = {"t": now, "tuner_hz": shown.win.centre, "lo": min(s.lo for s in here) if here else None,
+                  "hi": max(s.hi for s in here) if here else None, "transmissions": sum(s.n_tx for s in self.sessions),
+                  "window": shown.win.name, "window_service": shown.win.profile.service, "window_since": shown.window_since,
+                  "next_switch": nxt, "listening": bool(here), "live": [s.win.name for s in on],
+                  "focus": self.focus, "owner": self.owner, "windows": windows,
+                  "channels": {f"{f:.0f}": c["ssrc"] for s in here for f, c in s.channels.items() if s.lo <= f <= s.hi},
+                  "known": sorted(f"{f:.0f}" for s in mine for f in s.channels),
+                  "keyed": {f"{f:.0f}": round(s.peak.get(f, 0), 1) for s in here for f in s.keyed_since},
+                  "keyed_t0": {f"{f:.0f}": round(t0, 2) for s in here for f, t0 in s.keyed_since.items()},
+                  "spurs": sorted({f"{f:.0f}" for s in mine for f in s.spurs}), "end": self.end}
+            if not on and self.focus == "pause" and self.owner:            # "away on Explore (tuning by hand)"
+                st.update(window=OWNERS.get(self.owner, self.owner), window_service="tuning by hand")
+            s = mine[0]
+            if service == "uhf":
+                st["dmr"] = [f"{f:.0f}" for f in list(s.tx.dmr_hz)]
+            if service == "aprs":
+                st["aprs"] = {"running": bool(s.aprs.running), "error": s.aprs.error,
+                              "packets": s.aprs.stations.packets, "stations": len(s.aprs.stations.s)}
+            if service == "p25":
+                st["p25"] = {"running": bool(s.p25.running), "error": s.p25.error}
+            if service == "marine":
+                st["weather"] = {f"{f:.0f}": ssrc for f, ssrc in s.weather.items()} if here else {}
+                st["weather_db"] = {f"{f:.0f}": round(x, 1) for f, x in s.wx_db.items()} if here else {}
+                st["ais"] = {"running": bool(s.ais.running), "error": s.ais.error,
+                             "messages": s.ais.vessels.messages, "vessels": len(s.ais.vessels.v)}
+            d = s.outs[service]
+            d.mkdir(parents=True, exist_ok=True)
+            tmp = d / "status.json.tmp"
+            tmp.write_text(json.dumps(st))
+            tmp.replace(d / "status.json")
+
+    # -- running -------------------------------------------------------------------------
+    def start(self):
+        ctl = RadiodControl(maddr(CONFIG.status_name), client_id="voice", interface=CONFIG.iface_addr)
+        self.audio, self.tx = Audio(maddr(CONFIG.pcm_name)), Transcriber()
+        self.tx.start()
+        for s in self.sessions:
+            s.ctl, s.audio, s.tx = ctl, self.audio, self.tx
+
+    def run(self):
+        self.end = time.time() + self.minutes * 60 if self.minutes > 0 else None
+        last_status = last_state = 0.0
+        while self.end is None or time.time() < self.end:
+            now = time.time()
+            self.look(now)
+            if now - last_state >= 1:
+                self.write_state(now)
+                last_state = now
+            if now - last_status >= 0.25:                 # the pages follow who's on the air from this
+                last_status = now
+                self.write_status(now)
+                for s in self.sessions:
+                    for x in (s.ais, s.aprs, s.p25):
+                        if x is not None and x.running:
+                            x.write(now)
+                    if s.p25 is not None and s.p25.running:
+                        s.transcribe_p25(now)
+            if now - self.last_prune > 3600:
+                self.last_prune = now
+                n = (prune(CONFIG.data_dir / "safety", SAFETY_KEEP_DAYS) + prune(CONFIG.data_dir / "uhf", SAFETY_KEEP_DAYS)
+                     + prune_p25(SAFETY_KEEP_DAYS))
+                if n:
+                    log.info("retention: deleted %d public-safety recordings older than %d days", n, SAFETY_KEEP_DAYS)
+            on = [s for s in self.sessions if s.on]
+            took = [s.pump() for s in on]
+            if len(on) == 1 and self.focus != "pause":    # an ADS-B hop takes the tuner off every window
+                on[0].maybe_adsb(now)
+            if not any(took):
+                time.sleep(0.03)
+
+    def stop(self):
+        for s in self.sessions:
+            s.close()
+        (CONFIG.data_dir / "voice_state.json").unlink(missing_ok=True)
+        self.audio.running = False
+        self.tx.q.put(None)
+        log.info("waiting for %d transcriptions", self.tx.q.qsize())
+        self.tx.join()
 
 
 def retranscribe(session_dir: Path):
@@ -1543,9 +1588,9 @@ def main():
         return retranscribe(args.retranscribe)
     windows = parse_windows(args.windows) or [Window("window", "vhf", args.center, AIR)]
     stamp = time.strftime("%Y%m%d-%H%M%S")
-    s = Session(windows, args.minutes, stamp, args.dwell, [float(x) * 1e6 for x in args.preload.split(",") if x.strip()],
+    s = Crew(windows, args.minutes, stamp, args.dwell, [float(x) * 1e6 for x in args.preload.split(",") if x.strip()],
                 adsb_plan=plan_points(args.adsb_plan), ignore=[float(x) * 1e6 for x in args.ignore.split(",") if x.strip()], service_dwell=parse_service_dwell(args.service_dwell))
-    first = next(iter(s.outs.values()))
+    first = next(iter(s.sessions[0].outs.values()))
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s", datefmt="%H:%M:%S",
                         handlers=[logging.StreamHandler(), logging.FileHandler(first / "session.log")])
     for noisy in ("ka9q", "httpx", "huggingface_hub"):     # ka9q logs every spectrum poll at INFO
@@ -1558,8 +1603,7 @@ def main():
         pass
     finally:
         s.stop()
-    aprs = f", {s.aprs.packets} APRS packets" if getattr(s, "aprs", None) is not None else ""   # data, not voice
-    log.info("done: %d transmissions%s in %s", s.n_tx, aprs, ", ".join(str(d) for d in s.outs.values()))
+    log.info("done: %d transmissions", sum(x.n_tx for x in s.sessions))
 
 
 if __name__ == "__main__":

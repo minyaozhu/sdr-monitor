@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """No radio needed: .venv/bin/python -m unittest discover tests"""
 import asyncio
+import json
 import re
 import tempfile
 import unittest
@@ -85,6 +86,8 @@ class Routing(unittest.IsolatedAsyncioTestCase):
 
         async def anything(request):
             self.seen.append((name, request.raw_path, dict(request.headers), await request.read()))
+            if request.path == "/api/channels" and request.method == "POST" and b"freq_hz" in self.seen[-1][3]:
+                return web.json_response({"ssrc": ssrc, "kind": "listen", **await request.json()})
             if request.path == "/api/channels" and request.method == "GET":
                 return web.json_response([{"ssrc": ssrc, "kind": "air"}])
             if request.path == "/api/stream":
@@ -101,7 +104,7 @@ class Routing(unittest.IsolatedAsyncioTestCase):
                 await ws.send_bytes(b"\x01" + await ws.receive_bytes())
                 await ws.close(code=4404)
                 return ws
-            return web.json_response({"radio": name, "sessions": [name], "focus": "pause"})
+            return web.json_response({"radio": name, "sessions": [name], "focus": "pause", "ok": True, "vhf": {"locked": True}})
         app.router.add_route("*", "/{p:.*}", anything)
         s = TestServer(app)
         await s.start_server()
@@ -149,6 +152,20 @@ class Routing(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(await self.who(f"{path}radio={radio}", "explore.html"), radio, path)
         self.assertEqual(await self.who("/api/channels/1", method="PATCH", json={}), "rx888")
         self.assertEqual(await self.who("/api/channels/2", method="PATCH", json={}), "b210")
+
+    async def test_a_click_on_explore_takes_the_radio_a_restart_does_not(self):
+        async with asyncio.timeout(5):
+            while not all(x["ok"] for x in (await (await self.c.get("/both/api/info")).json())["radios"].values()):
+                await asyncio.sleep(0.05)
+        for band, f, auto, calls in (
+                ("vhf", 931.7e6, False, [{"focus": "pause", "owner": "explore", "need": [931.55e6, 931.85e6]}, False]),
+                ("hf", 7.2e6, False, [{"focus": "hf", "owner": "explore"}, False]),
+                ("vhf", 931.7e6, True, [True]), ("hf", 7.2e6, True, [True])):
+            self.seen.clear()
+            r = await self.c.post("/both/api/channels", json={"band": band, "freq_hz": f, "mode": "am", "auto": auto})
+            self.assertEqual(r.status, 200, await r.text())
+            sent = [(p, json.loads(b)) for _, p, _, b in self.seen if b]
+            self.assertEqual([d if p == "/api/voice/focus" else d["keep_tuner"] for p, d in sent], calls)
 
     async def test_old_recordings_stay_reachable(self):
         self.assertEqual(await self.who("/api/airband/clip/20200101-000000/a.wav"), "rx888")       # not in data/vhf

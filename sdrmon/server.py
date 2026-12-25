@@ -107,7 +107,7 @@ async def get_channels(request):
 @routes.post("/both/api/channels")
 async def post_channel(request):
     d = await request.json()
-    return web.json_response(await request.app[B if d["band"] == "vhf" else R].create(d["freq_hz"], d["mode"]))
+    return web.json_response(await request.app[B if d["band"] == "vhf" else R].create(d["freq_hz"], d["mode"], bool(d.get("auto"))))
 
 
 @routes.patch(r"/both/api/channels/{ssrc:\d+}")

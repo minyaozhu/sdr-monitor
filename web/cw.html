@@ -32,55 +32,51 @@
 }
 *{box-sizing:border-box}
 html,body{margin:0;background:var(--bg)}
-body{color:var(--ink);font:15px/1.5 "Barlow",system-ui,-apple-system,"Segoe UI",sans-serif;padding:0 16px}
-.wrap{max-width:1475px;margin:0 auto;padding-block:28px 48px;display:grid;gap:20px}
-header{display:grid;gap:6px}
+body{color:var(--ink);font:15px/1.5 "Barlow",system-ui,-apple-system,"Segoe UI",sans-serif;padding:0 20px;margin:0}
+.wrap{max-width:1475px;margin:0 auto;padding-block:18px 24px;display:grid;grid-template-columns:minmax(0,1fr);gap:11px}
+header{display:grid;gap:3px 6px}
 .eyebrow{font:600 13px/1 "Barlow Condensed",sans-serif;letter-spacing:.14em;text-transform:uppercase;color:var(--magenta)}
 .eyebrow a{color:inherit}
 h1{font:700 clamp(34px,5vw,54px)/1 "Barlow Condensed","Arial Narrow",sans-serif;letter-spacing:.01em;margin:0}
 .sub{color:var(--muted);max-width:78ch;margin:0}
-.facts{display:flex;flex-wrap:wrap;align-items:center;gap:8px 22px;margin-top:6px;font:500 14px/1.3 "IBM Plex Mono",ui-monospace,monospace}
+.facts{display:flex;flex-wrap:wrap;align-items:center;gap:4px 22px;margin-top:3px;font:500 14px/1.3 "IBM Plex Mono",ui-monospace,monospace}
 .facts span b{font-weight:500;color:var(--muted);margin-right:6px}
-.titlerow{display:flex;flex-wrap:wrap;align-items:center;gap:10px 18px}
+.titlerow{display:flex;flex-wrap:wrap;align-items:center;gap:5px 18px}
 .seg.modes{display:inline-flex;border:1px solid var(--line);border-radius:4px;overflow:hidden}
 .seg.modes a{display:inline-block;padding:9px 18px;color:var(--ink);text-decoration:none;font:600 14px/1 "Barlow Condensed",sans-serif;letter-spacing:.1em;text-transform:uppercase}
 .seg.modes a:hover{background:var(--bg)}
 .seg.modes a.on{background:var(--ink);color:var(--bg)}
 .seg.modes a:focus-visible{outline:2px solid var(--magenta);outline-offset:-2px}
-.live{display:inline-flex;align-items:center;gap:6px;color:var(--green)}
-.live i{width:9px;height:9px;border-radius:50%;background:currentColor;display:inline-block;animation:pulse 1.4s infinite}
-.live.off{color:var(--muted)} .live.off i{animation:none}
-@keyframes pulse{50%{opacity:.25}}
 button{font:600 13px/1 "Barlow Condensed",sans-serif;letter-spacing:.1em;text-transform:uppercase;background:var(--ink);color:var(--bg);border:0;border-radius:4px;padding:8px 12px;cursor:pointer}
 button:disabled{opacity:.45;cursor:default}
 button:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid var(--magenta);outline-offset:2px}
-.notice{border-left:3px solid var(--amber);background:var(--panel);padding:8px 12px;margin:0;font-size:14px}
-.main{display:grid;grid-template-columns:minmax(0,1.7fr) minmax(0,1fr);gap:18px;align-items:start}
-@media (max-width:960px){.main{grid-template-columns:1fr}}
-.panel.wmap{padding:8px;gap:6px}
-.ctl{display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px;padding:4px 6px 0;font:600 13px "Barlow Condensed",sans-serif;letter-spacing:.08em;text-transform:uppercase;color:var(--muted)}
+.notice{border-left:3px solid var(--amber);background:var(--panel);padding:4px 12px;margin:0;font-size:14px}
+.main{display:grid;grid-template-columns:minmax(0,1.7fr) minmax(0,1fr);gap:9px 18px;align-items:start}
+@media (max-width:960px){.main{grid-template-columns:minmax(0,1fr)}}
+.panel.wmap{padding:4px 8px;gap:3px 6px}
+.ctl{display:flex;flex-wrap:wrap;align-items:center;gap:4px 14px;padding:2px 6px 0;font:600 13px "Barlow Condensed",sans-serif;letter-spacing:.08em;text-transform:uppercase;color:var(--muted)}
 .ctl select{font:500 13px "IBM Plex Mono",monospace;background:var(--panel);color:var(--ink);border:1px solid var(--line);border-radius:4px;padding:6px 8px;text-transform:none}
-.dhead{display:flex;flex-wrap:wrap;align-items:baseline;gap:6px 12px}
+.dhead{display:flex;flex-wrap:wrap;align-items:baseline;gap:3px 12px}
 .dcall{font:700 24px/1 "Barlow Condensed",sans-serif;letter-spacing:.03em}
 .dwhere{color:var(--muted)}
 .meta{font:400 13px "IBM Plex Mono",monospace;color:var(--muted);margin:0}
-.raw{font:400 14px/1.45 "IBM Plex Mono",monospace;background:var(--bg);border-left:3px solid var(--line);padding:8px 12px;margin:0;overflow-wrap:anywhere}
-.list{display:grid;gap:3px;margin:0;padding:0;list-style:none;font-size:14px}
-.list li{display:flex;justify-content:space-between;gap:10px;border-top:1px solid var(--line);padding-top:4px;cursor:pointer}
+.raw{font:400 14px/1.45 "IBM Plex Mono",monospace;background:var(--bg);border-left:3px solid var(--line);padding:4px 12px;margin:0;overflow-wrap:anywhere}
+.list{display:grid;gap:2px 3px;margin:0;padding:0;list-style:none;font-size:14px}
+.list li{display:flex;justify-content:space-between;gap:5px 10px;border-top:1px solid var(--line);padding-top:2px;cursor:pointer}
 .list li span:last-child{color:var(--muted);text-align:right;font:400 13px "IBM Plex Mono",monospace}
 .list li:hover span:first-child{color:var(--magenta)}
-.panel{background:var(--panel);border:1px solid var(--line);border-radius:6px;box-shadow:var(--shadow);min-width:0;padding:14px 16px;display:grid;gap:10px}
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:6px;box-shadow:var(--shadow);min-width:0;padding:7px 16px;display:grid;gap:5px 10px}
 h2{font:700 13px/1 "Barlow Condensed",sans-serif;letter-spacing:.14em;text-transform:uppercase;color:var(--muted);margin:0}
 h2 small{font:400 12px "IBM Plex Mono",monospace;letter-spacing:0;text-transform:none}
-.chips{display:flex;flex-wrap:wrap;gap:6px}
+.chips{display:flex;flex-wrap:wrap;gap:3px 6px}
 .chips button{background:transparent;color:var(--ink);border:1px solid var(--line);font:500 12px/1 "IBM Plex Mono",monospace;letter-spacing:0;text-transform:none;padding:6px 8px}
 .chips button b{font-weight:600;color:var(--green);margin-left:5px}
 .chips button.on{background:var(--ink);color:var(--bg);border-color:var(--ink)}
 .chips button.on b{color:var(--bg)}
-.chips button.idle{color:var(--muted)}
+.chips button.idle:not(.on){color:var(--muted)}
 /* the signal list: one row per keyed signal, its text growing at the right */
 .sigs{display:grid;gap:0;max-height:640px;overflow:auto;border-top:1px solid var(--line)}
-.sig{display:grid;grid-template-columns:14px 10ch 5ch 5ch minmax(0,1fr);align-items:center;gap:10px;padding:5px 4px;border-bottom:1px solid var(--line);cursor:pointer;font:500 13px/1.35 "IBM Plex Mono",monospace}
+.sig{display:grid;grid-template-columns:14px 10ch 5ch 5ch minmax(0,1fr);align-items:center;gap:5px 10px;padding:3px 4px;border-bottom:1px solid var(--line);cursor:pointer;font:500 13px/1.35 "IBM Plex Mono",monospace}
 .sig:hover{background:var(--bg)}
 .sig.sel{background:var(--bg);box-shadow:inset 3px 0 0 var(--magenta)}
 .sig .k{width:9px;height:9px;border-radius:50%;background:var(--line)}
@@ -93,24 +89,24 @@ h2 small{font:400 12px "IBM Plex Mono",monospace;letter-spacing:0;text-transform
 .sig .x span{direction:ltr;unicode-bidi:bidi-override}
 .sig.stale{opacity:.55}
 .call{color:var(--magenta);font-weight:600}
-.colhead{display:grid;grid-template-columns:14px 10ch 5ch 5ch minmax(0,1fr);gap:10px;padding:0 4px;font:600 11px "Barlow Condensed",sans-serif;letter-spacing:.1em;text-transform:uppercase;color:var(--muted)}
+.colhead{display:grid;grid-template-columns:14px 10ch 5ch 5ch minmax(0,1fr);gap:5px 10px;padding:0 4px;font:600 11px "Barlow Condensed",sans-serif;letter-spacing:.1em;text-transform:uppercase;color:var(--muted)}
 .colhead span:nth-child(3),.colhead span:nth-child(4){text-align:right}
-.empty{color:var(--muted);font-size:14px;padding:12px 4px}
-.player{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;font:500 13px "IBM Plex Mono",monospace}
+.empty{color:var(--muted);font-size:14px;padding:6px 4px}
+.player{display:flex;flex-wrap:wrap;align-items:center;gap:4px 12px;font:500 13px "IBM Plex Mono",monospace}
 .player .now{font:600 20px/1 "IBM Plex Mono",monospace;color:#C9A400}
 :root[data-theme="dark"] .player .now{color:#FFD84A}
 @media (prefers-color-scheme: dark){:root:not([data-theme="light"]) .player .now{color:#FFD84A}}
 .player input[type=range]{width:110px;accent-color:var(--magenta)}
 .player .meta{color:var(--muted)}
 .tbl{width:100%;border-collapse:collapse;font:500 12px "IBM Plex Mono",monospace}
-.tbl th{font:600 11px "Barlow Condensed",sans-serif;letter-spacing:.1em;text-transform:uppercase;color:var(--muted);text-align:left;padding:4px 6px;border-bottom:1px solid var(--line)}
-.tbl td{padding:4px 6px;border-bottom:1px solid var(--line)}
+.tbl th{font:600 11px "Barlow Condensed",sans-serif;letter-spacing:.1em;text-transform:uppercase;color:var(--muted);text-align:left;padding:2px 6px;border-bottom:1px solid var(--line)}
+.tbl td{padding:2px 6px;border-bottom:1px solid var(--line)}
 .tbl tbody tr{cursor:pointer} .tbl tbody tr:hover td{background:var(--bg)}
 .tbl td.c{color:var(--magenta);font-weight:600}
 .tbl td.m{color:var(--muted)}
 .scroll{max-height:380px;overflow:auto}
 .log{list-style:none;margin:0;padding:0;max-height:420px;overflow:auto;font:400 12.5px/1.45 "IBM Plex Mono",monospace}
-.log li{border-top:1px solid var(--line);padding:5px 2px;cursor:pointer;overflow-wrap:anywhere}
+.log li{border-top:1px solid var(--line);padding:3px 2px;cursor:pointer;overflow-wrap:anywhere}
 .log li:hover{background:var(--bg)}
 .log .h{color:var(--muted);margin-right:8px}
 .caveat{color:var(--muted);font-size:13.5px;max-width:110ch;margin:0}
@@ -123,28 +119,34 @@ h2 small{font:400 12px "IBM Plex Mono",monospace;letter-spacing:0;text-transform
     <div class="eyebrow"><a href="/" target="_top">sdrapp</a> · CW · every HF band at once · RX888</div>
     <div class="titlerow"><h1>CW Skimmer</h1>
       <nav class="seg modes" aria-label="Mode"><a href="ft8.html?proto=ft8" data-mode="ft8">FT8</a><a href="ft8.html?proto=ft4" data-mode="ft4">FT4</a><a href="wspr.html" data-mode="wspr">WSPR</a><a href="cw.html" data-mode="cw" class="on" aria-current="page">CW</a></nav></div>
-    <p class="sub">Every Morse signal in the busy bottom 24 kHz of each band, decoded at once: each line is one station, with its speed and its text as it sends. Calls heard after CQ, DE or TEST become spots, placed on the map by their prefix. Click a station or a line to listen.</p>
+    <p class="sub">Morse in the busy bottom 24 kHz of each band, one line per station. Calls after CQ, DE or TEST become spots on the map. Click a station to listen.</p>
     <div class="facts">
-      <span><b>SKIMMER</b><em id="fMon" class="live off" style="font-style:normal"><i></i>–</em></span>
       <span><b>ON THE AIR</b><em id="fNow" style="font-style:normal">–</em></span>
       <span><b>SPOTS (1 H)</b><em id="fSpots" style="font-style:normal">–</em></span>
       <span><b>STATIONS</b><em id="fSt" style="font-style:normal">–</em></span>
-      <span><button id="monBtn" type="button">…</button></span>
-      <span id="focusBox"></span>
+      <span style="display:none"><button id="monBtn" type="button">Start CW skimmer</button></span>
     </div>
   </header>
   <p class="notice" id="notice" style="display:none"></p>
 
   <div class="main">
+    <div style="display:grid;grid-template-columns:minmax(0,1fr);gap:9px 18px;min-width:0">
     <section class="panel wmap" aria-label="Map of stations spotted">
-      <div class="ctl"><label>Window <select id="win"><option value="900">15 min</option><option value="3600" selected>1 hour</option>
-        <option value="10800">3 hours</option><option value="43200">12 hours</option><option value="86400">24 hours</option></select></label>
-        <span id="mapNote" style="text-transform:none;letter-spacing:0;font:400 12px 'IBM Plex Mono',monospace"></span></div>
       <div style="position:relative"><svg id="map" role="img" aria-label="World map of CW stations spotted"></svg>
         <span class="zoomhint">scroll to zoom · drag to pan · double-click to reset</span></div>
       <div class="wlegend" id="legend"></div>
     </section>
-    <div style="display:grid;gap:18px;min-width:0">
+    <section class="panel" aria-label="Signals being decoded">
+      <h2>On the air <small id="bandRange"></small></h2>
+      <div style="display:flex;flex-wrap:wrap;align-items:center;gap:4px 14px"><div class="chips" id="bands" role="group" aria-label="Band"></div>
+        <div class="ctl" style="padding:0;margin-left:auto"><span id="mapNote" style="text-transform:none;letter-spacing:0;font:400 12px 'IBM Plex Mono',monospace"></span>
+        <label title="How far back the map and the farthest stations go">Window <select id="win"><option value="900">15 min</option><option value="3600" selected>1 hour</option>
+        <option value="10800">3 hours</option><option value="43200">12 hours</option><option value="86400">24 hours</option></select></label></div></div>
+      <div class="colhead"><span></span><span>kHz</span><span>WPM</span><span>SNR</span><span>Text (newest at the right)</span></div>
+      <div class="sigs" id="sigs"></div>
+    </section>
+    </div>
+    <div style="display:grid;gap:9px 18px;min-width:0">
       <section class="panel" aria-label="Selected station">
         <h2>Selected station</h2>
         <div class="dhead"><span class="dcall" id="dCall">–</span><span class="dwhere" id="dWhere"></span></div>
@@ -156,7 +158,7 @@ h2 small{font:400 12px "IBM Plex Mono",monospace;letter-spacing:0;text-transform
           <button id="stop" type="button" disabled>Stop</button>
           <label class="meta">Vol <input id="vol" type="range" min="0" max="2" step="0.05" value="1"></label>
         </div>
-        <h2 style="margin-top:6px">Farthest stations</h2>
+        <h2 style="margin-top:3px">Farthest stations</h2>
         <ul class="list" id="farList"></ul>
       </section>
       <section class="panel" aria-label="Spots">
@@ -164,23 +166,14 @@ h2 small{font:400 12px "IBM Plex Mono",monospace;letter-spacing:0;text-transform
         <div class="scroll"><table class="tbl"><thead><tr><th>UTC · PT</th><th>Band</th><th>kHz</th><th>Call</th><th>Where</th><th>WPM</th><th>SNR</th></tr></thead>
           <tbody id="spots"></tbody></table></div>
       </section>
-    </div>
-  </div>
-
-  <div class="main">
-    <section class="panel" aria-label="Signals being decoded">
-      <h2>On the air <small id="bandRange"></small></h2>
-      <div class="chips" id="bands" role="group" aria-label="Band"></div>
-      <div class="colhead"><span></span><span>kHz</span><span>WPM</span><span>SNR</span><span>Text (newest at the right)</span></div>
-      <div class="sigs" id="sigs"></div>
-    </section>
     <section class="panel" aria-label="Finished transmissions">
       <h2>Log <small>(finished transmissions)</small></h2>
       <ul class="log" id="log"></ul>
     </section>
+    </div>
   </div>
 
-  <p class="caveat">Each band is one 48 kHz-wide USB channel covering 160 m 1.817–1.841, 80 m 3.515–3.539, 40 m 7.010–7.034, 30 m 10.103–10.127, 20 m 14.010–14.034, 17 m 18.070–18.094, 15 m 21.010–21.034, 12 m 24.890–24.914, 10 m 28.010–28.034 and 6 m 50.080–50.104 MHz (6 m with the 0–64 MHz coverage). Stations are placed by call prefix (country, or US / Canadian / Australian call area), so a dot is good to a few hundred km at best and is drawn hollow, like FT8 stations that never sent a grid; a call moved elsewhere (W6ABC now in Texas) lands in its old area. Lines join home to stations spotted in the last 10 minutes; rings mark stations on the air now. Signals closer than about 100 Hz blur into one. The decoder learns each sender's speed from its dots and dashes, so the first few characters can be wrong; machine-sent CW decodes best. The skimmer runs on the RX888 all the time, whatever the B210 does. SNR is the key-down level over the noise in a 47 Hz bin.</p>
+  <p class="caveat">Covers 24 kHz from 1.817, 3.515, 7.010, 10.103, 14.010, 18.070, 21.010, 24.890, 28.010 and 50.080 MHz. Stations are placed by call prefix, so within a few hundred km at best. Lines join home to spots from the last 10 minutes; rings mark stations on the air. The first few characters can be wrong while the decoder learns a sender's speed, and signals within about 100 Hz blur together.</p>
 </div>
 <script src="https://cdn.jsdelivr.net/npm/d3@7.9.0/dist/d3.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/topojson-client@3.1.0/dist/topojson-client.min.js"></script>
@@ -188,10 +181,10 @@ h2 small{font:400 12px "IBM Plex Mono",monospace;letter-spacing:0;text-transform
 <script src="worldmap.js?v=2"></script>
 <script src="audiofocus.js?v=3"></script>
 <script src="time.js?v=1"></script>
-<script src="statsreset.js?v=3" data-page="cw"></script>
-<script src="cw.js?v=12"></script>
-<script src="focus.js?v=3" data-focus="hf" data-what="the RX888, so CW, FT8, FT4 and WSPR run all the time"></script>
-<script src="spectheme.js?v=3"></script>
-<script src="minispec.js?v=15"></script>
+<script src="statsreset.js?v=4" data-page="cw"></script>
+<script src="cw.js?v=17"></script>
+<script src="focus.js?v=5" data-focus="hf"></script>
+<script src="spectheme.js?v=5"></script>
+<script src="minispec.js?v=23"></script>
 </body>
 </html>

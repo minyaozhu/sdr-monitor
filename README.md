@@ -81,8 +81,8 @@ How it fits together:
 - The TV tab's strip (`web/tvband.js`) shows channels 2-36. The 7 or 8 in the tuner's view are live; the others are dimmed,
   with the last picture taken of them and its age. Click one to watch it. A station's name shows once it has been watched.
 - Recordings, transcripts, settings and logs are in `data/hf/` and `data/vhf/` (not in git). Session lists show both.
-- The B210 has one tuner. Tuning it by hand on Explore, FM, TV and the surveys pause its voice session; the button
-  on that tab, or "Resume rotation", starts it again.
+- The B210 has one tuner, and the tab you last clicked in owns it: Listen, the spectrum, a station.
+  Other tabs keep whatever it still covers, about 51 MHz at a time; airband, APRS, VHF-high and marine all fit together.
 
 It all listens on this Mac only.
 

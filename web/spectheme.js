@@ -14,14 +14,14 @@
     return out;
   }
   const THEMES = {
-    dark: {                                   // a soft charcoal slate rather than black
-      name: 'dark', bg: '#1f2630', bgRGB: [31, 38, 48], bar: '#29323d', border: '#3b4652', text: '#d3dbe3', strong: '#eef2f6',
-      muted: '#9aa7b4', live: '#5fd39a', grid: '#313b47', gridText: '#8995a2', trace: '#6cc4ff', old: '#6b7683',
+    dark: {                                   // deep navy: noise sinks into it, warm signals stand out
+      name: 'dark', bg: '#0b1530', bgRGB: [11, 21, 48], bar: '#14213f', border: '#2a3a5e', text: '#d3dbe3', strong: '#eef2f6',
+      muted: '#9aa7b4', live: '#5fd39a', grid: '#1d2b4d', gridText: '#8995a2', trace: '#6cc4ff', old: '#6b7683',
       ink: ['#5b8cff', '#38d6f0', '#b3ea4f', '#fbd34a', '#f87171'],
-      legendBg: 'rgba(31,38,48,0.88)', legend: '#ffd84a', legendGlow: 'rgba(255,216,74,0.45)',
+      legendBg: 'rgba(11,21,48,0.88)', legend: '#ffd84a', legendGlow: 'rgba(255,216,74,0.45)',
       mark: '#e98fc0', play: '#5fd39a', playFill: 'rgba(95,211,154,0.22)', scanFill: 'rgba(255,184,76,0.16)', scan: '#ffb84c',
       window: 'rgba(108,201,154,0.08)',
-      lut: lut([[31, 38, 48], [44, 52, 98], [92, 48, 128], [160, 56, 118], [214, 82, 76], [245, 133, 34], [250, 197, 52], [252, 250, 170]]),
+      lut: lut([[11, 21, 48], [28, 56, 128], [88, 50, 150], [160, 56, 118], [214, 82, 76], [245, 133, 34], [250, 197, 52], [252, 250, 170]]),
     },
     light: {
       name: 'light', bg: '#ffffff', bgRGB: [255, 255, 255], bar: '#f2f4ee', border: '#cbd3d8', text: '#1d2833', strong: '#1d2833',
@@ -63,6 +63,39 @@
     subs.push(draw); draw();
     return b;
   }
-  window.specTheme = {t: () => THEMES[cur], set, onChange: (f) => subs.push(f), button};
+  // Afterglow for a spectrum line, as on a phosphor screen: the last frames stay behind the line and fade out.
+  // push(key, levels) keeps a live frame (one level per column, NaN: none); a new key (another range or width) starts
+  // over. draw(g, key, X, Y, width) paints them, column -> x and level -> y, so they follow a changing scale.
+  const GLOW_MS = 2400, GLOW_EVERY = 70;
+  function trail() {
+    let key = null, past = [];                // newest first: {t, v}
+    return {
+      push(k, levels) {
+        const now = performance.now();
+        if (k !== key) { key = k; past = []; }
+        if (past.length && now - past[0].t < GLOW_EVERY) return;
+        past.unshift({t: now, v: Float32Array.from(levels)});
+      },
+      draw(g, k, X, Y, width) {
+        const now = performance.now();
+        past = k === key ? past.filter((p) => now - p.t < GLOW_MS) : [];
+        g.save();
+        g.strokeStyle = THEMES[cur].trace; g.lineWidth = width; g.setLineDash([]);
+        for (let j = past.length - 1; j >= 0; j--) {
+          const {t, v} = past[j];
+          g.globalAlpha = 0.5 * (1 - (now - t) / GLOW_MS) ** 1.5;
+          g.beginPath();
+          let pen = false;
+          for (let i = 0; i < v.length; i++) {
+            if (!isFinite(v[i])) { pen = false; continue; }
+            if (pen) g.lineTo(X(i), Y(v[i])); else { g.moveTo(X(i), Y(v[i])); pen = true; }
+          }
+          g.stroke();
+        }
+        g.restore();
+      },
+    };
+  }
+  window.specTheme = {t: () => THEMES[cur], set, onChange: (f) => subs.push(f), button, trail};
   apply();
 })();

@@ -19,16 +19,24 @@
   if (!header) return;
   const css = document.createElement('style');
   css.textContent = `
-    header.mini{display:flex!important;gap:16px 24px;align-items:flex-start}
-    header.mini>.mini-left{display:grid;gap:6px;flex:1 1 auto;min-width:0}
+    header.mini{display:flex!important;gap:8px 24px;align-items:flex-start}
+    header.mini>.mini-left{display:grid;gap:3px 6px;flex:1 1 auto;min-width:0}
     .minispec{flex:0 0 708px;border:1px solid var(--spec-border);border-radius:6px;background:var(--spec-bg);overflow:hidden;
       color:var(--spec-text);font:11px ui-monospace,Menlo,monospace}
     .minispec .ms-bar{display:flex;gap:8px;align-items:center;padding:5px 8px;background:var(--spec-bar);border-bottom:1px solid var(--spec-border)}
+    .minispec .ms-bar button{white-space:nowrap;flex:none}
     .minispec .ms-bar b{font:600 12px -apple-system,system-ui,sans-serif;color:var(--spec-strong);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
     .minispec .ms-st{margin-left:auto;white-space:nowrap;color:var(--spec-muted)}
     .minispec .ms-st.live{color:var(--spec-live)}
     .minispec canvas{display:block;width:100%}
-    .minispec .ms-spec{height:120px} .minispec .ms-wf{height:105px}
+    .minispec .ms-view{position:relative}
+    .minispec .ms-view.away canvas{opacity:.35}
+    .minispec .ms-away{position:absolute;inset:0;display:none;align-items:center;justify-content:center;text-align:center;padding:0 12px;
+      border:0;background:transparent;color:var(--spec-strong);font:600 14px/1.4 -apple-system,system-ui,sans-serif;letter-spacing:0;text-transform:none}
+    .minispec .ms-view.away .ms-away{display:flex}
+    .minispec .ms-away.go{cursor:pointer} .minispec .ms-away.go:hover span{text-decoration:underline}
+    .minispec .ms-away span{background:var(--spec-bar);border:1px solid var(--spec-border);border-radius:4px;padding:7px 12px}
+    .minispec .ms-spec{height:99px} .minispec .ms-wf{height:87px}
     @media (max-width:1272px){header.mini{flex-direction:column}.minispec{flex:none;width:100%}}`;
   document.head.appendChild(css);
   const left = document.createElement('div');
@@ -36,7 +44,7 @@
   while (header.firstChild) left.appendChild(header.firstChild);
   const box = document.createElement('div');
   box.className = 'minispec';
-  box.innerHTML = '<div class="ms-bar"><b class="ms-label">Spectrum</b><span class="ms-st">connecting…</span></div><canvas class="ms-spec"></canvas><canvas class="ms-wf"></canvas>';
+  box.innerHTML = '<div class="ms-bar"><b class="ms-label">Spectrum</b><span class="ms-st">connecting…</span></div><div class="ms-view"><canvas class="ms-spec"></canvas><canvas class="ms-wf"></canvas><button type="button" class="ms-away"><span></span></button></div>';
   header.classList.add('mini');
   header.append(left, box);
   const zoomBtn = document.createElement('button');
@@ -47,10 +55,12 @@
   zoomBtn.addEventListener('click', () => { M.zoomed = !M.zoomed; lastAsked = undefined; ask(); });
   box.querySelector('.ms-bar').append(zoomBtn, specTheme.button());
   const spec = box.querySelector('.ms-spec'), wf = box.querySelector('.ms-wf');
+  const view = box.querySelector('.ms-view'), awayEl = box.querySelector('.ms-away');
   const sctx = spec.getContext('2d'), wctx = wf.getContext('2d');
   const T = () => specTheme.t();
   const M = {want: null, auto: true, info: null, feed: null, cols: null, colT: null, frame: null,
              levels: {floor: -130, ceil: -60}, lastRow: 0, ws: null, sentKey: ''};
+  const glow = specTheme.trail(), glowKey = (r) => `${r.lo},${r.hi},${spec.width}`;
   const fmt = (f) => f >= 1e6 ? (f / 1e6).toFixed(f % 1e6 === 0 ? 0 : 3) + ' MHz' : (f / 1e3).toFixed(1) + ' kHz';
 
   function size() {
@@ -112,7 +122,7 @@
       if (first + n * bin < r.lo || first > r.hi) return;
       overlay(r, {first, bin, n, t, db: new Float32Array(e.data, 28, n)});
       const live = Date.now() / 1000 - t < 3;
-      if (live) { levels(); row(); }
+      if (live) { levels(); row(); glow.push(glowKey(r), M.cols); }
       draw(r);
     };
     ws.onclose = () => { M.ws = null; setTimeout(connect, 2000); };
@@ -188,7 +198,7 @@
     }
     // band segments (the digital modes' decoding windows), labels on two rows so neighbours don't collide
     (r.segs || []).forEach((g, i) => {
-      if (g.hi < r.lo || g.lo > r.hi) return;
+      if (g.hi < r.lo || g.lo > r.hi || Math.min(g.hi, r.hi) - Math.max(g.lo, r.lo) > 0.95 * span) return;    // all of the view: nothing to point out
       const a = X(g.lo), b = X(g.hi), w = Math.max(b - a, 4 * d), x0 = (a + b) / 2 - w / 2;
       sctx.fillStyle = g.on ? t.playFill : t.scanFill; sctx.fillRect(x0, 0, w, H);
       sctx.strokeStyle = g.on ? t.play : t.scan; sctx.lineWidth = d; sctx.strokeRect(x0, 0, w, H);
@@ -218,6 +228,7 @@
       sctx.beginPath(); sctx.moveTo(x, 0); sctx.lineTo(x, H); sctx.stroke(); sctx.setLineDash([]);
       if (m.label) { sctx.fillStyle = m.color || t.mark; sctx.fillText(m.label, Math.min(x + 3 * d, W - 60 * d), 26 * d); }
     }
+    glow.draw(sctx, glowKey(r), (x) => x, (v) => H - (v - floor) / (ceil - floor) * H, d);
     sctx.strokeStyle = t.trace; sctx.lineWidth = 1.3 * d; sctx.beginPath();
     let pen = false, newest = 0;
     for (let x = 0; x < W; x++) {
@@ -244,10 +255,53 @@
     box.querySelector('.ms-label').textContent = r.label || `${fmt(r.lo)} – ${fmt(r.hi)}`;
     box.querySelector('.ms-label').title = `${fmt(r.lo)} – ${fmt(r.hi)}`;
     st.className = 'ms-st' + (live ? ' live' : '');
-    const why = !M.info ? 'connecting…' : isHF(r) ? (M.info.band === 'hf' ? 'waiting…' : 'RX888 not on HF') : (M.info.band === 'vhf' ? 'outside the tuner window' : 'B210 not ready');
+    const why = !M.info ? 'connecting…' : isHF(r) ? (M.info.band === 'hf' ? 'waiting…' : 'RX888 not on HF') : (M.info.band === 'vhf' ? '' : 'B210 not ready');
     const age = tnow - newest, ago = age < 5400 ? `${Math.round(age / 60)} min` : age < 172800 ? `${Math.round(age / 3600)} h` : `${Math.round(age / 86400)} days`;
-    st.textContent = live ? '● live' : newest ? `${why} · picture ${ago} old` : why;
+    st.textContent = live ? '● live' : newest ? `${why}${why ? ' · ' : ''}picture ${ago} old` : why;
   }
+
+  // ---- where the B210 is. A click on the tile brings it here (receiverFocus: focus.js, or the page's own). The RX888 hears
+  // all of HF at once, so its pages have nothing to say or to click.
+  const rf = window.receiverFocus, where = {d: null, tuning: 0, said: '', saidT: 0};
+  const onB210 = () => { const r = range(); return !!(rf && r && M.info && M.info.band === 'vhf' && !isHF(r)); };
+  // this page isn't being received: a voice page by what the voice session says, else the tuner is nowhere near the range
+  function isAway() {
+    if (!onB210() || !where.d) return false;
+    if (rf.want) return !(where.d.live || []).includes(rf.want);
+    const r = range(), c = M.info.vhf.center_hz, h = M.info.vhf.span_hz / 2;
+    return !!c && (r.hi < c - h || r.lo > c + h);
+  }
+  function awayText() {
+    const d = where.d, now = Date.now(), c = M.info.vhf.center_hz;
+    if (now - where.saidT < 5000) return [where.said, false];
+    if (d.busy) return [`B210 is busy: ${d.busy}`, false];
+    if (now < where.tuning) return ['Tuning the B210…', false];
+    const tab = d.owner && d.owner !== rf.me ? (d.label || '').replace(/^the | tab$/g, '') : '';
+    return [`B210 is ${tab ? `on ${tab}` : c ? `at ${(c / 1e6).toFixed(1)} MHz` : 'elsewhere'}. Click to tune here.`, true];
+  }
+  function showWhere() {
+    const away = isAway();
+    view.classList.toggle('away', away);
+    view.style.cursor = onB210() ? 'pointer' : ''; view.title = onB210() && !away ? 'Click to keep the B210 on this page' : '';
+    if (!away) { where.tuning = 0; return; }
+    const [text, go] = awayText();
+    if (awayEl.textContent !== text) awayEl.firstChild.textContent = text;
+    awayEl.disabled = !go; awayEl.classList.toggle('go', go);
+  }
+  async function look() {
+    if (!onB210()) { showWhere(); return; }
+    try { const r = await fetch('/api/voice/focus?radio=b210'); if (r.ok) where.d = await r.json(); } catch (e) { /* sdrapp restarting */ }
+    showWhere();
+  }
+  view.addEventListener('click', async () => {
+    if (!onB210() || (isAway() && !awayText()[1])) return;
+    if (isAway()) { where.tuning = Date.now() + 15000; showWhere(); }
+    const no = await rf.claim();
+    if (no) { where.tuning = 0; where.said = no; where.saidT = Date.now(); }
+    look();
+  });
+  window.addEventListener('receiver', look);
+  setInterval(look, 2000);
 
   const mhz = (f) => (f / 1e6).toFixed(4).replace(/0+$/, '').replace(/\.$/, '');
   function same(a, b) { return JSON.stringify(a) === JSON.stringify(b); }
@@ -325,6 +379,6 @@
   window.addEventListener('resize', () => { size(); draw(range()); });
   setInterval(() => { ask(); draw(range()); }, 1000);
   ask();                                                   // the page's script ran first: its range from the start
-  setTimeout(ask, 300);
+  setTimeout(ask, 300); setTimeout(look, 700);
   connect();
 })();

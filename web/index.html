@@ -67,22 +67,20 @@ iframe.on{display:block}
   <h2>Settings</h2>
   <label>Region
     <select id="setRegion"></select>
-    <span class="hint">Regional frequencies: APRS, band plans, broadcast rasters, airband spacing, SSTV, 60 m, TV.</span>
+    <span class="hint">Sets the band plans and channel lists.</span>
   </label>
   <label>Home locator
     <input type="text" id="setQth" spellcheck="false" autocomplete="off" maxlength="6" placeholder="CM87">
-    <span class="hint">Your Maidenhead square (4 or 6 characters): distances, the maps' opening view, the ADS-B area.</span>
+    <span class="hint">Maidenhead square, 4 or 6 characters, for maps and distances.</span>
   </label>
   <div id="setMsg" hidden></div>
   <div class="ctrlfoot"><span style="flex:1"></span><button id="setClose">Close</button></div>
 </div>
 <div id="ctrlPanel" hidden>
   <h2>Controller</h2>
-  <p>Keys, a macro pad or a dial that sends keys control the radio from any tab.
-  Click <b>Assign</b>, then press the dial button (or turn the knob) you want for that action. Plain-letter keys are ignored while you type in a text box.</p>
+  <p>Control the radio from any tab with keys, a macro pad or a dial. Click <b>Assign</b>, then press the key or turn the knob.</p>
   <table><tbody id="ctrlRows"></tbody></table>
-  <div id="ctrlWarn" style="display:none">A plain scroll-wheel binding takes over a mouse wheel's scrolling on every page (not a touchpad's); give it a modifier
-  (e.g. set the dial to send Ctrl + wheel) or use keys instead.</div>
+  <div id="ctrlWarn" style="display:none">This takes over mouse-wheel scrolling on every page; add a modifier (e.g. Ctrl + wheel) or use keys.</div>
   <div class="ctrlfoot">Last input: <span class="kbd" id="ctrlLast" style="padding-right:6px">—</span>
     <span style="flex:1"></span><button id="ctrlReset">Defaults</button><button id="ctrlClear">Clear all</button><button id="ctrlClose">Close</button></div>
 </div>

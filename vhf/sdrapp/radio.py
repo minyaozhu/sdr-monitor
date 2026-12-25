@@ -18,11 +18,13 @@ from ka9q import RadiodControl
 
 from .addr import maddr
 from .config import BAND_MODES, CONFIG, MODES, RUNTIME, VHF_MAX_HZ, VHF_MIN_HZ
-from .vhf import Vhf, tuner_for
+from .ownership import plan_centre
+from .vhf import WINDOW_HZ, Vhf, tuner_for
 
 
 log = logging.getLogger(__name__)
 
+LISTEN_HZ = 0.15e6            # what a channel needs either side of its frequency (broadcast FM's, the widest)
 LIFETIME_FRAMES = 1500        # radiod frames are 20 ms: 30 s without a refresh
 KEEPALIVE_SEC = 10
 STALL_SEC = 5                 # no new output packets for this long: re-create the channel
@@ -121,6 +123,7 @@ class Radio:
         self.vhf_paused = False          # a VHF sweep owns the tuner; VHF channels are parked
         self.held_by: Optional[str] = None   # a feature that needs the tuner where it put it (the TV); others can't move it
         self.on_takeover = None              # async callback: another tab wants the tuner; the holder lets go if it can
+        self.others = lambda: []             # what other tabs are using, as (lo, hi) in Hz, most important first
         self.store_event = lambda kind, **kw: None
         self._agc_checks = set()         # _ensure_agc tasks (kept so they aren't garbage-collected mid-run)
         self._agc_sem = asyncio.Semaphore(4)   # a band switch reopens ~50 channels: check a few at a time, not
@@ -225,7 +228,7 @@ class Radio:
             if not move_tuner:
                 pass                             # e.g. a page re-making its channel after a restart: stay parked
             else:
-                await self.move_tuner(tuner_for(freq_hz))
+                await self._bring_into_window(freq_hz)
         ssrc = secrets.randbelow(0x7FFFFFFF - 1000) + 1000  # stay clear of radiod's static channels
         ch = Channel(ssrc=ssrc, freq_hz=freq_hz, mode=mode, label=label, kind=kind, band=band,
                      sample_rate=rate or MODES[mode][1] or 48000, parked=True, filter_hz=filter_hz,
@@ -242,6 +245,7 @@ class Radio:
                    label: Optional[str] = None, filter_hz=..., stereo: Optional[bool] = None) -> Channel:
         """filter_hz: (low, high) passband in Hz around the carrier, None for the mode's preset, ... to keep."""
         ch = self.channels[ssrc]
+        tuned = freq_hz is not None
         freq_hz = ch.freq_hz if freq_hz is None else freq_hz
         mode = ch.mode if mode is None else mode
         self._check(freq_hz, mode, ch.band)
@@ -256,8 +260,8 @@ class Radio:
             ch.stereo = stereo
         if label is not None:
             ch.label = label
-        if ch.parked and ch.kind == "listen" and ch.band == "vhf" == self.band and not self.vhf_paused:
-            # someone is listening on a channel the tuner's window has left: bring the tuner to it
+        if ch.parked and tuned and ch.kind == "listen" and ch.band == "vhf" == self.band and not self.vhf_paused:
+            # someone tunes a channel the tuner's window has left: bring the tuner to it
             # (move_tuner opens it, with its mode, filter and stereo)
             if self.vhf.in_window(freq_hz):
                 await self._open(ch)                   # already inside: just open it
@@ -301,7 +305,18 @@ class Radio:
         await self.move_tuner(center_hz)
 
     async def _bring_into_window(self, freq_hz: float):
-        await self.move_tuner(tuner_for(freq_hz))
+        await self.aim((freq_hz - LISTEN_HZ, freq_hz + LISTEN_HZ), tuner_for(freq_hz))
+
+    async def aim(self, need: tuple, prefer: Optional[float] = None, others: Optional[list] = None) -> list:
+        """Put need (lo, hi) in the tuner's window with as much as fits of what the other tabs use (ownership.py), moving
+        only if it has to. Returns what else is covered."""
+        now = self.vhf.center_hz if self.band == "vhf" and self.vhf.active else None
+        centre, kept = plan_centre(need, self.others() if others is None else others, WINDOW_HZ, now, prefer or tuner_for(sum(need) / 2))
+        if self.band != "vhf":
+            await self.switch_band("vhf", centre)
+        elif centre != now:
+            await self.move_tuner(centre)
+        return kept
 
     async def _take_over(self, by: Optional[str]):
         """Another tab wants the tuner: the holder (the TV) stops and gives it back if it can, else refuse."""

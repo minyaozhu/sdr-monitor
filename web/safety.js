@@ -66,7 +66,7 @@ function drawLog() {
       <span class="t">${hms(r.t0)}</span>
       <span class="tx">${r.kind === 'digital' ? '<span class="dig">' + digitalNote(r) + '</span>' : r.text ? marked(r.text) : '<span class="ns">no speech recognised</span>'}</span>
       <span class="ch">${esc(chName(r.freq_hz) + dmrName(r))} · ${secs(r)} s</span></li>`).join('')
-    || '<li><span class="t">—</span><span class="tx ns">Nothing yet. The receiver also spends time on the airband, so public-safety calls arrive in bursts.</span></li>';
+    || '<li><span class="t">—</span><span class="tx ns">Nothing yet.</span></li>';
 }
 $('log').addEventListener('click', (e) => {
   const li = e.target.closest('li[data-i]');
@@ -307,19 +307,11 @@ function listenOff() {                    // another page started playing
   audio.on = false; connect(null); stopCalls();
   $('listen').textContent = 'Listen'; $('listen').classList.remove('on');
 }
-// Listen switches the receiver here (focus.js), unless it's already on one of this page's windows
-const SVC_HERE = SVC;
-// (no window list, i.e. no voice session status: keep a hold on a single window rather than override it)
-const winService = (f) => {
-  if (!f || !f.startsWith('window:')) return null;
-  const ws = S.status.windows || [];
-  return ws.length ? (ws.find((w) => w.name === f.slice(7)) || {}).service : SVC_HERE;
-};
+// Listen gives the radio to this tab (focus.js)
 $('listen').addEventListener('click', () => {
   audio.on = !audio.on;
   if (audio.on) { clips.stop(); audioFocus.claim(listenOff); } else audioFocus.release();
-  if (audio.on && window.receiverFocus)        // a band already picked here (Low band, Lower...) counts as here
-    receiverFocus.ensure((f) => f === SVC || winService(f) === SVC || (SVC === 'safety' && f === 'hf'));
+  if (audio.on && window.receiverFocus) receiverFocus.claim();
   if (audio.on) {
     if (!audio.ctx) { audio.ctx = new AudioContext(); audio.gain = audio.ctx.createGain(); audio.gain.connect(audio.ctx.destination); }
     audio.ctx.resume(); audio.gain.gain.value = +$('vol').value;
@@ -474,24 +466,21 @@ async function pollPlaces() {
   try {
     const res = await api(`/api/uhf/places?session=${S.session}`);
     if (res.session === S.session) { P.list = res.places; drawPlaces(); }
-  } catch (e) { $('mapStatus').textContent = 'places: ' + e.message; }
+  } catch (e) { console.warn('places', e); }
 }
 function drawPlaces(pan) {
-  const h = $('incWin').value, byClip = new Map(S.recs.map((r) => [r.clip, r]));
-  const ref = S.live ? Date.now() / 1000 : Math.max(0, ...P.list.map((p) => p.t0));
+  const byClip = new Map(S.recs.map((r) => [r.clip, r]));      // the whole session's
   const pins = new Map();
   for (const p of P.list) {
     const r = byClip.get(p.clip);
-    if (!r || !(h === 'all' || p.t0 >= ref - +h * 3600 || r === S.sel)) continue;
+    if (!r) continue;
     const k = `${p.lat.toFixed(3)},${p.lon.toFixed(3)}`;
     if (!pins.has(k)) pins.set(k, {p, recs: []});
     if (!pins.get(k).recs.includes(r)) pins.get(k).recs.push(r);
   }
   incLayer.clearLayers();
-  let calls = 0;
   for (const {p, recs} of pins.values()) {
     const sel = recs.includes(S.sel), last = recs[recs.length - 1], ll = [p.lat, p.lon];
-    calls += recs.length;
     L.circle(ll, {radius: p.radius_km * 1000, color: '#2E5FA8', weight: 1, opacity: 0.6, fillOpacity: 0.08, interactive: false}).addTo(incLayer);
     L.circleMarker(ll, {radius: sel ? 10 : 7, color: sel ? 'var(--ink)' : '#fff', weight: sel ? 3 : 2, fillColor: '#2E5FA8', fillOpacity: 0.9})
       .bindTooltip(`<b>${esc(p.label)}</b><br>${recs.length} call${recs.length > 1 ? 's' : ''} · last ${hm(last.t0)} on ${mhz(last.freq_hz)}`, {className: 'pin-tip', direction: 'top'})
@@ -500,7 +489,6 @@ function drawPlaces(pan) {
       .setLatLng(ll).setContent(`<b>${hm(last.t0)}</b> ${esc(p.label)}`).addTo(incLayer);
     if (sel && pan) map.setView(ll, Math.max(map.getZoom(), 12));
   }
-  $('mapStatus').textContent = pins.size ? `${pins.size} place${pins.size > 1 ? 's' : ''} · ${calls} call${calls > 1 ? 's' : ''}` : 'no place named in these calls yet';
 }
 function setHTML(node, html) { if (node.dataset.html !== html) { node.innerHTML = html; node.dataset.html = html; } }
 
@@ -547,10 +535,10 @@ $('incTl').addEventListener('click', (e) => {
   select(r, false);
 });
 $('incClose').addEventListener('click', () => { I.sel = null; drawIncidents(); drawIncident(); });
-$('incWin').addEventListener('change', () => { $('incWin').blur(); if (INCIDENTS) drawIncidents(); else drawPlaces(); });
+if (INCIDENTS) $('incWin').addEventListener('change', () => { $('incWin').blur(); drawIncidents(); });
 
 const sumPanel = SVC === 'safety' && $('sumGo') ? summaryPanel({url: '/api/safety/summary', session: () => S.session,
-  hint: 'Reads the transcripts and writes what went on: incidents, places, units, and how each ended.'}) : null;
+  hint: 'Writes up incidents, units and places from the transcripts.'}) : null;
 
 // ------------------------------------------------------------------ data
 async function loadSession(name) {
@@ -560,41 +548,17 @@ async function loadSession(name) {
   await poll(true);
   if (sumPanel) sumPanel.show();
 }
-// ------------------------------------------------------------------ band switch: low band / VHF-high / both
-// UHF: holds the voice session on one window ("window:<name>"), or on both alternating ("uhf").
-const fmtR = (lo, hi) => `${(lo / 1e6).toFixed(1)}–${(hi / 1e6).toFixed(1)} MHz`;
-let winFocus = null;
-async function drawWinSwitch() {
-  if (SVC === 'safety') {                       // two radios, both recording: this only picks what is shown
-    const html = [['rx888', 'Low band', 'RX888 · 39–46 MHz'], ['b210', 'VHF-high', 'B210 · 151–162 MHz']].map(([r, label, sub]) =>
-      `<button type="button" data-radio="${r}" class="${RADIO === r ? 'on' : ''}" aria-pressed="${RADIO === r}">${label}<small>${sub}</small></button>`).join('');
-    if ($('winSeg').dataset.html !== html) { $('winSeg').innerHTML = html; $('winSeg').dataset.html = html; }
-    return;
-  }
-  const wins = (S.status.windows || []).filter((w) => w.service === SVC);
-  if (!wins.length) { $('winSeg').innerHTML = ''; return; }
-  try { winFocus = (await api('/api/voice/focus')).focus; } catch (e) { /* sdrapp restarting */ }
-  const label = (w) => SVC === 'safety' ? (w.band === 'hf' ? 'Low band' : 'VHF-high') : (wins.length === 1 ? 'Whole band' : w === wins[0] ? 'Lower' : 'Upper');
-  const opts = [...wins.map((w) => ({focus: `window:${w.name}`, label: label(w),
-                                     sub: fmtR(w.lo, w.hi), also: SVC === 'safety' && w.band === 'hf' ? 'hf' : null})),
-                ...(wins.length > 1 ? [{focus: SVC, label: 'Both', sub: 'alternate, 5 min each'}] : [])];
-  const html = opts.map((o) => `<button type="button" data-focus="${o.focus}" class="${winFocus === o.focus || (o.also && winFocus === o.also) ? 'on' : ''}"
-      aria-pressed="${winFocus === o.focus}">${o.label}<small>${o.sub}</small></button>`).join('');
-  if ($('winSeg').dataset.html !== html) { $('winSeg').innerHTML = html; $('winSeg').dataset.html = html; }
-  const held = opts.some((o) => winFocus === o.focus || (o.also && winFocus === o.also));
-  $('winNote').textContent = held ? '' : winFocus ? 'the receiver is held elsewhere; pick a band to bring it here' : 'the receiver is rotating through every page';
+// ------------------------------------------------------------------ Public safety's band switch: low band / VHF-high
+// Two radios, both recording: this only picks what is shown. (UHF is one window.)
+if (SVC === 'safety') {
+  $('winSeg').innerHTML = [['rx888', 'Low band', 'RX888 · 39–46 MHz'], ['b210', 'VHF-high', 'B210 · 151–162 MHz']].map(([r, label, sub]) =>
+    `<button type="button" data-radio="${r}" class="${RADIO === r ? 'on' : ''}" aria-pressed="${RADIO === r}">${label}<small>${sub}</small></button>`).join('');
+  $('winSeg').addEventListener('click', (e) => {
+    const r = e.target.closest('button[data-radio]'); if (!r) return;
+    try { localStorage.setItem('safety.radio', r.dataset.radio); } catch (err) { /* private window */ }
+    location.reload();
+  });
 }
-$('winSeg').addEventListener('click', async (e) => {
-  const r = e.target.closest('button[data-radio]');
-  if (r) { try { localStorage.setItem('safety.radio', r.dataset.radio); } catch (err) { /* private window */ } location.reload(); return; }
-  const b = e.target.closest('button[data-focus]'); if (!b) return;
-  for (const x of $('winSeg').querySelectorAll('button')) x.disabled = true;
-  try {
-    const r = await fetch('/api/voice/focus', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({focus: b.dataset.focus})});
-    if (!r.ok) throw new Error((await r.json().catch(() => ({}))).detail || r.statusText);
-  } catch (err) { $('winNote').textContent = 'could not switch: ' + err.message; }
-  $('winSeg').dataset.html = ''; await drawWinSwitch();
-});
 
 async function poll(full) {
   try {
@@ -603,14 +567,6 @@ async function poll(full) {
     if (SVC === 'safety' && RADIO === 'rx888' && S.status.windows) S.status.windows = S.status.windows.filter((w) => w.band === 'hf');
     // the voice session restarted: its new session is the live one (unless an old one was picked to read)
     if (!S.live && !S.picked && (await api(`/api/${SVC}`)).session !== S.session) return loadSession();
-    drawWinSwitch();
-    $('fLive').className = 'live' + (S.live ? '' : ' off');
-    $('fLive').lastChild.textContent = S.live ? 'live' : 'recorded';
-    const st = S.status, left = st.next_switch ? Math.max(0, st.next_switch - Date.now() / 1000) : null;
-    const clock = left != null ? `${Math.floor(left / 60)}:${String(Math.floor(left % 60)).padStart(2, '0')}` : '';
-    $('fWin').innerHTML = !S.live ? '–' : st.listening
-      ? `${esc(st.window)} ${mhz(st.lo)}–${mhz(st.hi)} MHz${clock ? ' · next switch in ' + clock : ''}`
-      : `<span class="away">away on ${esc(st.window)} (${esc(st.window_service)})${clock ? ' · next switch in ' + clock : ''}</span>`;
     const add = await api(`/api/${SVC}/transmissions?session=${S.session}&after=${S.after}`);
     if (add.length || full) {
       S.raw = [...S.raw, ...add.filter((r) => r.i > S.after)].sort((a, b) => a.t0 - b.t0);      // a long call arrives after shorter ones that began later

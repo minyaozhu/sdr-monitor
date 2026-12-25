@@ -60,7 +60,7 @@ function bandFall(o) {
     if (cv.width !== W * dpr || cv.height !== H * dpr) { cv.width = W * dpr; cv.height = H * dpr; }
     const c = cv.getContext('2d'); c.setTransform(dpr, 0, 0, dpr, 0, 0);
     const th = window.specTheme ? specTheme.t() : null, SLOT = o.slot();
-    c.fillStyle = th ? th.bg : '#1f2630'; c.fillRect(0, 0, W, H);
+    c.fillStyle = th ? th.bg : '#0b1530'; c.fillRect(0, 0, W, H);
     const AX = 18, PH = H - AX, now = Date.now() / 1000, pxs = PH / o.keep;            // px per second
     const yOf = (t) => AX + (now - t) * pxs, xOf = (hz) => (hz - o.hzLo) / (o.hzHi - o.hzLo) * W;
     // the rows: one image (one line per row), each line drawn at its row's air time (gaps stay empty)
@@ -90,9 +90,9 @@ function bandFall(o) {
       }
     }
     // axis: audio offset
-    c.fillStyle = th ? th.bar : '#29323d'; c.fillRect(0, 0, W, AX);
+    c.fillStyle = th ? th.bar : '#14213f'; c.fillRect(0, 0, W, AX);
     c.font = '11px "IBM Plex Mono",ui-monospace,monospace'; c.textBaseline = 'middle';
-    c.fillStyle = th ? th.gridText : '#8995a2'; c.strokeStyle = th ? th.grid : '#313b47';
+    c.fillStyle = th ? th.gridText : '#8995a2'; c.strokeStyle = th ? th.grid : '#1d2b4d';
     const [minor, major] = o.tick;
     for (let hz = Math.ceil(o.hzLo / minor) * minor; hz <= o.hzHi; hz += minor) {
       const x = Math.round(xOf(hz)) + 0.5;

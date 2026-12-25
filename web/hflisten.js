@@ -38,13 +38,8 @@
     $('hlBtn').disabled = !bands.length;
   }
 
-  async function ensureHF() {
-    const [h, f] = await Promise.all([api('/api/health'), api('/api/voice/focus')]);
-    if (h.band === 'hf') return;
-    if (f.focus !== 'hf') await send('POST', '/api/voice/focus', {focus: 'hf'});
-    await send('POST', '/api/band', {band: 'hf'});
-    await new Promise((r) => setTimeout(r, 1500));
-  }
+  // The RX888 hears all of HF at once: listening gives it to this tab and takes nothing from the others.
+  const ensureHF = () => window.receiverFocus ? receiverFocus.claim() : null;
   const create = async (freq) => (await send('POST', '/api/channels', {freq_hz: freq, mode: 'usb', band: 'hf', label: LABEL})).ssrc;
 
   async function play(band) {

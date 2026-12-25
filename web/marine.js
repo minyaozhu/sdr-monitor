@@ -196,7 +196,7 @@ function connect(ssrc) {
 function setOn(on) {
   audio.on = on;
   if (on) audioFocus.claim(() => setOn(false)); else audioFocus.release();
-  if (on && window.receiverFocus) receiverFocus.ensure((f) => f === 'marine' || f === 'window:marine');   // Listen implies the receiver
+  if (on && window.receiverFocus) receiverFocus.claim();   // Listen gives the B210 to this tab
   if (on) {
     if (!audio.ctx) { audio.ctx = new AudioContext(); audio.gain = audio.ctx.createGain(); audio.gain.connect(audio.ctx.destination); }
     audio.ctx.resume(); audio.gain.gain.value = +$('vol').value;
@@ -305,12 +305,10 @@ async function poll() {
     // the voice session restarted: its new session is the live one (unless an old one was picked to read)
     if (!S.live && !S.picked && (await api('/api/marine')).session !== S.session) return loadSession();
     const st = S.status, ais = st.ais || {};
-    $('fLive').className = 'live' + (S.live && st.listening ? '' : ' off');
-    $('fLive').lastChild.textContent = !S.live ? 'recorded' : st.listening ? 'listening' : `away on ${st.window}`;
     $('fAis').textContent = ais.running ? `receiving · ${ais.messages} messages` : ais.error ? 'decoder missing' : 'off';
     const notice = !S.live ? 'This session isn\'t running. Start voice_session.py with a marine window (see README).'
-      : !st.listening ? 'The marine window runs only while the receiver is held here: press “Switch receiver here” above. (It\'s left out of the normal rotation, because this antenna hears few ships.)'
-      : ais.running && !ais.messages ? 'Listening, but no AIS heard yet. Ships transmit from sea level and need a clear line of sight to the antenna; an outdoor antenna with a view of the Bay makes the difference.'
+      : !st.listening ? ''
+      : ais.running && !ais.messages ? 'No AIS heard yet. Ships need a clear line of sight to the antenna.'
       : '';
     $('notice').textContent = notice; $('notice').style.display = notice ? '' : 'none';
     const add = await api(`/api/marine/transmissions?session=${S.session}&after=${S.after}`);

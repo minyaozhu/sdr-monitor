@@ -1,56 +1,19 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// "Switch the receiver here": hold the voice session (voice_session.py) on this page's windows, or release.
-// Include with <script src="focus.js" data-focus="air|safety|hf|pause" data-what="..."></script> and an
-// element with id="focusBox" where the button goes.
-// Listening implies the receiver: a page's Listen calls receiverFocus.ensure(isHere), which switches the receiver
-// here unless it already is (isHere(focus), default: focus === data-focus). Never the other way: holding the
-// receiver doesn't start audio, and stopping audio doesn't release the receiver.
+// The radio goes where you last clicked: Listen, or the page's spectrum tile (minispec.js), which also says where the B210 is
+// when it isn't here. Its tuner stays put if it already covers this page, and what other tabs use stays on as far as it
+// fits (sdrapp/ownership.py). Loading a page, reconnecting and stopping the sound never take it.
+// Include with <script src="focus.js" data-focus="air|safety|hf|..."></script>, before minispec.js.
 'use strict';
 (function () {
-  const me = document.currentScript;
-  const want = window.focusWant || me.dataset.focus, what = me.dataset.what || 'this page';
-  const box = document.getElementById('focusBox');
-  if (!box) return;
-  const btn = document.createElement('button');
-  btn.type = 'button';
-  btn.style.cssText = 'font:600 12px/1 system-ui,sans-serif;letter-spacing:.04em;padding:7px 11px;border-radius:4px;cursor:pointer;border:1px solid currentColor;background:transparent;color:inherit';
-  const note = document.createElement('span');
-  note.style.cssText = 'margin-left:8px;font:12px ui-monospace,Menlo,monospace;opacity:.75';
-  box.append(btn, note);
-  let state = {focus: null, label: ''};
-  function render() {
-    const mine = state.focus === want;
-    btn.textContent = mine ? (want === 'pause' ? '■ Voice session paused · Resume' : '● Receiver held here · Release')
-      : (want === 'pause' ? 'Pause voice session (manual tuning)' : 'Switch receiver here');
-    btn.style.background = mine ? '#A3316F' : 'transparent';
-    btn.style.color = mine ? '#fff' : 'inherit';
-    btn.title = mine ? 'Go back to rotating through all windows' : `Hold the receiver on ${what} until released`;
-    note.textContent = mine ? '' : state.focus ? `now held on ${state.label}` : '';
-  }
-  async function refresh() {
-    try { state = await (await fetch('/api/voice/focus')).json(); render(); } catch (e) { /* sdrapp restarting */ }
-  }
-  btn.addEventListener('click', async () => {
-    btn.disabled = true;
+  const want = window.focusWant || document.currentScript.dataset.focus;
+  const page = location.pathname.split('/').pop().replace('.html', ''), me = {uhfvoice: 'uhf', ft4: 'ft8'}[page] || page;
+  // -> '' or why not
+  async function claim() {
     try {
-      const r = await fetch('/api/voice/focus', {method: 'POST', headers: {'Content-Type': 'application/json'},
-                                                  body: JSON.stringify({focus: state.focus === want ? null : want})});
-      state = await r.json();
-    } catch (e) { /* ignore */ }
-    btn.disabled = false;
-    render();
-  });
-  async function ensure(isHere) {
-    const here = isHere || ((f) => f === want);
-    try { state = await (await fetch('/api/voice/focus')).json(); } catch (e) { return; }
-    if (here(state.focus)) { render(); return; }
-    try {
-      const r = await fetch('/api/voice/focus', {method: 'POST', headers: {'Content-Type': 'application/json'},
-                                                  body: JSON.stringify({focus: want})});
-      if (r.ok) state = await r.json();
-    } catch (e) { /* sdrapp restarting: the next refresh shows the state */ }
-    render();
+      const r = await fetch('/api/voice/focus', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({focus: want, owner: me})});
+      if (!r.ok) throw new Error((await r.json().catch(() => ({}))).detail || r.statusText);
+      return '';
+    } catch (e) { return e.message; } finally { window.dispatchEvent(new Event('receiver')); }
   }
-  window.receiverFocus = {ensure, want};
-  refresh(); setInterval(refresh, 3000);
+  window.receiverFocus = {claim, want, me};
 })();

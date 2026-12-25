@@ -11,22 +11,18 @@ const mhz = (f) => (f / 1e6).toFixed(3);
 const VIDEO_TRIGGER = 0.48;
 const looksSstv = (l) => l.sync >= 0.10 && l.video >= VIDEO_TRIGGER && (l.speech == null || l.speech <= 0.25);
 
-const S = {info: null, pics: [], ids: null, health: null, sel: null, listen: null, playing: null};
+const S = {info: null, pics: [], ids: null, sel: null, listen: null, playing: null};
 
 // ------------------------------------------------------------------ frequencies
 function drawRows() {
   const i = S.info;
   $('toggle').textContent = i.running ? 'Stop monitor' : 'Start monitor';
-  $('fMon').className = 'live' + (i.running ? '' : ' off');
-  $('fMon').lastChild.textContent = i.running ? 'running' : 'stopped';
-  const hf = S.health && S.health.band === 'hf';
-  $('fRx').innerHTML = !S.health ? '–' : hf ? 'on HF: listening' : '<span class="away">not on HF: SSTV paused until the RX888 is back</span>';
   $('rows').innerHTML = i.channels.map((c) => {
     const l = c.last && c.last.video != null ? c.last : null;
     const cap = c.state.startsWith('capturing');
     return `<tr class="${cap ? 'cap' : ''}">
       <td>${esc(c.band)}</td><td>${mhz(c.freq_hz)} ${c.mode.toUpperCase()}</td>
-      <td>${c.parked ? '<span class="away">paused (VHF)</span>' : cap ? `<span class="capture">● ${esc(c.state)}</span>` : esc(c.state)}</td>
+      <td>${c.parked ? '<span class="away">paused</span>' : cap ? `<span class="capture">● ${esc(c.state)}</span>` : esc(c.state)}</td>
       <td>${l == null ? '' : `<span class="meter" title="video band ${l.video.toFixed(2)}, speech band ${l.speech == null ? '?' : l.speech.toFixed(2)}, line sync ${l.sync.toFixed(2)}"><b style="width:${Math.min(100, l.video * 100)}%"></b><i style="left:${VIDEO_TRIGGER * 100}%"></i></span>
         ${l.video.toFixed(2)}${looksSstv(l) && l.mode && l.mode !== '?' ? ' · ' + esc(l.mode) : ''}`}</td>
       <td>${c.triggers}</td><td>${c.pictures}</td>
@@ -66,7 +62,7 @@ function startListen(ssrc, f) {
   };
   audio.ws = ws; S.listen = ssrc;
   audioFocus.claim(() => { stopListen(); drawRows(); });
-  if (window.receiverFocus) receiverFocus.ensure((f) => f === 'hf');   // Listen implies the receiver (the RX888)
+  if (window.receiverFocus) receiverFocus.claim();   // Listen gives the RX888 to this tab
   $('now').textContent = `playing ${mhz(f)} MHz`; $('listen').disabled = false; $('listen').textContent = 'Stop listening';
 }
 $('rows').addEventListener('click', (e) => {
@@ -83,8 +79,8 @@ function drawLive() {
   const capturing = (S.info.channels || []).filter((c) => c.state.startsWith('capturing') && !c.live);
   if (!live.length) {
     $('live').innerHTML = `<p class="empty">${capturing.length
-      ? `Capturing on ${capturing.map((c) => esc(c.band)).join(', ')}: waiting for the opening tone burst that names the mode before the picture can be drawn.`
-      : 'Nothing being received right now. When a frequency’s detector passes the mark, its picture appears here and builds up line by line.'}</p>`;
+      ? `Capturing on ${capturing.map((c) => esc(c.band)).join(', ')}: waiting for the opening tones.`
+      : 'Nothing being received right now.'}</p>`;
     return;
   }
   // keep the <img> elements, so the picture doesn't flash on every update
@@ -121,7 +117,7 @@ function drawGallery() {
       <img src="/api/sstv/pictures/${p.id}.png" alt="SSTV picture, ${esc(p.mode)}, ${when(p.t)}" loading="lazy">
       <figcaption><span>${when(p.t)}</span><span>${mhz(p.freq_hz)} · ${esc(p.mode.replace(/_/g, ' '))}${p.complete ? '' : ' · <span class="partial">partial</span>'}</span></figcaption>
     </figure>`).join('')
-    || '<p class="empty">No pictures yet. SSTV is busiest on weekend daytimes, mostly on 14.230 MHz (20 m). Pictures appear here as soon as they are decoded; the monitor listens on the RX888 all the time.</p>';
+    || '<p class="empty">No pictures yet.</p>';
 }
 $('fBand').addEventListener('change', drawGallery);
 $('gal').addEventListener('click', (e) => { const f = e.target.closest('figure[data-id]'); if (f) openPic(S.pics.find((p) => p.id === +f.dataset.id)); });
@@ -147,12 +143,12 @@ $('lbDel').addEventListener('click', async () => {
 // ------------------------------------------------------------------ polling
 async function refresh() {
   try {
-    [S.info, S.health] = await Promise.all([api('/api/sstv'), api('/api/health')]);
+    S.info = await api('/api/sstv');
     drawRows(); drawLive();
     const pics = await api('/api/sstv/pictures?limit=500');
     const ids = pics.map((p) => p.id).join();
     if (ids !== S.ids) { S.ids = ids; S.pics = pics; drawGallery(); }
-  } catch (e) { $('fMon').lastChild.textContent = 'sdrapp not reachable'; }
+  } catch (e) { $('live').innerHTML = '<p class="empty">The monitor isn’t reachable.</p>'; }
 }
 refresh(); setInterval(refresh, 3000);
 

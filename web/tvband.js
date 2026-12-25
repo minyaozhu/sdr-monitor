@@ -11,6 +11,7 @@ window.tvBand = (function () {
     : n <= 13 ? 174e6 + (n - 7) * 6e6 : 470e6 + (n - 14) * 6e6;
   const api = {lowHz, update, pick: null};
   const slots = [], level = {floor: null, ceil: null};
+  const glow = specTheme.trail();
   let ws = null, queued = false, st = {}, busy = false;
   document.getElementById('bandBar').append(specTheme.button());
 
@@ -87,6 +88,7 @@ window.tvBand = (function () {
     const y = (v) => bottom - Math.max(0, Math.min(1, (v - level.floor) / (level.ceil - level.floor))) * (bottom - top);
     c.fillStyle = t.bg; c.fillRect(0, 0, cv.width, H);
     let live = 0;
+    const lit = new Float32Array(cv.width).fill(NaN);               // the live slots' levels, for the afterglow
     for (const s of slots) {
       let oldest = Infinity, any = false;
       for (let x = 0; x < s.w; x++) if (isFinite(s.db[x])) { any = true; oldest = Math.min(oldest, s.t[x]); }
@@ -95,6 +97,7 @@ window.tvBand = (function () {
       c.fillStyle = mine ? t.playFill : t.window;
       if (mine || on) c.fillRect(s.x, 0, s.w, H);
       c.fillStyle = t.grid; c.fillRect(s.x + s.w, 0, Math.max(1, Math.round(d / 2)), H);
+      if (on) lit.set(s.db.subarray(0, Math.max(0, cv.width - s.x)), s.x);
       if (any) {
         c.strokeStyle = c.fillStyle = on ? t.trace : t.old; c.lineWidth = d;
         for (const fill of [true, false]) {
@@ -117,6 +120,8 @@ window.tvBand = (function () {
       if (s.age.textContent !== text) s.age.textContent = text;
       s.b.classList.toggle('live', on);
     }
+    glow.push(String(cv.width), lit);
+    glow.draw(c, String(cv.width), (x) => x + 0.5, y, d);
     status.textContent = live ? `● ${live} of ${slots.length} live` : 'tuner elsewhere';
     status.className = 'ms-st' + (live ? ' live' : '');
   }

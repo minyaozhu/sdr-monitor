@@ -469,12 +469,10 @@ $('acPark').addEventListener('click', async () => {
   };
   b.disabled = true;
   try {
-    if (back) await post('/api/voice/focus', {focus: 'air'});
+    if (back) await post('/api/voice/focus', {focus: 'air', owner: 'airband'});
     else {
       if (audio.on) $('listen').click();             // no voice to listen to meanwhile
-      await post('/api/voice/focus', {focus: 'pause'});
-      await new Promise((r) => setTimeout(r, 1500));  // the voice session lets go of the tuner within a second
-      await post('/api/band', {band: 'vhf', center_hz: 1092e6});
+      await post('/api/voice/focus', {focus: 'pause', owner: 'airband', need: [1089e6, 1091e6]});
     }
     $('acStatus').textContent = back ? 'going back to the airband…' : 'going to 1090 MHz…';
   } catch (e) { $('acStatus').textContent = 'could not switch: ' + e.message; }
@@ -633,18 +631,11 @@ function listenOff() {                    // another page started playing
   audio.on = false; connect(null);
   $('listen').textContent = 'Listen'; $('listen').classList.remove('on');
 }
-// Listen switches the receiver here (focus.js), unless it's already on one of this page's windows
-const SVC_HERE = 'air';
-// (no window list, i.e. no voice session status: keep a hold on a single window rather than override it)
-const winService = (f) => {
-  if (!f || !f.startsWith('window:')) return null;
-  const ws = S.status.windows || [];
-  return ws.length ? (ws.find((w) => w.name === f.slice(7)) || {}).service : SVC_HERE;
-};
+// Listen gives the B210 to this tab (focus.js)
 $('listen').addEventListener('click', () => {
   audio.on = !audio.on;
   if (audio.on) { clips.stop(); audioFocus.claim(listenOff); } else audioFocus.release();
-  if (audio.on && window.receiverFocus) receiverFocus.ensure((f) => f === 'air' || winService(f) === 'air');
+  if (audio.on && window.receiverFocus) receiverFocus.claim();
   if (audio.on) {
     if (!audio.ctx) { audio.ctx = new AudioContext(); audio.gain = audio.ctx.createGain(); audio.gain.connect(audio.ctx.destination); }
     audio.ctx.resume(); audio.gain.gain.value = +$('vol').value;
@@ -704,15 +695,6 @@ async function poll(full) {
     S.status = info.status || {}; S.live = info.live;
     // the voice session restarted: its new session is the live one (unless an old one was picked to read)
     if (!S.live && !S.picked && (await api('/api/airband')).session !== S.session) return loadSession();
-    $('fLive').className = 'live' + (S.live ? '' : ' off');
-    $('fLive').lastChild.textContent = S.live ? 'live' : 'recorded';
-    {
-      const st = S.status, left = st.next_switch ? Math.max(0, st.next_switch - Date.now() / 1000) : null;
-      const clock = left != null ? `${Math.floor(left / 60)}:${String(Math.floor(left % 60)).padStart(2, '0')}` : '';
-      $('fWin').textContent = !S.live ? '–' : st.listening === false
-        ? `away on ${st.window} (${st.window_service})${clock ? ' · next switch in ' + clock : ''}`
-        : `${st.window || ''} ${st.lo ? mhz(st.lo) + '–' + mhz(st.hi) + ' MHz' : ''}${clock ? ' · next switch in ' + clock : ''}`;
-    }
     const add = await api(`/api/airband/transmissions?session=${S.session}&after=${S.after}`);
     if (add.length || full) {
       S.raw = [...S.raw, ...add.filter((r) => r.i > S.after)].sort((a, b) => a.t0 - b.t0);      // a long call arrives after shorter ones that began later
@@ -769,7 +751,7 @@ window.miniSpecRange = () => {
   const on = wins.find((w) => w.name === st.window);
   const fmt = (f) => (f / 1e6).toFixed(1);
   return {lo: AIRBAND[0], hi: AIRBAND[1], marks: r ? r.marks : [],
-          label: `Airband ${fmt(AIRBAND[0])}–${fmt(AIRBAND[1])} MHz · ` + (on ? `on ${on.name}` : 'receiver elsewhere'),
+          label: `Airband ${fmt(AIRBAND[0])}–${fmt(AIRBAND[1])} MHz`,
           segs: wins.map((w) => ({lo: w.lo, hi: w.hi, label: w.name, on: w === on})),
-          zoom: (r && r.zoom) || (on ? {lo: on.lo, hi: on.hi, label: `${on.name} window · ${fmt(on.lo)}–${fmt(on.hi)} MHz`, marks: r ? r.marks : []} : null)};
+          zoom: (r && r.zoom) || (on && on.hi - on.lo < 0.95 * (AIRBAND[1] - AIRBAND[0]) ? {lo: on.lo, hi: on.hi, label: `${on.name} window · ${fmt(on.lo)}–${fmt(on.hi)} MHz`, marks: r ? r.marks : []} : null)};
 };
