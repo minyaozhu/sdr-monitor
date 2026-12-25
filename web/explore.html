@@ -25,27 +25,50 @@ h2{margin:0;font-size:15px}
 [aria-pressed=true]{background:color-mix(in srgb,var(--accent) 22%,var(--bar))!important;color:var(--ink)!important}
 canvas{display:block;width:100%;touch-action:none}
 #mapBox{padding:10px 14px;border-bottom:1px solid var(--line)}
-#map{height:96px;margin-top:8px;border:1px solid var(--spec-border);border-radius:6px;cursor:pointer}
+#oppRow{display:flex;flex-wrap:wrap;gap:2px 14px;margin-top:8px;font-size:12.5px;color:var(--muted)} #oppRow i{display:inline-block;width:14px;height:9px;border-radius:2px;margin-right:5px}
+#mapHit{cursor:pointer;margin-top:4px} #opps{position:relative;height:13px;margin:0 1px 3px;border-radius:3px;overflow:hidden;background:color-mix(in srgb,var(--line) 45%,transparent)}
+#opps i{position:absolute;top:0;bottom:0;min-width:3px;box-shadow:inset 0 0 0 .5px var(--bg)} #opps i.lit{box-shadow:inset 0 0 0 2px var(--ink)}
+i.go{background:#2f9e5b} i.check{background:#e0a020} i.legal{background:repeating-linear-gradient(135deg,#c2416b 0 3px,#e58aa6 3px 5px)} i.no{background:#8b939c}
+#map{height:96px;border:1px solid var(--spec-border);border-radius:6px;cursor:pointer}
+#tip{position:fixed;z-index:9;width:min(440px,calc(100vw - 16px));padding:10px 13px;background:var(--bar);border:1px solid var(--line);border-radius:8px;
+  box-shadow:0 6px 24px rgb(0 0 0/.28);pointer-events:none;font-size:13px;display:grid;gap:7px} #tip[hidden]{display:none}
+#tip .head{display:flex;justify-content:space-between;gap:12px;color:var(--muted)} #tip .top{display:flex;align-items:baseline;justify-content:space-between;gap:12px} #tip h3{margin:0;font-size:14.5px}
+#tip .top span{flex:none;font-weight:600} #tip .top i{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:6px}
+#tip article{display:grid;gap:5px;border-top:1px solid var(--line);padding-top:7px} #tip dl{display:grid;grid-template-columns:max-content 1fr;gap:3px 10px;margin:0} #tip dt{color:var(--muted)} #tip dd{margin:0} #tip ul{margin:0;padding-left:16px}
 #cols{flex:1;min-height:0;display:grid;grid-template-columns:minmax(190px,230px) minmax(0,1fr) minmax(230px,270px)}
 #left,#right{overflow:auto;padding:10px 12px;display:flex;flex-direction:column;gap:8px}
 #left{border-right:1px solid var(--line);padding-bottom:0} #right{border-left:1px solid var(--line);background:var(--bar);gap:14px}
 #mid{padding:10px 12px;display:flex;flex-direction:column;gap:8px;min-width:0;min-height:0}
 #scope{flex:1;min-height:260px;display:flex;flex-direction:column;border:1px solid var(--spec-border);border-radius:6px;overflow:hidden;position:relative;background:var(--spec-bg)}
+#scope.wheel,#mapHit.wheel #map{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent)}
 #spec{height:32%;min-height:110px;flex:none;cursor:crosshair} #fallBox{flex:1;min-height:0;position:relative} #fall{position:absolute;inset:0;height:100%;cursor:crosshair}
 #over{position:absolute;inset:0;display:grid;place-items:center;text-align:center;padding:20px;color:var(--spec-strong);background:color-mix(in srgb,var(--spec-bg) 80%,transparent);pointer-events:none}
 #over[hidden]{display:none}
 #list{overflow:auto;flex:1;display:flex;flex-direction:column;gap:6px;padding-bottom:10px;min-height:120px}
 .sig{display:grid;grid-template-columns:1fr auto;gap:1px 8px;text-align:left;padding:6px 9px;flex:none}
 .sig b{font-variant-numeric:tabular-nums} .sig span{font-size:12.5px;color:var(--muted)} .sig .on{color:var(--good);font-weight:600}
+#found,#oppPane{flex:1;min-height:0;display:flex;flex-direction:column;gap:8px} #found[hidden],#oppPane[hidden]{display:none}
+#panes{display:flex;flex:none} #panes button{flex:1;padding:6px 4px}
+#oppNote{margin:0} #oppNote:empty{display:none}
+#oppList{overflow:auto;flex:1;display:flex;flex-direction:column;gap:6px;padding-bottom:10px;min-height:120px}
+.opp{flex:none;border:1px solid var(--line);border-radius:6px;background:var(--bar);overflow:hidden} .opp.open{border-color:var(--accent)}
+.opp>button{display:grid;gap:2px;width:100%;border:0;border-radius:0;text-align:left;padding:7px 9px} .opp>button:focus-visible{outline-offset:-2px}
+.opp>button span{font-size:12.5px;color:var(--muted)} .opp>button i{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:6px}
+.opp .more{padding:0 9px 9px;font-size:13px;display:grid;gap:8px} .opp .more[hidden]{display:none}
+.opp dl{margin:0;overflow-wrap:anywhere} .opp dt{color:var(--muted);font-size:12.5px} .opp dd{margin:0 0 6px} .opp ul{margin:0;padding-left:16px}
+.opp .show{display:flex;flex-wrap:wrap;gap:5px} .opp .show button{font-size:13px;padding:5px 9px}
+@media (min-width:821px){#cols.opps{grid-template-columns:minmax(220px,290px) minmax(0,1fr) minmax(230px,270px)}}
 #freq{width:100%;font:600 26px/1.2 ui-monospace,"SF Mono",Menlo,monospace;text-align:center;padding:5px 4px}
 .tune{display:grid;grid-template-columns:38px 1fr 38px;gap:6px} .tune button{padding:0;font-size:18px}
 #listen{width:100%;min-height:42px;font-weight:600} #listen.on{background:var(--good);border-color:var(--good);color:var(--bg)}
 #modes{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:5px} #modes button{padding:6px 0;font-weight:600}
 .f{display:grid;grid-template-columns:62px 1fr;align-items:center;gap:8px;color:var(--muted)} .f>*{min-width:0;width:100%}
+.g{display:flex;align-items:center;gap:6px} .g input{flex:1;min-width:0;width:0} .g span{min-width:40px;text-align:right} #gainRow[hidden]{display:none}
+#radio .bad{color:var(--bad);font-weight:600}
 .bar{height:9px;border-radius:5px;border:1px solid var(--line);overflow:hidden;background:var(--bg)} #lvl{height:100%;width:0;background:var(--good);transition:width .3s}
 #note{min-height:19px}
 @media (prefers-reduced-motion:reduce){#lvl{transition:none}}
-@media (max-width:820px){body{height:auto}#cols{grid-template-columns:minmax(0,1fr)}#mid{order:-2}#right{order:-1;border-left:0;border-top:1px solid var(--line)}#left{border-right:0;border-top:1px solid var(--line)}#list{max-height:50vh}#scope{height:60vh;flex:none}}
+@media (max-width:820px){body{height:auto}#cols{grid-template-columns:minmax(0,1fr)}#mid{order:-2}#right{order:-1;border-left:0;border-top:1px solid var(--line)}#left{border-right:0;border-top:1px solid var(--line)}#list,#oppList{max-height:50vh}#scope{height:60vh;flex:none}}
 </style>
 </head>
 <body>
@@ -54,17 +77,29 @@ canvas{display:block;width:100%;touch-action:none}
     <div class="seg" id="ranges" role="group" aria-label="Range"></div>
     <span class="muted" id="mapNote"></span>
     <button class="push" id="resume" hidden></button>
+    <select id="surveyPart" aria-label="What to survey" title="What to survey"><option value="all">Whole range</option><option value="view">Part shown</option><option value="opp">Opened opportunity</option></select>
+    <select id="surveySecs" aria-label="Seconds on each part" title="How long to look at each part: longer catches more occasional traffic"><option value="1">1 s look</option><option value="1.5">1.5 s look</option><option value="3">3 s look</option><option value="6">6 s look</option></select>
     <button id="survey">Survey</button>
   </div>
-  <canvas id="map" role="img" aria-label="The last survey of this range, what is live now, and the part shown below"></canvas>
+  <div id="oppRow"><span>Listening opportunities:</span><span><i class="go"></i>good</span><span><i class="check"></i>worth a check</span><span><i class="legal"></i>private, level only</span><span><i class="no"></i>covered elsewhere, or little to hear</span><span class="push">Click the spectrum, then ← → to move along it</span></div>
+  <div id="mapHit"><div id="opps" aria-hidden="true"></div>
+  <canvas id="map" role="img" aria-label="The last survey of this range, what is live now, and the part shown below"></canvas></div>
 </section>
+<div id="tip" role="tooltip" hidden></div>
 <div id="cols">
-  <section id="left" aria-label="Signals found">
-    <div class="row"><h2>Found</h2><span class="muted push" id="nSig"></span></div>
+  <section id="left" aria-label="Signals found and listening opportunities">
+    <div class="seg" id="panes" role="group" aria-label="List"><button data-pane="found">Found</button><button data-pane="opps">Opportunities</button></div>
+    <div id="found">
+    <span class="muted" id="nSig"></span>
     <select id="band" aria-label="Band"></select>
     <select id="sort" aria-label="Order"><option value="max">Strongest first</option><option value="mhz">By frequency</option></select>
     <div class="row"><button id="prev" style="flex:1">Previous</button><button id="next" style="flex:1">Next</button></div>
     <div id="list"></div>
+    </div>
+    <div id="oppPane" hidden>
+      <p class="muted" id="oppNote"></p>
+      <div id="oppList"></div>
+    </div>
   </section>
   <section id="mid" aria-label="Spectrum and waterfall">
     <div class="row">
@@ -79,7 +114,7 @@ canvas{display:block;width:100%;touch-action:none}
       <div id="fallBox"><canvas id="fall" role="img" aria-label="Waterfall"></canvas></div>
       <div id="over" hidden></div>
     </div>
-    <div class="row muted"><span>Click to tune, drag to pan, scroll to zoom</span><span class="push" id="note" role="status"></span></div>
+    <div class="row muted"><span>Click to tune, drag to pan. After a click or drag here, scroll to zoom, or sideways to pan</span><span class="push" id="note" role="status"></span></div>
   </section>
   <section id="right" aria-label="Receiver">
     <div style="display:grid;gap:6px">
@@ -93,6 +128,7 @@ canvas{display:block;width:100%;touch-action:none}
     <label class="f">Width<select id="bw"></select></label>
     <label class="f">Step<select id="step"></select></label>
     <label class="f">Volume<input type="range" id="vol" min="0" max="1" step="0.01"></label>
+    <label class="f" id="gainRow" title="How much the B210 amplifies what it receives. Lower it if the input is too strong">B210 gain<span class="g"><input type="range" id="gain" min="0" max="76" step="1"><span class="num" id="gainVal"></span></span></label>
     <div style="display:grid;gap:5px"><div class="bar"><div id="lvl"></div></div><span class="muted num" id="lvlText">—</span></div>
     <div class="muted" id="radio"></div>
   </section>
@@ -101,8 +137,8 @@ canvas{display:block;width:100%;touch-action:none}
 <script src="spectheme.js?v=3"></script>
 <script src="/api/region.js"></script>
 <script src="tuning.js?v=1"></script>
-<script src="bands.js?v=1"></script>
+<script src="bands.js?v=5"></script>
 <script src="ndjson.js?v=2"></script>
-<script src="explore.js?v=2"></script>
+<script src="explore.js?v=10"></script>
 </body>
 </html>

@@ -315,7 +315,7 @@ function drawMap() {
 // scrubbed back, planes sit where they were then. A flight named in a transcript ("American 2105") is
 // matched to its ADS-B call sign (AAL2105) and highlighted; its inferred position is dropped.
 const AC = {planes: new Map(), since: 0, show: true, trails: true, fetched: null, error: null, local: null, now: 0};
-// heard by this receiver (voice_session.py's short ADS-B hops to 1090 MHz) recently enough to mark it
+// heard by this receiver (sdrapp/adsb1090.py while the B210 is parked at 1090 MHz, or voice_session.py's hops) recently enough to mark it
 const heardHere = (a) => a.heard_here && AC.now - a.heard_here < Math.max(120, 3 * ((AC.local && AC.local.every) || 30));
 const acLayer = L.layerGroup().addTo(map), trailLayer = L.layerGroup().addTo(map);
 const FEED_CREDIT = 'Aircraft: <a href="https://adsb.fi" target="_blank">adsb.fi</a> open data';
@@ -349,11 +349,12 @@ async function pollAdsb() {
     for (const [hx, e] of AC.planes) if (!here.has(hx)) { e.marker && e.marker.remove(); e.line && e.line.remove(); AC.planes.delete(hx); }
     AC.since = d.now - 30;          // a little overlap: a position can arrive a few seconds late
     drawAircraft();
+    $('acPark').textContent = AC.local && AC.local.live ? 'Back to airband voice' : 'Track aircraft at 1090 MHz';
   } catch (e) { AC.error = e.message; }
   const here = [...AC.planes.values()].filter((e) => heardHere(e.a)).length;
   const loc = AC.local ? ` · ${here} heard here (${hopText(AC.local)})` : '';
   $('acStatus').textContent = !AC.feed
-    ? `${here} aircraft heard here` + (AC.local ? ` (${hopText(AC.local)})` : ' (no ADS-B hops yet: they run during VHF windows)')
+    ? `${here} aircraft heard here` + (AC.local ? ` (${hopText(AC.local)})` : ' (the B210 is not at 1090 MHz)')
     : (AC.error ? `ADS-B: ${AC.error}` : `${AC.planes.size} aircraft · adsb.fi`) + loc;
 }
 
@@ -454,9 +455,31 @@ $('acFeed').addEventListener('change', async () => {
 });
 // the latest hop: "6 s at 1090 MHz every 15 s, channels busy 12%" (the hops adapt to how busy voice is)
 function hopText(l) {
+  if (l.live) return `decoding 1090 MHz, ${l.per_min} messages a minute`;
+  if (l.every == null) return 'stopped: the B210 has left 1090 MHz';
   const busy = l.busy != null ? `, voice busy ${Math.round(100 * l.busy)}%` : '';
   return `${l.secs} s at 1090 MHz every ${l.every} s${busy}`;
 }
+// Parks the B210 at 1090 MHz (2 MHz off, clear of the tuner's own spike), or gives it back to the airband's voice
+$('acPark').addEventListener('click', async () => {
+  const b = $('acPark'), back = AC.local && AC.local.live;
+  const post = async (path, body) => {
+    const r = await fetch(path, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)});
+    if (!r.ok) throw new Error((await r.json().catch(() => ({}))).detail || r.statusText);
+  };
+  b.disabled = true;
+  try {
+    if (back) await post('/api/voice/focus', {focus: 'air'});
+    else {
+      if (audio.on) $('listen').click();             // no voice to listen to meanwhile
+      await post('/api/voice/focus', {focus: 'pause'});
+      await new Promise((r) => setTimeout(r, 1500));  // the voice session lets go of the tuner within a second
+      await post('/api/band', {band: 'vhf', center_hz: 1092e6});
+    }
+    $('acStatus').textContent = back ? 'going back to the airband…' : 'going to 1090 MHz…';
+  } catch (e) { $('acStatus').textContent = 'could not switch: ' + e.message; }
+  setTimeout(() => { b.disabled = false; pollAdsb(); }, 6000);
+});
 map.on('zoomend', () => { AC.planes.forEach((e) => { e.key = ''; }); drawAircraft(); });
 $('acLegend').innerHTML = ALT_BANDS.map(([, c, n]) => `<span><i style="background:${c}"></i>${n}</span>`).join('')
   + `<span><i style="background:none;border:1.5px dashed var(--ink);border-radius:50%"></i>heard by this receiver</span>`;

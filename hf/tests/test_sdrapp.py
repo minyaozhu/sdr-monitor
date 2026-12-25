@@ -1942,6 +1942,25 @@ def test_hf_survey_cells_are_centred_on_the_channels(monkeypatch):
     assert len(r["av"]) == 100 and r["av"][36] == 40.0
 
 
+def test_a_part_surveyed_again_goes_into_the_last_survey():
+    from sdrapp.survey import keep
+    def look(lo, hi, v, made, stopped=False, n=None):
+        cells = round((hi - lo) * 10)
+        mx = [v if n is None or i < n else None for i in range(cells)]
+        return {"made": made, "range_mhz": [lo, hi], "step_hz": 100e3, "stopped": stopped, "av": mx, "mx": mx, "pf": mx}
+    whole = keep(None, look(200, 300, 1, 1))
+    assert whole["parts"] == [] and keep(whole, look(200, 300, 2, 2))["mx"] == [2] * 1000             # a whole one replaces it
+    r = keep(whole, look(250, 258, 9, 2))
+    assert (r["mx"][499], r["mx"][500], r["mx"][579], r["mx"][580]) == (1, 9, 9, 1) and r["pf"][500] == 9
+    assert r["made"] == 1 and r["range_mhz"] == [200, 300] and whole["mx"] == [1] * 1000
+    assert r["parts"] == [{"made": 2, "range_mhz": [250, 258], "seen_mhz": [250, 258]}]
+    assert [p["made"] for p in keep(r, look(240, 260, 5, 3))["parts"]] == [3]                         # the wider one covers it
+    r = keep(whole, look(200, 300, 7, 4, stopped=True, n=480))                                         # stopped early: the rest stays
+    assert r["mx"][479:481] == [7, 1] and r["parts"][0]["seen_mhz"] == [200, 248]
+    assert keep(whole, look(200, 300, 7, 5, stopped=True, n=0)) == whole
+    assert keep(whole, look(290, 310, 3, 6))["range_mhz"] == [290, 310]                               # not a part of it
+
+
 def test_survey_needs_the_voice_session_paused(tmp_path, monkeypatch):
     import json
     from fastapi.testclient import TestClient
@@ -3331,3 +3350,31 @@ def test_the_history_from_before_the_rename_is_kept(tmp_path):
     adopt_old_db(new)                               # never over a newer one
     assert old.exists() and b.execute("select x from t").fetchall() == [(7,)]
     b.close()
+
+
+def test_voice_session_follows_the_focus_without_spectrum(tmp_path, monkeypatch):
+    """Paused with the tuner far off its window, then a radiod restart: no spectrum at all. The page's "airband"
+    button must still bring the receiver back (it was only read after a spectrum frame, so never)."""
+    from types import SimpleNamespace
+    monkeypatch.setattr(vs, "CONFIG", SimpleNamespace(data_dir=tmp_path))
+    (tmp_path / "voice_control.json").write_text('{"focus": "air"}')
+
+    class NoFrames:
+        def get(self, timeout):
+            raise vs.queue.Empty
+    s = vs.Session.__new__(vs.Session)
+    win = lambda name, service: SimpleNamespace(name=name, band="vhf", on_demand=False,
+                                                      profile=SimpleNamespace(service=service))
+    s.windows, s.w = [win("vhfhigh", "safety"), win("airband", "air")], 0
+    s.focus, s.focus_checked, s.frames, s.spec_freq = "pause", 0.0, NoFrames(), (156.5e6, 2)
+    s.minutes, s.outs, s.last_prune, s.keyed_since = 0.02, {}, 0.0, {}
+    s.ais = s.aprs = s.p25 = None
+    s.write_status = lambda now: None
+    moved = []
+
+    def set_window(w):
+        moved.append(w)
+        s.w, s.spec_freq, s.end = w, (127.5e6, 3), 0
+    s.set_window = set_window
+    s.run()
+    assert moved == [1] and s.focus == "air"

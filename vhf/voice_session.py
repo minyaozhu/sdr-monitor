@@ -50,8 +50,9 @@ import numpy as np
 from ka9q import RadiodControl
 
 from sdrapp.addr import maddr
+from sdrapp.adsb1090 import Tracker
 from sdrapp.config import CONFIG, RUNTIME
-from sdrapp.region import REGION, centre as region_centre
+from sdrapp.region import REGION
 from sdrapp.spectrum import LeasedSpectrumStream
 from sdrapp.vhf import LO_OFFSET_HZ, WINDOW_HZ
 from sdrapp.speech import (COMPRESSION_MAX, HALLUCINATIONS, VOICED_MIN, WHISPER, prepare,  # noqa: F401
@@ -158,8 +159,6 @@ NOAA_HZ = list(REGION.weather_hz)   # NOAA weather radio: US only
 ADSB_HZ = 1090e6
 ADSB_TUNE_OFFSET = 1.0e6      # tune 1 MHz above, so 1090 MHz sits away from the tuner's DC spike
 ADSB_PLAN = "off"             # no hops unless --adsb-plan asks: each one takes the tuner off the window
-# reference for decoding positions from one message (anywhere within ~180 NM): the Bay, or the receiver's locator
-ADSB_REF = region_centre(RUNTIME.qth, (37.6, -122.2))
 AIS_CENTRE = 162.000e6        # AIS channel A 161.975, B 162.025: both in a 96 kHz IQ channel here
 AIS_RATE = 96000
 AIS_CATCHER = Path(__file__).resolve().parent / "tools" / "AIS-catcher" / "build" / "AIS-catcher"
@@ -664,7 +663,7 @@ class AprsReceiver:
         self.write(time.time() + 3)
 
 
-class AdsbHopper:
+class AdsbHopper(Tracker):
     """ADS-B from the B210, in hops: during a VHF window the tuner goes to 1090 MHz for a few seconds, a
     2 MS/s IQ channel records it, and the tuner comes back. Decoding (sdrapp.modes + pyModeS) runs on a thread;
     aircraft go to adsb.json in the airband session, which sdrapp merges into /api/adsb.
@@ -673,23 +672,20 @@ class AdsbHopper:
     the longer and more often they are. `points` is [(busy share, hop seconds, interval seconds)], interpolated
     in between and held beyond the ends (DEFAULT_PLAN).
 
-    Positions come from single messages with a reference point (the aircraft's last position, or ADSB_REF),
+    Positions come from single messages with a reference point (the aircraft's last position, or adsb1090.ADSB_REF),
     which suits short hops: the even/odd message pair a global decode needs may not arrive in one hop."""
     FS = 2_000_000
-    KEEP_SEC = 15 * 60
-    TRAIL_SEC = 20 * 60
 
     DEFAULT_PLAN = [(0.0, 5.0, 10.0), (0.15, 3.0, 20.0), (0.30, 2.0, 30.0)]   # silent: 5 s every 10 s; busy: 2 s every 30 s
 
     def __init__(self, out_dir: Path, points=None):
+        super().__init__()                       # the aircraft (sdrapp/adsb1090.py)
         self.out = out_dir
         self.points = sorted(points or self.DEFAULT_PLAN)
         self.secs, self.every = self.points[-1][1], self.points[-1][2]      # the current plan: start as if busy
         self.busy = None
         self.last = time.time()                  # first hop one interval in
-        self.hops = self.messages = 0
-        self.planes = {}                         # icao (lower case) -> state + trail
-        self.lock = threading.Lock()
+        self.hops = 0
         self.work = queue.Queue(maxsize=2)
         self.sock = None
         self.ssrc = int(time.time()) % 1_000_000 + 8_000_000
@@ -769,7 +765,6 @@ class AdsbHopper:
                 log.warning("ADS-B: decoder behind; dropping a hop")
 
     def _decode_loop(self):
-        import pyModeS as pms
         from sdrapp import modes
         while True:
             t_start, raw = self.work.get()
@@ -777,57 +772,14 @@ class AdsbHopper:
             iq = (a[0::2] + 1j * a[1::2]).astype(np.complex64)
             n = 0
             for idx, hx in modes.demodulate(iq):
-                icao = hx[2:8].lower()
-                with self.lock:
-                    p = self.planes.get(icao)
-                ref = (p["lat"], p["lon"]) if p and p.get("lat") is not None and t_start - p["t"] < 600 else ADSB_REF
-                try:
-                    d = pms.decode(hx, reference=ref)
-                except Exception:
-                    continue
-                if not d.get("crc_valid") or d.get("df") not in (17, 18):
-                    continue
-                n += 1
-                self._ingest(d, t_start + idx / self.FS)
+                n += self.feed(hx, t_start + idx / self.FS)
             with self.lock:
                 self.messages += n
             self.write(time.time())
 
-    def _ingest(self, d, t):
-        icao = d["icao"].lower()
-        with self.lock:
-            p = self.planes.setdefault(icao, {"hex": icao, "flight": "", "lat": None, "lon": None, "alt": None, "gs": None,
-                                              "track": None, "rate": None, "t": 0.0, "heard": t, "messages": 0, "trail": []})
-            p["heard"] = max(p["heard"], t)
-            p["messages"] += 1
-            if d.get("callsign"):
-                p["flight"] = d["callsign"].strip("_ ").strip()
-            if d.get("altitude") is not None:
-                p["alt"] = d["altitude"]
-            if d.get("groundspeed") is not None:
-                p["gs"] = round(d["groundspeed"])
-            if d.get("track") is not None:
-                p["track"] = round(d["track"])
-            if d.get("vertical_rate") is not None:
-                p["rate"] = d["vertical_rate"]
-            lat, lon = d.get("latitude"), d.get("longitude")
-            if lat is not None and lon is not None:
-                # a reference too far away decodes into the wrong zone: keep only plausible positions
-                if abs(lat - ADSB_REF[0]) < 4 and abs(lon - ADSB_REF[1]) < 5:
-                    p["lat"], p["lon"], p["t"] = round(lat, 5), round(lon, 5), t
-                    tr = p["trail"]
-                    if not tr or t - tr[-1][0] >= 1:
-                        tr.append([round(t, 1), p["lat"], p["lon"], p["alt"]])
-
     def write(self, now):
-        with self.lock:
-            for k in [k for k, p in self.planes.items() if now - p["heard"] > self.KEEP_SEC]:
-                del self.planes[k]
-            for p in self.planes.values():
-                p["trail"] = [x for x in p["trail"] if now - x[0] <= self.TRAIL_SEC]
-            snap = {"t": now, "hops": self.hops, "every": self.every, "secs": self.secs, "busy": self.busy,
-                    "plan": self.points, "messages": self.messages,
-                    "aircraft": [dict(p) for p in self.planes.values()]}
+        snap = {"t": now, "hops": self.hops, "every": self.every, "secs": self.secs, "busy": self.busy,
+                "plan": self.points, "messages": self.messages, "aircraft": self.aircraft(now)}
         tmp = self.out / "adsb.json.tmp"
         tmp.write_text(json.dumps(snap))
         tmp.replace(self.out / "adsb.json")
@@ -1344,7 +1296,16 @@ class Session:
             try:
                 t, db = self.frames.get(timeout=5)
             except queue.Empty:
-                if time.time() - last_frame > 10:
+                # No spectrum: the tuner may be off this window (manual tuning, then a radiod restart). A page's
+                # "switch the receiver here" has to work now too, or nothing would ever bring the tuner back.
+                now, was = time.time(), self.spec_freq
+                pw = getattr(self, "pending_window", None)
+                if pw and now >= pw[1]:
+                    self.set_window(pw[0])
+                self.read_focus(now)
+                if self.spec_freq != was:
+                    last_frame = now                      # just opened on another window: give it its 10 s
+                elif time.time() - last_frame > 10:
                     log.warning("no spectrum for 10 s (radiod restarted?); reopening")
                     self._open_spectrum(*self.spec_freq)
                     last_frame = time.time()

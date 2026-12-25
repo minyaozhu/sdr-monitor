@@ -52,17 +52,15 @@ Ranges below 64 MHz use the RX888, everything above it the B210, and both work a
 
 | Tab | RX888 | B210 |
 |---|---|---|
-| RX888 + B210 | HF panels | VHF / UHF panels |
-| Explore | 0.1-64 MHz | 64 MHz to 6 GHz |
+| Explore | 0.1-64 MHz | 64 MHz to 6 GHz, in five ranges |
 | Broadcast | AM, shortwave | FM |
 | SSB, HF Weak Signal, SSTV | all | |
-| Survey | 0.1-64 MHz | 64 MHz to 6 GHz, in five ranges |
 | Airband, P25 700 MHz, TV, UHF voice, APRS, Maritime | | all |
 | Public safety | Low band | VHF-high (the BAND buttons pick which is shown) |
 
 How it fits together:
 
-- `web/` is the interface; `web/both/` is the first tab. Its calls go through `sdrmon/server.py`, whose `radio_for` picks the radio's sdrapp.
+- `web/` is the interface; Explore is the first tab. Its calls go through `sdrmon/server.py`, whose `radio_for` picks the radio's sdrapp.
 - `hf/` is the RX888's backend, on port 8093. It keeps the RX888 on HF, and its voice session records
   low-band public safety. The FT8, WSPR, CW and SSTV monitors run beside it.
 - `vhf/` is the same backend for the B210, on port 8092: `vhf/sdrapp/vhf.py` drives its tuner. Only the files
@@ -76,10 +74,14 @@ How it fits together:
 - The Explore tab puts the last survey of a range over a live view of any part of it: pick a signal to tune onto it, zoom from
   everything live to 4 kHz, and listen. Looking around never moves the B210's tuner; tuning outside its window, or surveying, does.
   Its view is one spectrum channel of its own (`hf/sdrapp/zoom.py`).
+  Its Opportunities list and the bar over the map say what each band could give (`web/bands.js`); opening one zooms to its band, and
+  moves the tuner if less than half of what could show is live. It surveys the whole range, the part shown or an opened
+  opportunity's band, 1 to 6 seconds at each step; a part goes into the last survey (`hf/sdrapp/survey.py`). The B210's gain is
+  here too, and the controller's keys and dial tune this tab from any other; from another tab they won't move the B210's window.
 - The TV tab's strip (`web/tvband.js`) shows channels 2-36. The 7 or 8 in the tuner's view are live; the others are dimmed,
   with the last picture taken of them and its age. Click one to watch it. A station's name shows once it has been watched.
 - Recordings, transcripts, settings and logs are in `data/hf/` and `data/vhf/` (not in git). Session lists show both.
-- The B210 has one tuner. Tuning it by hand on the first tab or Explore, FM, TV and the surveys pause its voice session; the button
+- The B210 has one tuner. Tuning it by hand on Explore, FM, TV and the surveys pause its voice session; the button
   on that tab, or "Resume rotation", starts it again.
 
 It all listens on this Mac only.

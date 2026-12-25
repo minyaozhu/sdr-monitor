@@ -3,8 +3,8 @@
 // any of them closely and listen. HF is the RX888, all of it live at once; the rest is the B210, live inside its tuner's
 // window (about 51 MHz). Only tuning and surveying move that window; looking around never does.
 //   /ws/zoom      this page's own view, at any zoom (sdrapp/zoom.py)      /api/zoom/find   a survey find's exact place
-//   /both/...     the channel that is tuned, the same one the RX888 + B210 tab has; tuning the B210 pauses its voice session
-//   /ws/panels    everything live, for the map                            /api/survey/...  as the Survey tab
+//   /both/...     the channel that is tuned, on either radio; moving the B210's tuner pauses its voice session
+//   /ws/panels    everything live, for the map                            /api/survey/...  the last survey, and a new one
 'use strict';
 
 const $ = (id) => document.getElementById(id);
@@ -20,9 +20,10 @@ const api = async (method, path, body) => {
 };
 const wsUrl = (p) => (location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + p;
 
-const MAPS = {hf: RANGES.hf, vhf: RANGES.vhf, uhf: {lo: 200, hi: 1000, name: 'UHF', bands: UHF_BANDS}, lband: RANGES.lband, sband: RANGES.sband, cband: RANGES.cband};
-// Private services: their level is shown, but there is no Listen (18 U.S.C. 2511; as the Survey tab)
-const LEVEL_ONLY = /LTE|Cellular|Paging|phones|mobile$|^Mobile|5G|Wi-Fi|Broadband/;
+const MAPS = {hf: RANGES.hf, vhf: RANGES.vhf, uhf: {lo: 200, hi: 1000, name: 'UHF', bands: UHF_BANDS, opps: UHF_OPPS,
+  note: 'Most voice here is digital, so it needs a decoder. Phones and pagers are private: only their level is shown.'}, lband: RANGES.lband, sband: RANGES.sband, cband: RANGES.cband};
+// Private services: their level is shown, but there is no Listen (18 U.S.C. 2511)
+const LEVEL_ONLY = /LTE|Cellular|Paging|phones|mobile$|^Mobile|5G|Wi-Fi|Broadband|[Mm]edical/;
 const VHF_MODES = ['nfm', 'wfm', 'am'];                    // what vhf/sdrapp/config.py's BAND_MODES takes
 const HF_TOP = 64e6, MIN_SPAN = 4e3, BINS = 2048;
 
@@ -34,6 +35,7 @@ const st = {
   ch: {hf: null, vhf: null}, on: null,       // the tuned channel per radio; on: which radio is tuned ('hf' | 'vhf')
   listening: false, job: 0, surveying: null, focus: undefined,
   D: null,                          // the range's survey: {av, mx, pf, last}
+  opp: null,                        // the opportunity opened in the list
   sigs: [], marked: null,           // marked: the frequency (MHz) of the find that was picked
 };
 const hf = () => st.key === 'hf';
@@ -257,11 +259,124 @@ function drawMap() {
   for (let i = 0; i < n; i++) { const v = levelNow(lo + i * per, lo + (i + 1) * per); if (v == null) { pen = false; continue; } if (pen) g.lineTo(i, Y(v)); else { g.moveTo(i, Y(v)); pen = true; } }
   g.stroke();
   if (st.surveying && st.surveying.win) { const [a, b] = st.surveying.win; g.fillStyle = t.scanFill; g.fillRect(X(a), 0, Math.max(2, X(b) - X(a)), h - B); }
+  if (tipFor || st.opp) for (const [a, b] of oppOn(tipFor || st.opp)) { g.fillStyle = t.legend; g.globalAlpha = 0.22; g.fillRect(X(a * 1e6), 0, Math.max(3, X(b * 1e6) - X(a * 1e6)), h - B); g.globalAlpha = 1; }
   g.font = '12px system-ui,sans-serif'; g.textAlign = 'center'; g.fillStyle = t.gridText;
   const tk = ticks(hi - lo, w / 80); for (let f = Math.ceil(lo / tk) * tk; f <= hi; f += tk) { const x = X(f); if (x > 20 && x < w - 20) g.fillText(+(f / 1e6).toFixed(1), x, h - 4); }
   if (st.view) { const x = X(st.view[0]), x2 = X(st.view[1]); g.strokeStyle = t.legend; g.lineWidth = 2; g.strokeRect(x - (x2 - x < 5 ? 2.5 : 0), 1, Math.max(5, x2 - x), h - B - 1); g.lineWidth = 1; }
   if (!st.D && !hf()) { g.fillStyle = t.text; g.fillText('Not surveyed yet', w / 2, h / 2 - 4); }
 }
+
+// Pointing at the map: what could be heard there, the range's listening opportunities (bands.js)
+let tipFor = null, tipAt = null;                         // the card shown first; the pointer's place on the page
+const oppOn = (o) => o.on || (o.range ? [o.range] : []);
+const oppWidth = (o) => oppOn(o).reduce((w, [a, b]) => w + b - a, 0);
+function oppFound(o) {                                   // what the last survey had there
+  const parts = oppOn(o), s0 = stepMhz(), lo = R().lo;
+  if (!st.D || !parts.some(([a, b]) => st.D.mx.slice(Math.max(0, Math.floor((a - lo) / s0)), Math.ceil((b - lo) / s0)).some((v) => v != null))) return 'Not surveyed yet';
+  const l = st.sigs.filter((s) => parts.some(([a, b]) => s.mhz >= a && s.mhz <= b));
+  if (!l.length) return 'Nothing above the noise';
+  const top = l.reduce((x, s) => (s.max > x.max ? s : x));
+  return `${l.length} signal${l.length === 1 ? '' : 's'}; strongest +${Math.round(top.max)} dB at ${mhz(top.mhz * 1e6)} MHz`;
+}
+const oppCard = (o) => `<article><div class="top"><h3>${esc(o.title)}</h3><span><i class="${o.verdict}"></i>${esc(o.label)}</span></div>
+  <div class="muted">${oppFreq(o)}</div>${oppMore(o)}</article>`;
+const oppFreq = (o) => esc(o.freq) + (o.effort ? ' · ' + esc(o.effort) : '');
+const oppMore = (o) => `<dl>
+  <dt>Last survey</dt><dd>${esc(oppFound(o))}</dd>
+  ${o.measured ? `<dt>8 Nov survey</dt><dd><ul>${o.measured.map((m) => `<li>${esc(m)}</li>`).join('')}</ul></dd>` : ''}
+  ${o.shows !== '—' ? `<dt>Could give</dt><dd>${esc(o.shows)}</dd>` : ''}
+  ${o.needs !== '—' ? `<dt>Needs</dt><dd>${esc(o.needs)}</dd>` : ''}
+  <dt>Catch</dt><dd>${esc(o.caveats)}</dd></dl>`;
+function drawOpps() {                                    // the bar over the map: the narrowest on top, as the tooltip picks
+  const r = R(), pc = (v) => (v - r.lo) / (r.hi - r.lo) * 100;
+  $('opps').innerHTML = [...r.opps].sort((a, b) => oppWidth(b) - oppWidth(a)).flatMap((o) => oppOn(o).map(([a, b]) => [Math.max(a, r.lo), Math.min(b, r.hi), o]))
+    .filter(([a, b]) => b > a).map(([a, b, o]) => `<i class="${o.verdict}" data-id="${o.id}" style="left:${pc(a)}%;width:${pc(b) - pc(a)}%"></i>`).join('');
+  litOpp();
+}
+function litOpp() { const o = tipFor || st.opp; for (const i of $('opps').children) i.classList.toggle('lit', !!o && i.dataset.id === o.id); }
+function drawTip() { showTip(); litOpp(); }
+function showTip() {
+  const el = $('tip'), box = $('map').getBoundingClientRect(), was = tipFor;
+  if (!tipAt || !box.width) { el.hidden = true; tipFor = null; if (was) drawMap(); return; }
+  const r = R(), per = (r.hi - r.lo) / box.width, f = r.lo + (tipAt - box.left) * per, near = 3 * per;       // some are a pixel wide
+  const l = r.opps.filter((o) => oppOn(o).some(([a, b]) => f >= a - near && f <= b + near)).sort((a, b) => oppWidth(a) - oppWidth(b));
+  tipFor = l[0] || null;                                 // the most particular one in full, wider ones by name
+  el.innerHTML = `<div class="head"><b>${l.length ? 'Listening opportunities' : 'No listening opportunity listed here'}</b><span class="num">${f.toFixed(hf() ? 2 : 1)} MHz</span></div>
+    <div class="muted">${esc(bandOf(f))}</div>${l.length ? oppCard(l[0]) : ''}
+    ${l.slice(1).map((o) => `<article><div class="top"><span>${esc(o.title)}</span><span><i class="${o.verdict}"></i>${esc(o.label)}</span></div></article>`).join('')}`;
+  el.hidden = false;
+  el.style.left = clamp(tipAt - el.offsetWidth / 2, 8, Math.max(8, innerWidth - el.offsetWidth - 8)) + 'px';
+  el.style.top = box.bottom + 8 + 'px';
+  if (tipFor !== was) drawMap();
+}
+$('mapHit').addEventListener('pointermove', (e) => { if (e.pointerType !== 'touch') { tipAt = e.clientX; drawTip(); } });
+$('mapHit').addEventListener('pointerleave', () => { tipAt = null; drawTip(); });
+$('mapHit').addEventListener('click', () => { tipAt = null; drawTip(); });                // it covers what the click shows; moving brings it back
+addEventListener('scroll', () => { if (tipAt) { tipAt = null; drawTip(); } }, true);
+
+// The same cards as a list beside the finds, for all of the range at once. Opening one shows its band below.
+function showPane(p) {
+  keep.set('pane', p); $('found').hidden = p === 'opps'; $('oppPane').hidden = p !== 'opps'; $('cols').classList.toggle('opps', p === 'opps');
+  for (const b of $('panes').children) b.setAttribute('aria-pressed', String(b.dataset.pane === p));
+}
+$('panes').addEventListener('click', (e) => { const b = e.target.closest('button'); if (b) showPane(b.dataset.pane); });
+const mhzBand = ([a, b]) => `${+a.toFixed(3)}–${+b.toFixed(3)} MHz`;
+const elsewhere = (o) => Object.keys(MAPS).find((k) => MAPS[k].opps.some((x) => x.id === o.id && oppOn(x).length));      // UHF's ADS-B card is about 1090 MHz
+function drawOppList() {
+  $('oppNote').textContent = R().note || '';
+  $('oppList').innerHTML = R().opps.map((o) => {
+    const open = o === st.opp, on = oppOn(o), to = on.length ? null : elsewhere(o);
+    return `<div class="opp${open ? ' open' : ''}" data-id="${o.id}"><button aria-expanded="${open}"><b>${esc(o.title)}</b><span>${oppFreq(o)}</span><span><i class="${o.verdict}"></i>${esc(o.label)}</span></button>
+      <div class="more"${open ? '' : ' hidden'}><div class="show">${on.map((p, i) => `<button data-part="${i}">Show ${mhzBand(p)}</button>`).join('')}${to ? `<button data-to="${to}">Show it in ${esc(MAPS[to].name)}</button>` : ''}</div>${oppMore(o)}</div></div>`;
+  }).join('');
+}
+function openOpp(o) {                                    // null: close
+  st.opp = o;
+  for (const el of $('oppList').children) {
+    const open = !!o && el.dataset.id === o.id;
+    el.classList.toggle('open', open); el.firstElementChild.setAttribute('aria-expanded', String(open)); el.querySelector('.more').hidden = !open;
+    if (open) { const l = $('oppList'), d = el.getBoundingClientRect(), b = l.getBoundingClientRect(); if (d.top < b.top || d.bottom > b.bottom) l.scrollTop += d.top - b.top; }
+  }
+  litOpp(); drawMap(); drawSurveyChoice();
+}
+// How much of a..b MHz is live, against the most that could be
+function liveShare([a, b]) { const w = windowNow(); return w ? Math.max(0, Math.min(w[1], b * 1e6) - Math.max(w[0], a * 1e6)) / Math.min((b - a) * 1e6, w[1] - w[0]) : 0; }
+function oppParts(o) {                                   // all of it if that fits in front of the receiver, else one part: a live one first
+  const on = oppOn(o), all = [on[0][0], on[on.length - 1][1]], w = windowNow();
+  return hf() || (w && (all[1] - all[0]) * 1e6 <= w[1] - w[0]) ? all : on.find((p) => liveShare(p) >= 0.5) || on[0];
+}
+// Zoom to a..b MHz. The B210 moves only if less than half of what it could show of it is live.
+async function showBand([a, b]) {
+  const job = ++st.job, r = R(); a = Math.max(a, r.lo) * 1e6; b = Math.min(b, r.hi) * 1e6;
+  if (st.surveying && !hf()) { note('Stop the survey first', true); return; }
+  if (!hf()) { await tuner(); if (job !== st.job) return; }
+  const full = windowNow(), pad = Math.max(5e3, (b - a) * 0.06); let moved = false;
+  if (!full) { note('The B210 does not answer', true); return; }
+  if (liveShare([a / 1e6, b / 1e6]) < 0.5) {
+    let f = (a + b) / 2; const half = (full[1] - full[0]) / 2;
+    if (b - a > 2 * half) {                              // wider than the window: around its strongest signal
+      const s = st.sigs.filter((x) => x.mhz * 1e6 >= a && x.mhz * 1e6 <= b).sort((x, y) => y.max - x.max)[0];
+      f = clamp(s ? s.mhz * 1e6 : f, a + half, b - half);
+    }
+    const mode = planMode(f, 'vhf') || 'am', sp = defaultStep(mode, f); st.marked = null; drawList();
+    if (!await go(Math.round(f / sp) * sp, mode, {listen: false, span: b - a + 2 * pad, job}) || job !== st.job) return;
+    moved = true;
+  }
+  const w = windowNow(), lo = Math.max(w[0], a - pad), hi = Math.min(w[1], b + pad); setView(lo, hi);
+  const part = lo > a + 1e4 || hi < b - 1e4 ? `Only ${(Math.max(lo, a) / 1e6).toFixed(1)}–${(Math.min(hi, b) / 1e6).toFixed(1)} MHz of it is live` : '';
+  if (moved || part) note([moved ? `The tuner moved to ${(st.center / 1e6).toFixed(1)} MHz` : '', part].filter(Boolean).join('. '));
+}
+$('oppList').addEventListener('click', (e) => {
+  const b = e.target.closest('button'), el = e.target.closest('.opp'); if (!b) return;
+  const o = R().opps.find((x) => x.id === el.dataset.id);
+  if (b.dataset.to) {
+    if (st.surveying) { note('Stop the survey first', true); return; }
+    setRange(b.dataset.to); const there = R().opps.find((x) => x.id === o.id); openOpp(there); showBand(oppParts(there)); return;
+  }
+  if (b.dataset.part) { const s = $('scope').getBoundingClientRect(); if (s.bottom < 80 || s.top > innerHeight - 80) $('scope').scrollIntoView({block: 'start'}); showBand(oppOn(o)[+b.dataset.part]); return; }
+  if (o === st.opp) { openOpp(null); return; }
+  openOpp(o); if (oppOn(o).length) showBand(oppParts(o));
+});
 
 // ------------------------------------------------------------------ the finds
 const surveyQ = (k = st.key) => `page=${k}&radio=${k === 'hf' ? 'rx888' : 'b210'}`;
@@ -285,7 +400,7 @@ function finds() {
   st.sigs = !st.D ? [] : surveySignals({av: st.D.av, mx: st.D.mx, pf: st.D.pf, lo: r.lo, step: stepMhz(), hf: hf(), last: st.D.last}).filter((s) => s.kind === 'signal');
   const was = $('band').value, names = [...new Set(st.sigs.map((s) => bandOf(s.mhz)))].filter(Boolean);
   $('band').innerHTML = '<option value="">All bands</option>' + names.map((n) => `<option${n === was ? ' selected' : ''}>${esc(n)}</option>`).join('');
-  drawList(); drawTop();
+  drawList(); drawOppList(); drawSurveyChoice(); drawTop();
 }
 function listed() {
   const b = $('band').value, l = st.sigs.filter((s) => !b || bandOf(s.mhz) === b);
@@ -354,10 +469,10 @@ function go(f, mode, {listen, span, job = ++st.job} = {}) {
     try {
       let ch = st.ch[band];
       const moved = !inWindow(f);
-      if (!ch) ch = (await api('GET', '/both/api/channels')).find((c) => c.band === band && c.kind === 'listen');      // the one the first tab has
+      if (!ch) ch = (await api('GET', '/both/api/channels')).find((c) => c.band === band && c.kind === 'listen');      // one another page of this made
       ch = ch ? await api('PATCH', `/both/api/channels/${ch.ssrc}`, {freq_hz: f, mode}) : await api('POST', '/both/api/channels', {freq_hz: f, mode, band});
       const other = st.on !== band || !st.ch[band] || st.ch[band].ssrc !== ch.ssrc;
-      st.ch[band] = ch; st.on = band; st.tuned = Date.now();
+      st.ch[band] = ch; st.on = band; st.tuned = Date.now(); keep.set('tuned.' + band, JSON.stringify([f, mode]));
       if (moved) await tuner();
       if (job !== st.job) return false;
       if (span || !st.view || f < st.view[0] || f > st.view[1]) { const w = span || Math.max(st.view ? Math.min(st.view[1] - st.view[0], 5e6) : 0, 40e3); setView(f - w / 2, f + w / 2); }
@@ -385,8 +500,15 @@ async function patch(body) {
   drawTop(); redraw(true);
 }
 let stepTimer = null;
+// Nothing tuned yet (a dial turned, or Listen pressed, before anything was picked): where it was last, else the strongest find
+function firstTune(listen) {
+  listen = listen || undefined;
+  let l = null; try { l = JSON.parse(keep.get('tuned.' + (hf() ? 'hf' : 'vhf'), 'null')); } catch (e) { /* none */ }
+  if (l && (hf() || mapOf(l[0]) === st.key)) go(l[0], l[1], {listen});
+  else { const s = st.sigs.filter((x) => !levelOnly(x.mhz * 1e6)).sort((a, b) => b.max - a.max)[0]; if (s) go(s.mhz * 1e6, planMode(s.mhz * 1e6, hf() ? 'hf' : 'vhf') || 'am', {listen}); }
+}
 function stepTune(dir, n = 1) {
-  const ch = cur(); if (!ch) return;
+  const ch = cur(); if (!ch) { firstTune(); return; }
   const s = +$('step').value, f = Math.round(ch.freq_hz / s) * s + dir * n * s;
   if (f <= 1e3 || f >= 6000e6) return;
   ch.freq_hz = f; st.tuned = Date.now(); drawTop(); redraw(true);
@@ -418,10 +540,24 @@ function drawTop() {
   $('viewNote').textContent = v ? `${wide(v[1] - v[0])} wide · ${(v[1] - v[0]) / BINS >= 1000 ? ((v[1] - v[0]) / BINS / 1e3).toFixed(1) + ' kHz' : ((v[1] - v[0]) / BINS).toFixed(0) + ' Hz'} per bin` : '';
   const span = v && v[1] - v[0]; for (const b of $('zooms').children) b.setAttribute('aria-pressed', String(!!v && Math.abs(span / zoomSpan(b.dataset.z) - 1) < 0.01));
   const rd = st.radios[hf() ? 'hf' : 'vhf'];
-  $('radio').textContent = rd && !rd.ok ? `${hf() ? 'RX888' : 'B210'}: ${rd.error || 'offline'}` : hf() ? 'RX888: all of 0.1–64 MHz is live, surveys included.'
+  const strong = rd && rd.ok && (rd.overloads || (!hf() && rd.if_power_db > -12));
+  const line = rd && !rd.ok ? `${hf() ? 'RX888' : 'B210'}: ${rd.error || 'offline'}` : hf() ? 'RX888: all of 0.1–64 MHz is live, surveys included.'
     : st.center ? `B210 at ${(st.center / 1e6).toFixed(1)} MHz: live from ${((st.center - st.half) / 1e6).toFixed(0)} to ${((st.center + st.half) / 1e6).toFixed(0)} MHz.` : '';
+  $('radio').innerHTML = esc(line) + (strong ? ` <span class="bad">Input too strong${hf() ? '' : ': lower the gain'}.</span>` : '');
+  drawGain();
 }
 let stepFor = '';
+let gainHeld = 0;                                        // until the radio reports the value just set
+function drawGain() {
+  const v = st.info && st.info.vhf && st.info.vhf.gain_db; $('gainRow').hidden = hf(); $('gain').disabled = v == null;
+  if (v == null || Date.now() < gainHeld) return;
+  [$('gain').min, $('gain').max] = st.info.gain_range_db; $('gain').value = v; $('gainVal').textContent = `${Math.round(v)} dB`;
+}
+$('gain').addEventListener('input', () => { gainHeld = Date.now() + 60000; $('gainVal').textContent = `${$('gain').value} dB`; });
+$('gain').addEventListener('change', async () => {
+  gainHeld = Date.now() + 2500;
+  try { await api('POST', '/both/api/vhf/gain', {gain_db: +$('gain').value}); } catch (e) { gainHeld = 0; note(e.message, true); }
+});
 $('modes').addEventListener('click', (e) => { const b = e.target.closest('button'); if (b && cur()) { const again = st.listening; patch({mode: b.dataset.mode}).then(() => { if (again) startAudio(); }); } });
 $('bw').addEventListener('change', () => { const ch = cur(), i = $('bw').value; $('bw').blur(); if (ch && i !== 'custom') patch({filter_hz: bwEdges(ch.mode, BW[ch.mode][+i]) || []}); });
 $('freq').addEventListener('keydown', (e) => {
@@ -455,10 +591,44 @@ function zoomBy(k, frac) {
   setView(f - frac * span, f + (1 - frac) * span);
 }
 $('zin').addEventListener('click', () => zoomBy(0.5)); $('zout').addEventListener('click', () => zoomBy(2));
+// The wheel or two fingers act on the spectrum window clicked last (up and down zoom, sideways moves along); after a click
+// anywhere else they scroll the page and its lists, as on the other tabs.
+let wheelOn = null;
+function wheelTo(el) { if (el === wheelOn) return; wheelOn = el; for (const x of [$('scope'), $('mapHit')]) x.classList.toggle('wheel', x === el); }
+document.addEventListener('pointerdown', (e) => wheelTo(e.target.closest('#scope, #mapHit')), true);
+addEventListener('blur', () => wheelTo(null));           // a click in the tab bar
+for (const el of [$('scope'), $('mapHit')]) el.addEventListener('wheel', (e) => {
+  if (wheelOn !== el) return;
+  e.preventDefault(); if (!st.view) return;
+  const box = el.getBoundingClientRect(), [lo, hi] = st.view, map = el !== $('scope'), a = map ? R().lo * 1e6 : lo, b = map ? R().hi * 1e6 : hi;
+  if (Math.abs(e.deltaX) > Math.abs(e.deltaY)) {
+    const w = windowNow(), k = clamp(e.deltaX * (e.deltaMode ? 20 : 1) / box.width * (b - a), w[0] - lo, w[1] - hi); setView(lo + k, hi + k);
+  } else if (e.deltaY) zoomBy(Math.exp(clamp(e.deltaY * (e.deltaMode ? 0.05 : 0.0025), -0.5, 0.5)), clamp((a + (e.clientX - box.left) / box.width * (b - a) - lo) / (hi - lo), 0, 1));
+}, {passive: false});
+// ← and → on the map, once clicked: the part shown moves a quarter of its width (Option: all of it), and at least a pixel of the
+// map. At the edge of the B210's window the tuner goes on to the next one, as a click out there would.
+let hopping = false;
+async function mapStep(dir, far) {
+  const w = windowNow(), r = R(), a = r.lo * 1e6, b = r.hi * 1e6; if (!st.view || !w || hopping) return;
+  const [lo, hi] = st.view, span = hi - lo, s = dir * Math.max(span * (far ? 1 : 0.25), (b - a) / $('map').clientWidth);
+  const to = clamp(lo + s, Math.min(a, lo), Math.max(b - span, lo)), end = dir > 0 ? Math.min(w[1], b) : Math.max(w[0], a);
+  if (dir > 0 ? hi < end - 1 : lo > end + 1) { setView(...(dir > 0 ? [Math.min(to, end - span), Math.min(to, end - span) + span] : [Math.max(to, end), Math.max(to, end) + span])); return; }
+  if (dir > 0 ? w[1] >= b : w[0] <= a) { note(hf() && span > (b - a) * 0.98 ? 'All of it is shown: zoom in to move along' : 'The end of this range'); return; }
+  hopping = true;
+  try {
+    const f0 = clamp(dir > 0 ? Math.max(to + span / 2, w[1] + 2e5) : Math.min(to + span / 2, w[0] - 2e5), a + 1e5, b - 1e5), mode = planMode(f0, 'vhf') || 'am', sp = Math.min(defaultStep(mode, f0), 1e5);
+    st.marked = null; drawList();
+    if (await go(Math.round(f0 / sp) * sp, mode, {listen: false, span}) && span < (w[1] - w[0]) / 2) setView(to, to + span);
+  } finally { hopping = false; }
+}
+addEventListener('keydown', (e) => {                     // before the tab shell's controller, which has the arrows for tuning
+  if (wheelOn !== $('mapHit') || !/^Arrow(Left|Right)$/.test(e.key) || e.shiftKey || e.ctrlKey || e.metaKey || /^(INPUT|SELECT|TEXTAREA)$/.test(e.target.tagName)) return;
+  try { if (parent !== window && parent.rxCtrl && parent.rxCtrl.learning) return; } catch (err) { /* not ours */ }
+  e.preventDefault(); e.stopImmediatePropagation(); mapStep(e.key === 'ArrowRight' ? 1 : -1, e.altKey);
+}, true);
 let drag = null;
 for (const c of [$('spec'), $('fall')]) {
   const at = (e) => { const r = c.getBoundingClientRect(); return (e.clientX - r.left) / r.width; };
-  c.addEventListener('wheel', (e) => { e.preventDefault(); const dy = e.deltaY || e.deltaX; zoomBy(Math.exp(clamp(dy * (e.deltaMode ? 0.05 : 0.0025), -0.5, 0.5)), at(e)); }, {passive: false});
   c.addEventListener('pointerdown', (e) => { if (!st.view || e.button) return; drag = {x: e.clientX, view: st.view, moved: false, w: c.clientWidth}; c.setPointerCapture(e.pointerId); });
   c.addEventListener('pointermove', (e) => {
     if (!drag) return;
@@ -486,7 +656,7 @@ function tuneAt(x, w) {
   st.marked = null; drawList();
   go(f, mode, {listen: true});
 }
-$('map').addEventListener('click', (e) => {
+$('mapHit').addEventListener('click', (e) => {
   const r = $('map').getBoundingClientRect(), k = R(), f = (k.lo + (e.clientX - r.left) / r.width * (k.hi - k.lo)) * 1e6, near = (k.hi - k.lo) / r.width * 5;
   const s = st.sigs.filter((x) => Math.abs(x.mhz - f / 1e6) <= near).sort((a, b) => b.max - a.max)[0];
   if (s) { pick(s); return; }
@@ -521,10 +691,29 @@ function stopAudio() { dropAudio(); if (st.listening) audioFocus.release(); st.l
 $('vol').addEventListener('input', () => { keep.set('vol', $('vol').value); if (audio.gain) audio.gain.gain.value = +$('vol').value; });
 
 // ------------------------------------------------------------------ surveying
+// What to survey, MHz: the whole range, or a part of it, on the survey's own cells and with some room around it for the noise
+// floor. Parts need a backend that lays them over the last survey (it says "parts"); an older one would forget the rest.
+function surveyRange() {
+  const r = R(), what = $('surveyPart').value, w = what === 'all' ? null : what === 'view' ? st.view && st.view.map((f) => f / 1e6) : st.opp && oppOn(st.opp).length ? [oppOn(st.opp)[0][0], oppOn(st.opp).at(-1)[1]] : null;
+  if (!w) return what === 'all' ? [r.lo, r.hi] : null;
+  let a = Math.max(r.lo, w[0]), b = Math.min(r.hi, w[1]); if (b <= a) return null;
+  const least = hf() ? 2 : 8, more = Math.max(0, least - (b - a)) / 2;
+  a = Math.max(r.lo, Math.min(a - more, r.hi - least)); b = Math.min(r.hi, Math.max(b + more, a + least));
+  return [+(Math.floor(a * 10 + 1e-6) / 10).toFixed(1), +(Math.ceil(b * 10 - 1e-6) / 10).toFixed(1)];
+}
+function drawSurveyChoice() {
+  const can = !!(st.D && st.D.last && st.D.last.parts), s = $('surveyPart');
+  s.hidden = !can; if (!can) s.value = 'all';
+  s.options[2].disabled = !st.opp || !oppOn(st.opp).length; if (s.options[2].disabled && s.value === 'opp') s.value = 'all';
+  s.disabled = $('surveySecs').disabled = !!st.surveying;
+}
+$('surveySecs').addEventListener('change', () => keep.set('secs.' + radio(), $('surveySecs').value));
 const setFocus = (focus) => api('POST', '/api/voice/focus?radio=b210', {focus});
 async function survey() {
   if (st.surveying) { $('survey').disabled = true; $('mapNote').textContent = 'Stopping after this part…'; try { await fetch('/api/survey/stop?' + surveyQ(st.surveying.key), {method: 'POST'}); } catch (e) { /* restarting */ } return; }
-  const k = st.key, r = R(), job = st.surveying = {key: k, win: null}; let before;
+  const k = st.key, r = R(), part = surveyRange(), secs = +$('surveySecs').value; let before;
+  if (!part) { note('None of this range is shown below', true); return; }
+  const [lo, hi] = part, job = st.surveying = {key: k, win: null}; drawSurveyChoice();
   $('survey').textContent = 'Stop'; $('mapNote').textContent = 'Taking the receiver…'; for (const b of $('ranges').children) b.disabled = true;
   overlay(); st.job++;
   if (!hf() && st.listening && st.on === 'vhf') note('The sound pauses while the B210 surveys, then comes back');
@@ -534,28 +723,29 @@ async function survey() {
       before = (await api('GET', '/api/voice/focus?radio=b210')).focus;
       if (before !== 'pause') { await setFocus('pause'); await sleep(1500); }          // it looks once a second
     }
-    const D = blank(), t0 = Date.now(); st.D = st.D || D;
-    const done = await postStream(`/api/survey/stream?${surveyQ(k)}&lo_mhz=${r.lo}&hi_mhz=${r.hi}&secs=${k === 'hf' ? 3 : 1.5}`, {}, (p) => {
-      merge(st.D, r.lo, p.start, p);
-      job.win = [(r.lo + p.start * stepMhz()) * 1e6, (r.lo + (p.start + p.mx.length) * stepMhz()) * 1e6];
+    const t0 = Date.now(); st.D = st.D || blank();
+    const done = await postStream(`/api/survey/stream?${surveyQ(k)}&lo_mhz=${lo}&hi_mhz=${hi}&secs=${secs}`, {}, (p) => {
+      merge(st.D, lo, p.start, p);
+      job.win = [(lo + p.start * stepMhz()) * 1e6, (lo + (p.start + p.mx.length) * stepMhz()) * 1e6];
       $('mapNote').textContent = `Part ${p.window} of ${p.windows}, about ${Math.ceil((Date.now() - t0) / p.window * (p.windows - p.window) / 1000)} s left`;
       drawMap();
     });
-    note(`Survey ${done.stopped ? 'stopped' : 'done'} in ${Math.round(done.took_sec)} s`);
+    note(`${lo === r.lo && hi === r.hi ? 'Survey' : `${lo}–${hi} MHz:`} ${done.stopped ? 'stopped' : 'done'} in ${Math.round(done.took_sec)} s`);
   } catch (e) { note('Survey failed: ' + e.message, true); }
   if (before !== undefined && before !== 'pause') { try { await setFocus(before); } catch (e) { note(e.message, true); } }
   if (k !== 'hf') await tuner();
   st.surveying = null; $('survey').textContent = 'Survey'; $('survey').disabled = false; for (const b of $('ranges').children) b.disabled = false;
-  overlay(); await loadSurvey(); mapNote(); readFocus();
+  overlay(); await loadSurvey(); mapNote(); drawSurveyChoice(); readFocus();
 }
 $('survey').addEventListener('click', survey);
 function mapNote() {
   if (st.surveying) return;
   const l = st.D && st.D.last, r = R();
   if (!l) { $('mapNote').textContent = `${r.lo}–${r.hi} MHz, not surveyed yet`; return; }
-  const min = Math.round((Date.now() / 1000 - l.made) / 60), ago = min < 1 ? 'just now' : min < 90 ? `${min} min ago` : min < 2880 ? `${Math.round(min / 60)} hours ago` : `${Math.round(min / 1440)} days ago`;
+  const age = (made) => { const min = Math.round((Date.now() / 1000 - made) / 60); return min < 1 ? 'just now' : min < 90 ? `${min} min ago` : min < 2880 ? `${Math.round(min / 60)} hours ago` : `${Math.round(min / 1440)} days ago`; };
   const part = l.range_mhz[0] > r.lo + 0.2 || l.range_mhz[1] < r.hi - 0.2 ? `only ${+l.range_mhz[0].toFixed(1)}–${+l.range_mhz[1].toFixed(1)} MHz ` : '';
-  $('mapNote').textContent = `${r.lo}–${r.hi} MHz, ${part}surveyed ${ago}`;
+  const p = (l.parts || []).at(-1);
+  $('mapNote').textContent = `${r.lo}–${r.hi} MHz, ${part}surveyed ${age(l.made)}` + (p ? `, ${+p.seen_mhz[0].toFixed(1)}–${+p.seen_mhz[1].toFixed(1)} ${age(p.made)}` : '');
 }
 
 // ------------------------------------------------------------------ the voice session this pauses
@@ -579,9 +769,11 @@ $('resume').addEventListener('click', async () => {
 function setRange(k, tuning) {
   if (st.surveying && k !== st.key) return;
   const other = !st.key || (k === 'hf') !== (st.key === 'hf');
-  st.key = k; keep.set('range', k); if (!tuning) { st.job++; st.marked = null; }
+  if (other || k !== st.key) st.opp = null;
+  st.key = k; keep.set('range', k); drawOpps(); if (!tuning) { st.job++; st.marked = null; }
   for (const b of $('ranges').children) b.setAttribute('aria-pressed', String(b.dataset.k === k));
   if (other) { rows.length = 0; st.now = avg = held = null; st.view = null; st.live = false; closeZoom(); closePanels(); if (shown()) { openZoom(); openPanels(); } }
+  $('surveySecs').value = keep.get('secs.' + radio(), hf() ? '3' : '1.5');
   st.D = null; st.sigs = []; $('band').value = ''; finds(); mapNote(); loadSurvey().then(mapNote);
   if (!tuning) {
     const ch = st.ch[k === 'hf' ? 'hf' : 'vhf'], w = windowNow();
@@ -617,14 +809,18 @@ setInterval(() => {
   if (!st.key) return;
   if (!shown()) { if (zws) closeZoom(); if (pws) closePanels(); return; }
   if (!zws) openZoom(); if (!pws) openPanels();
-  drawMap(); liveTags();
+  liveTags();
 }, 700);
+setInterval(() => { if (st.key && shown()) drawMap(); }, 175);        // the panels feed brings about 6 pictures a second
 setInterval(() => { mapNote(); readFocus(); }, 5000);
 new ResizeObserver(() => { if (st.key) { redraw(true); drawMap(); } }).observe($('fallBox'));
 
 // One action from a key or the dial (controller.js in the tab shell), and a line for its display
 const cycle = (sel, d) => { const i = clamp(sel.selectedIndex + d, 0, sel.options.length - 1); if (i !== sel.selectedIndex) { sel.selectedIndex = i; sel.dispatchEvent(new Event('change')); } return sel.selectedOptions[0].text; };
 window.rxControl = (a) => {
+  // From another tab a dial must not take the B210 away from what that tab is hearing: only tuning in this one moves it
+  const v = st.ch.vhf, near = v && st.center && Math.abs(v.freq_hz - st.center) < st.half - 1e6;
+  if (!shown() && !(st.listening && st.on === 'vhf') && (st.on ? st.on === 'vhf' : !hf()) && (/^chan_/.test(a) || (/^(tune_|listen)/.test(a) && !near))) return 'Open Explore to move the B210';
   const say = () => { const ch = cur(); return ch ? `${mhz(ch.freq_hz)} MHz ${ch.mode.toUpperCase()}` : 'nothing tuned yet'; };
   switch (a) {
     case 'tune_up': stepTune(1); return say(); case 'tune_down': stepTune(-1); return say();
@@ -634,7 +830,7 @@ window.rxControl = (a) => {
     case 'step_cycle': $('step').selectedIndex = ($('step').selectedIndex + 1) % $('step').options.length; return 'step ' + $('step').selectedOptions[0].text;
     case 'bw_up': return 'bandwidth ' + cycle($('bw'), 1); case 'bw_down': return 'bandwidth ' + cycle($('bw'), -1);
     case 'vol_up': case 'vol_down': $('vol').value = +$('vol').value + (a === 'vol_up' ? 0.05 : -0.05); $('vol').dispatchEvent(new Event('input')); return `volume ${Math.round($('vol').value * 100)}%`;
-    case 'listen': $('listen').click(); return say();
+    case 'listen': if (!cur()) { firstTune(true); return 'listening'; } $('listen').click(); return st.listening ? `listening: ${say()}` : say();
     case 'mode_next': case 'mode_prev': { const l = [...$('modes').children], i = l.findIndex((b) => b.getAttribute('aria-pressed') === 'true'); if (i < 0) return say(); const b = l[(i + (a === 'mode_next' ? 1 : l.length - 1)) % l.length]; b.click(); return 'mode ' + b.textContent; }
     case 'chan_next': walk(1); return 'next signal'; case 'chan_prev': walk(-1); return 'previous signal';
     case 'band': setRange(hf() ? 'vhf' : 'hf'); return R().name;
@@ -642,9 +838,13 @@ window.rxControl = (a) => {
   return null;
 };
 
+showPane(keep.get('pane') === 'opps' ? 'opps' : 'found');
 (async () => {
   try { st.info = await api('GET', '/both/api/info'); st.radios = st.info.radios; } catch (e) { note(e.message, true); }
   await tuner();
-  setRange(st.key || (st.center && mapOf(st.center)) || 'hf');
+  // carry on with what is tuned already (after a reload)
+  try { for (const c of await api('GET', '/both/api/channels')) if (c.kind === 'listen' && !c.parked) st.ch[c.band] = st.ch[c.band] || c; } catch (e) { /* nothing yet */ }
+  const asked = new URLSearchParams(location.search).get('range');           // an old Survey link
+  setRange((MAPS[asked] && asked) || st.key || (st.center && mapOf(st.center)) || 'hf');
   openStatus(); readFocus();
 })();

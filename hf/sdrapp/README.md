@@ -96,7 +96,7 @@ places are the Bay's. 8.33 kHz channels are shown by frequency (118.0083), not b
 | **SSB voice** | Known HF voice channels (amateur nets and calling frequencies, Pacific aviation and VOLMET, USAF HFGCS, Coast Guard) with a voice-band signal check, and conversations found anywhere in the amateur phone bands. See [SSB voice](#ssb-voice). |
 | **Recovery** | A supervisor restarts radiod when it stops answering (USB unplug, crash) and re-creates every channel with the same SSRC; open pages reconnect and re-create their channel. |
 
-Every tab other than Listen has a **spectrum tile** in its top right corner (`web/minispec.js`), always on that tab's own range: airband 118–137 MHz, the voice windows a tab uses, the decoded bands for FT8 / FT4 / WSPR / CW / SSTV, a survey's whole sweep (for example UHF 200–1000 MHz), SSB's section (Amateur 160–10 m) when nothing plays. HF ranges are live from the RX888; a range the B210 isn't on keeps its last picture, greyed, with its age. Public safety's tile shows the band picked with its BAND buttons.
+Every tab other than Listen has a **spectrum tile** in its top right corner (`web/minispec.js`), always on that tab's own range: airband 118–137 MHz, the voice windows a tab uses, the decoded bands for FT8 / FT4 / WSPR / CW / SSTV, SSB's section (Amateur 160–10 m) when nothing plays. HF ranges are live from the RX888; a range the B210 isn't on keeps its last picture, greyed, with its age. Public safety's tile shows the band picked with its BAND buttons.
 
 ## The B210 and radiod
 
@@ -110,7 +110,7 @@ Channels are at their real frequencies: nothing is mixed to an IF or inverted.
   voice windows, scans and TV put it 4.6 MHz to the side. Every 5 s the supervisor checks that the tuner is where it
   should be and puts it back if not; `/api/health` counts these as `vhf.relocks`.
 - **Gain.** One fixed gain, 34 dB (`"b210_gain_db"` in `data/vhf/settings.json`; `POST /api/vhf/gain {"gain_db"}`, or the
-  first tab's control). Measured on 23 Dec 2026 from 22 to 70 dB in 17 ranges with this antenna: 34 is right almost
+  slider on Explore). Measured on 23 Dec 2026 from 22 to 70 dB in 17 ranges with this antenna: 34 is right almost
   everywhere, and only above 1500 MHz does 40 gain about 2.4 dB. Near 40 dB the FM band is close to overload.
 - **Spurs.** The B210's 40 MHz clock leaves weak carriers at its multiples (1080, 1120 ... MHz). They are not signals.
 
@@ -221,13 +221,13 @@ API: `GET/POST /api/sstv` (status / `{on}`), `GET /api/sstv/pictures`, `GET /api
 
 ## The web app
 
-http://127.0.0.1:8091 is a tab bar with one page per feature: **RX888 + B210** (`both/`: tuning, spectrum and waterfall,
-listen on either radio), **Broadcast** (`broadcast.html`: AM / SW on the RX888, FM on the B210), **SSB** (`ssb.html`),
+http://127.0.0.1:8091 is a tab bar with one page per feature: **Explore** (`explore.html`: what a survey found from 0.1 MHz to 6 GHz,
+then tuning, spectrum, waterfall and listening on either radio), **Broadcast** (`broadcast.html`: AM / SW on the RX888, FM on the B210), **SSB** (`ssb.html`),
 **HF Weak Signal** (FT8, FT4, WSPR and CW: one tab with a four-way switch: `ft8.html?proto=ft8`, `ft8.html?proto=ft4`,
 `wspr.html`, `cw.html`; `#ft8`, `#ft4`, `#wspr` and `#cw` links land on the right one), **Airband** (`airband.html`),
 **Public safety** (`safety.html` for CHP low band and VHF-high, `marine.html` for maritime: AIS ships, marine radio, NOAA
-weather), **UHF voice** (`uhfvoice.html`: business and public safety, 450–470 MHz), **P25 700 MHz** (`p25.html`), **APRS** (`aprs.html`), **Survey** (what the radios hear: `uhf.html` for 200–1000 MHz
-and `survey.html` for 0.1–64 (the RX888), 64–200 MHz, 1.0–1.7, 1.7–2.7 and 2.7–6 GHz), **TV** (`tv.html`) and **SSTV** (`sstv.html`: the monitor's frequencies with a
+weather), **UHF voice** (`uhfvoice.html`: business and public safety, 450–470 MHz), **P25 700 MHz** (`p25.html`), **APRS** (`aprs.html`),
+**TV** (`tv.html`) and **SSTV** (`sstv.html`: the monitor's frequencies with a
 live detector meter and Listen, a *Receiving now* window where a picture builds up line by line while it's
 being received (the capture is decoded every 5 s), and the picture gallery with a full-size viewer). A page is loaded the first time its tab is opened and then
 kept, so audio playing in one tab keeps playing in another; the address names the tab (`/#airband`). The bar
@@ -236,13 +236,13 @@ shows both radios' health.
 **Sharing a radio.** The RX888 hears all of HF, so its pages never get in each other's way. The B210 shows about 51 MHz at a
 time, and a page takes it over only when it can't hear what you picked: Broadcast plays an FM station inside the current
 window and leaves the hold of whichever page has it (Airband, P25 …) alone; only if the voice session is rotating does it
-hold it in place. The first tab tunes freely, and pauses the B210's voice session when it moves the tuner past the window.
+hold it in place. Explore tunes freely, and pauses the B210's voice session when it moves the tuner past the window.
 **One page plays audio at a time**: starting to listen on any page stops the audio on every other sdrapp page
 (`web/audiofocus.js`, a BroadcastChannel shared by the tab frames and other browser tabs).
 
 **Switch receiver here.** Each page has a button that holds its radio's voice session on that page's windows until
 released: Airband, Public safety, Maritime, APRS, P25 and UHF on the B210; FT8 / FT4 / WSPR, SSB and SSTV on the RX888.
-The first tab, the surveys and TV *pause* the B210's session altogether. It switches at once rather than waiting for a
+Explore, when it moves the tuner or surveys, and TV *pause* the B210's session altogether. It switches at once rather than waiting for a
 quiet moment. (`GET/POST /api/voice/focus {focus: air|safety|marine|aprs|p25|uhf|hf|pause|null}`, kept in each radio's
 `voice_control.json`, which its session reads every second.)
 
@@ -598,6 +598,12 @@ API: `GET /api/adsb?since=` (aircraft and track points newer than `since`), `GET
 
 ## ADS-B
 
+**Continuous.** While the B210's window covers 1090 MHz (tuned within about 24 MHz of it, by the Airband map's "Track
+aircraft at 1090 MHz" button or by hand), `sdrapp/adsb1090.py` decodes without a break into `data/vhf/adsb/adsb.json`:
+a 2 MS/s IQ channel, read by a process of its own that starts 3 s after the tuner stops there and ends when it leaves.
+There is no B210 voice meanwhile; "Back to airband voice" (or any page's Listen) takes the tuner back.
+
+
 The airband map shows aircraft from the adsb.fi open-data feed (`sdrapp/adsb.py`), and marks the ones this
 receiver heard itself with a dashed ring ("heard by this receiver" in the legend and tooltips).
 
@@ -649,7 +655,7 @@ wide, so radiod hands the whole channel over as one 8 MS/s IQ channel from the B
   multipath shows as dips. It costs next to no CPU, and leaves the B210's shared spectrum view alone.
 - **The tuner.** Watching or searching holds the tuner: the voice session is paused (focus `pause`) and its
   focus is put back on Stop. Another tab that needs the tuner takes it: a tuner move from
-  elsewhere (tuning on the first tab, a scan, a channel outside the window) or a voice focus change stops the TV first
+  elsewhere (tuning on Explore, a scan, a channel outside the window) or a voice focus change stops the TV first
   (`Radio.on_takeover` → `Tv.taken_over`), leaves the focus to that tab, and the TV page says "stopped: another
   tab took the tuner". Only a station search refuses (409/400) until it finishes. Spectrum sweeps wait while
   the TV holds the tuner. TV also lets go when it gives up after 5 demodulator restarts. So the TV page has no

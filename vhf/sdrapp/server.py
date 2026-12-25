@@ -25,6 +25,7 @@ from pydantic import BaseModel
 
 from .config import BAND_MODES, CONFIG, MODES, RADIOD_CONFS, RUNTIME, VHF_MAX_HZ, VHF_MIN_HZ, parse_lna
 from .adsb import AdsbFeed
+from .adsb1090 import AdsbLive
 from .auth import Auth, AuthMiddleware
 from .broadcast import Eibi, stations as broadcast_stations
 from . import ssb
@@ -50,6 +51,7 @@ from . import tv as tvmod
 from .ssbvoice import SsbTranscriber
 from .p25live import P25Live, soften_wav
 from .store import Store
+from .survey import keep as keep_survey
 from .supervisor import Supervisor
 
 log = logging.getLogger("sdrapp")
@@ -73,6 +75,7 @@ class State:
     ssbv: SsbTranscriber
     p25live: P25Live
     adsb: AdsbFeed
+    adsb_live: AdsbLive
     jx: Junctions
     tv: tvmod.Tv
     recorders: Dict[int, Recorder] = {}
@@ -155,6 +158,9 @@ async def lifespan(app):
             log.warning("could not restore VHF: %s", e)
     S.tv = tvmod.Tv(S.radio, S.spectrum, CONFIG.data_dir, get_focus=_focus_now, set_focus=_write_focus,
                     event=S.store.event)
+    S.adsb_live = AdsbLive(S.radio, CONFIG.data_dir / "adsb",      # aircraft, while the tuner is parked at 1090 MHz
+                           busy=lambda: S.tv.held or S.scanner.lock.locked() or S.spectrum.sweeping)
+    S.adsb_live.start()
     S.radio.on_takeover = S.tv.taken_over               # another tab tuning stops the TV instead of failing
     S.panels = PanelHub(S.radio, S.spectrum)
     S.panels.scan_state = S.scanner.state                # the spectrum tiles show a scan's range and highlight its window
@@ -181,6 +187,7 @@ async def lifespan(app):
     await S.ssbv.stop()
     S.p25live.stop()
     await S.adsb.stop()
+    await S.adsb_live.stop()
     await S.panels.stop()
     await S.hfgain.stop()
     await S.supervisor.stop()
@@ -1346,7 +1353,7 @@ async def broadcast_sw_now(band: Optional[str] = None):
 @app.get("/api/adsb")
 async def adsb(since: float = 0.0):
     """Aircraft around the Bay from the adsb.fi open-data feed, with track points newer than `since`, merged with
-    the aircraft this receiver heard itself (voice_session.py's ADS-B hops, adsb.json in the airband session):
+    the aircraft this receiver heard itself (sdrapp/adsb1090.py while parked at 1090 MHz, or voice_session.py's hops):
     those carry heard_here (when last heard), heard_msgs, and stand on their own when adsb.fi doesn't list them."""
     snap = S.adsb.snapshot(since)
     local = _local_adsb()
@@ -1368,22 +1375,29 @@ async def adsb_feed(body: AdsbFeedSwitch):
 
 
 def _local_adsb() -> dict:
-    """The live airband session's adsb.json, if it was written in the last few minutes."""
-    try:
-        d = _session_dir(AIRBAND_DIR, None)
-        p = d / "adsb.json"
-        if time.time() - p.stat().st_mtime > 300:
-            return {}
-        return json.loads(p.read_text())
-    except (HTTPException, OSError, ValueError):
+    """The aircraft heard here, if any were written in the last few minutes: the continuous decoder's adsb.json or
+    the live airband session's (the hops), whichever is newer."""
+    def written(get):
+        try:
+            p = get() / "adsb.json"
+            return p.stat().st_mtime, p
+        except (HTTPException, OSError):
+            return 0.0, None
+    t, p = max(written(lambda: CONFIG.data_dir / "adsb"), written(lambda: _session_dir(AIRBAND_DIR, None)), key=lambda x: x[0])
+    if p is None or time.time() - t > 300:
         return {}
+    try:
+        d = json.loads(p.read_text())
+    except (OSError, ValueError):
+        return {}
+    return {**d, "live": bool(d.get("live")) and time.time() - d["t"] < 5}
 
 
 def merge_adsb(snap: dict, local: dict, since: float = 0.0) -> dict:
     """adsb.fi aircraft plus this receiver's: a match by ICAO address gets heard_here; one adsb.fi doesn't list
     is added from our own decode (position, altitude, speed, track and trail as heard here)."""
     out = {**snap, "local": {k: local.get(k) for k in ("t", "hops", "every", "secs", "busy", "plan",
-                                                     "messages")} if local else None}
+                                                     "messages", "live", "since", "per_min")} if local else None}
     mine = {a["hex"]: a for a in local.get("aircraft", [])} if local else {}
     planes = []
     for a in snap.get("aircraft", []):
@@ -1694,7 +1708,7 @@ async def tv_delete_recording(name: str):
 
 
 SURVEY_LAST = CONFIG.data_dir / "survey_last.json"
-SURVEY_PAGES = ("vhf", "uhf", "lband", "sband", "cband")     # each keeps its own last survey (web/survey.js, uhf.js)
+SURVEY_PAGES = ("vhf", "uhf", "lband", "sband", "cband")     # each keeps its own last survey (web/explore.js's ranges)
 
 
 def _survey_file(page: str) -> Path:
@@ -1705,9 +1719,9 @@ def _survey_file(page: str) -> Path:
 
 @app.post("/api/survey/stream")
 async def survey_stream(lo_mhz: float = 200.0, hi_mhz: float = 1000.0, secs: float = 1.5, page: str = "uhf"):
-    """A live VHF / UHF survey for a survey page (uhf: 200-1000 MHz; the others: web/survey.js), as NDJSON:
+    """A live VHF / UHF survey for one of Explore's ranges (uhf: 200-1000 MHz; the others: web/bands.js), as NDJSON:
     {"partial": {start, av, mx, window, windows}} per tuner window (cells of 100 kHz from lo_mhz, dB above that
-    window's floor), then {"done": the whole survey}, also kept as that page's last survey. It steps the tuner, so
+    window's floor), then {"done": the whole survey}, also kept as that page's last survey (survey.py: a part goes into it). It steps the tuner, so
     the voice session must be paused ("pause" focus)."""
     out = _survey_file(page)
     focus = None
@@ -1723,7 +1737,7 @@ async def survey_stream(lo_mhz: float = 200.0, hi_mhz: float = 1000.0, secs: flo
 
     async def run(emit):
         r = await S.scanner.survey(lo_mhz * 1e6, hi_mhz * 1e6, secs, on_window=emit, noise_db=noise)
-        out.write_text(json.dumps(r))
+        out.write_text(json.dumps(keep_survey(await survey_last(page), r)))
         return {k: v for k, v in r.items() if k not in ("av", "mx", "pf")}
     return _ndjson(run)
 
@@ -1739,7 +1753,7 @@ async def survey_stop():
 async def survey_last(page: str = "uhf"):
     """A survey page's last live survey (null if none yet)."""
     try:
-        return json.loads(_survey_file(page).read_text())
+        return {"parts": [], **json.loads(_survey_file(page).read_text())}
     except (OSError, ValueError):
         return None
 

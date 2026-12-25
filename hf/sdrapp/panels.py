@@ -24,7 +24,7 @@ from .spectrum import LIVE_VHF_SPAN, LeasedSpectrumStream
 log = logging.getLogger(__name__)
 
 BINS = 2048
-SEND_EVERY = 0.2          # seconds between frames per feed (5 fps)
+SEND_EVERY = 0.16         # seconds between frames per feed (about 6 fps: Explore's map draws every 0.175 s)
 HISTORY = 60              # tuner positions remembered
 VHF_ID = 0
 SAVE_EVERY = 60.0         # seconds: the last pictures survive an sdrapp restart

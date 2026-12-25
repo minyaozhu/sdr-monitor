@@ -11,7 +11,105 @@ from types import SimpleNamespace as NS
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "vhf"))
-from sdrapp import dmr, incidents, jobs, panels, sessions, tv, zoom  # noqa: E402
+from sdrapp import adsb1090, dmr, incidents, jobs, p25, panels, sessions, tv, zoom  # noqa: E402
+
+
+class P25Fallback(unittest.TestCase):
+    """The usual P25 system out of reach: the receiver goes on to the other systems heard here."""
+    def receiver(self, d):
+        rx = p25.P25Receiver(Path(d))
+        rx.tuner_hz, rx.running, rx._net, self.opened = 772e6, True, (None, 0, ""), []
+
+        def start(*a):
+            rx.started = self.now
+            self.opened.append(rx.cc_hz)
+        rx.start, rx.ctl, rx.if_hz = start, None, 0.0
+        return rx
+
+    def test_other_systems_are_tried(self):
+        with tempfile.TemporaryDirectory() as d:
+            rx = self.receiver(d)
+            self.now = rx.started = 1000.0
+            home, first = rx.trunk, p25.OTHER_SITES_HZ[0][0]
+            home.enc_calls.append((990.0, 42))
+            while rx.cc_hz != first and self.now < 1100:
+                self.now += 1
+                rx.watchdog(self.now)
+            self.assertEqual(self.opened, [771.85625e6, 772.15625e6, 772.45625e6, first])
+            self.assertLess(self.now, 1045)
+            self.assertIsNot(rx.trunk, home)               # its own talkgroups and channel plan
+            self.assertEqual(rx.trunk.on_grant, rx._on_grant)
+            self.assertEqual(list(rx.trunk.enc_calls), [(990.0, 42)])
+            rx.trunk.last_sync = self.now + 5              # heard: it stays, through a fade shorter than 30 s
+            for _ in range(30):
+                self.now += 1
+                rx.watchdog(self.now)
+            self.assertEqual(rx.cc_hz, first)
+
+    def test_every_candidate_comes_round(self):
+        with tempfile.TemporaryDirectory() as d:
+            rx, seen = self.receiver(d), []
+            for _ in range(40):
+                rx.cc_hz = rx.next_cc()
+                seen.append(rx.cc_hz)
+            for f in (p25.CC_HZ, *p25.SECONDARY_CC_HZ, *(cc for cc, _ in p25.OTHER_SITES_HZ)):
+                self.assertIn(round(f), [round(x) for x in seen])
+
+
+class Adsb(unittest.TestCase):
+    """Aircraft while the B210 is parked at 1090 MHz."""
+    IDENT = "8D4840D6202CC371C32CE0576098"                 # KLM1023: a published example frame
+
+    def frame(self):
+        half = np.zeros(16 + 224, np.float32)
+        half[[0, 2, 7, 9]] = 1
+        for i in range(112):
+            half[16 + 2 * i + (0 if int(self.IDENT, 16) >> (111 - i) & 1 else 1)] = 1
+        return half
+
+    def test_every_frame_once_across_blocks(self):
+        rng = np.random.default_rng(1)
+        n = 40_000
+        x = (rng.normal(0, 0.02, 3 * n) + 1j * rng.normal(0, 0.02, 3 * n)).astype(np.complex64)
+        at = [5_000, n - 241, n + 9_000, 2 * n - 100, 2 * n + 7_000]      # two of them across a block's end
+        for k in at:
+            x[k:k + 240] += self.frame()
+        tr = adsb1090.Tracker()
+        st = adsb1090.Stream(tr)
+        for b in range(3):
+            st.feed(x[b * n:(b + 1) * n], 1000.0 + (b + 1) * n / adsb1090.FS)
+        self.assertEqual(tr.messages, len(at))
+        self.assertEqual((tr.planes["4840d6"]["flight"], tr.planes["4840d6"]["messages"]), ("KLM1023", len(at)))
+        self.assertAlmostEqual(st.times[0], 1000.0 + at[0] / adsb1090.FS, places=4)
+
+    def test_a_damaged_frame_is_refused(self):
+        self.assertFalse(adsb1090.Tracker().feed("8D4840D6202CC371C32CE0576099", 1000.0))
+
+    def test_runs_only_while_parked_there(self):
+        class Proc:
+            def poll(self):
+                return None
+        vhf = NS(locked=True, center_hz=1092e6)
+        vhf.in_window = lambda f: abs(f - vhf.center_hz) <= 25.76e6
+        radio, log, busy = NS(band="vhf", vhf_paused=False, vhf=vhf, ctl=NS(set_channel_lifetime=lambda *a: log.append("renew"))), [], [False]
+        with tempfile.TemporaryDirectory() as d:
+            a = adsb1090.AdsbLive(radio, Path(d), busy=lambda: busy[0])
+            a._open = lambda: (log.append("open"), setattr(a, "proc", Proc()))
+            a._stop = lambda: (log.append("stop"), setattr(a, "proc", None))
+
+            def run(*ts):
+                for t in ts:
+                    asyncio.run(a.tick(t))
+            run(100, 101)
+            self.assertEqual(log, [])                       # passing by
+            run(103, 104, 114)
+            self.assertEqual(log, ["open", "renew"])
+            vhf.center_hz = 127.5e6                         # back to voice
+            run(115, 116)
+            self.assertEqual(log, ["open", "renew", "stop"])
+            vhf.center_hz, busy[0] = 1092e6, True           # a survey has the tuner
+            run(117, 125)
+            self.assertEqual(len(log), 3)
 
 
 class Survey(unittest.TestCase):

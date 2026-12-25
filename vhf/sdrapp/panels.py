@@ -22,7 +22,7 @@ log = logging.getLogger(__name__)
 
 BINS = 2048
 TILES = 3                 # the B210's window in three spectrum channels: 2048 bins fill a UDP packet
-SEND_EVERY = 0.2          # seconds between frames per feed (5 fps)
+SEND_EVERY = 0.16         # seconds between frames per feed (about 6 fps: Explore's map draws every 0.175 s)
 HISTORY = 60 * TILES              # tuner positions remembered
 VHF_ID = 0
 SAVE_EVERY = 60.0         # seconds: the last pictures survive an sdrapp restart

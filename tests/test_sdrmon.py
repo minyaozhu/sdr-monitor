@@ -48,7 +48,7 @@ class NoRadios(unittest.IsolatedAsyncioTestCase):
         await self.c.close()
 
     async def test_page_and_state_without_either_radio(self):
-        for path in ("/", "/p25.html", "/both/index.html", "/both/panels.js", "/both/api/info", "/both/api/channels"):
+        for path in ("/", "/p25.html", "/explore.html", "/explore.js", "/both/api/info", "/both/api/channels"):
             self.assertEqual((await self.c.get(path)).status, 200, path)
         r = (await (await self.c.get("/both/api/info")).json())["radios"]
         self.assertFalse(r["hf"]["ok"] or r["vhf"]["ok"])
@@ -56,6 +56,12 @@ class NoRadios(unittest.IsolatedAsyncioTestCase):
         await ws.send_json({"ranges": [[0, 2e6], [88e6, 108e6]]})
         self.assertEqual((await ws.receive_json(timeout=3))["coverage_hz"], 64.8e6)
         await ws.close()
+
+    async def test_bookmarks_of_the_removed_pages_open_explore(self):
+        for path, to in (("/both/index.html", "/#explore"), ("/both/", "/#explore"), ("/uhf.html", "/#uhf"), ("/survey.html", "/#explore"),
+                         ("/survey.html?range=lband", "/#lband"), ("/survey.html?range=//evil.example", "/#explore")):
+            r = await self.c.get(path, allow_redirects=False)
+            self.assertEqual((r.status, r.headers["Location"]), (302, to), path)
 
     async def test_errors_are_readable(self):
         for path, body, status, text in (("/both/api/channels", {"band": "hf", "freq_hz": 1e6, "mode": "am"}, 503, "RX888"),
@@ -119,8 +125,7 @@ class Routing(unittest.IsolatedAsyncioTestCase):
                      "/api/safety/incidents", "/api/tv", "/api/survey/last", "/api/scan/fm/stream",
                      "/api/broadcast/fm/stereo"):
             self.assertEqual(await self.who(path), "b210", path)
-        for page in ("airband.html", "aprs.html", "marine.html", "p25.html?x=1", "uhfvoice.html", "tv.html", "uhf.html",
-                     "survey.html?range=lband", "safety.html", "both/index.html"):
+        for page in ("airband.html", "aprs.html", "marine.html", "p25.html?x=1", "uhfvoice.html", "tv.html", "safety.html"):
             for path in ("/api/voice/focus", "/api/health", "/api/stats/reset"):
                 self.assertEqual(await self.who(path, page), "b210", (page, path))
 
@@ -130,7 +135,8 @@ class Routing(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(await self.who(path), "rx888", path)
         for page in ("ft8.html?proto=ft4", "wspr.html", "cw.html", "sstv.html", "ssb.html", ""):
             self.assertEqual(await self.who("/api/voice/focus", page), "rx888", page)
-        self.assertEqual(await self.who("/api/survey/last?page=hf&radio=rx888", "survey.html?range=hf"), "rx888")
+        self.assertEqual(await self.who("/api/survey/last?page=hf&radio=rx888", "explore.html"), "rx888")
+        self.assertEqual(await self.who("/api/voice/focus?radio=b210", "explore.html"), "b210")
 
     async def test_pages_with_both(self):
         self.assertEqual(await self.who("/api/voice/focus?radio=b210", "broadcast.html"), "b210")
@@ -196,7 +202,7 @@ class FromElsewhere(Routing):
 
     async def test_nothing_without_the_password(self):
         async def refused(**kw):
-            for path, status in (("/", 303), ("/tv.html", 303), ("/both/index.html", 303), ("/survey.js", 303), ("/api/tv", 401),
+            for path, status in (("/", 303), ("/tv.html", 303), ("/both/index.html", 303), ("/explore.js", 303), ("/api/tv", 401),
                                  ("/api/voice/focus", 401), ("/both/api/info", 401), ("/ws/audio/1", 401), ("/both/ws/panels", 401)):
                 self.assertEqual((await self.ask(path, **kw)).status, status, path)
             self.assertEqual((await self.ask("/api/tv/start", "POST", **kw)).status, 401)

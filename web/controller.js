@@ -7,14 +7,14 @@
 const CTRL_ACTIONS = [
   ['tune_up', 'Tune up one step'], ['tune_down', 'Tune down one step'],
   ['tune_up_fast', 'Tune up 10 steps'], ['tune_down_fast', 'Tune down 10 steps'],
-  ['zoom_in', 'Zoom the panel in (on the tuned frequency)'], ['zoom_out', 'Zoom the panel out'],
+  ['zoom_in', 'Zoom in (on the tuned frequency)'], ['zoom_out', 'Zoom out'],
   ['step_up', 'Larger tuning step'], ['step_down', 'Smaller tuning step'],
   ['bw_up', 'Wider bandwidth'], ['bw_down', 'Narrower bandwidth'], ['step_cycle', 'Next tuning step (wraps around)'],
   ['vol_up', 'Volume up'], ['vol_down', 'Volume down'], ['listen', 'Listen / stop'],
   ['mode_next', 'Next mode'], ['mode_prev', 'Previous mode'],
-  ['chan_next', 'Next channel'], ['chan_prev', 'Previous channel'],
+  ['chan_next', 'Next signal found'], ['chan_prev', 'Previous signal found'],
   ['band', 'Switch RX888 / B210'], ['record', 'Record / stop'],
-  ['tab_next', 'Next tab'], ['tab_prev', 'Previous tab'], ['tab_radio', 'Go to the RX888 + B210 tab'],
+  ['tab_next', 'Next tab'], ['tab_prev', 'Previous tab'], ['tab_radio', 'Go to Explore'],
 ];
 const CTRL_DEFAULTS = {
   ArrowRight: 'tune_up', ArrowLeft: 'tune_down', 'Alt+ArrowRight': 'tune_up_fast', 'Alt+ArrowLeft': 'tune_down_fast',
@@ -34,7 +34,7 @@ window.rxCtrl = ctrl;                   // pages in the frames check for it
 const held = {shift: false, ctrl: false, alt: false, meta: false};
 const shiftOf = (e) => e.shiftKey || held.shift;
 const HELD_KEY = {Shift: 'shift', Control: 'ctrl', Alt: 'alt', Meta: 'meta'};
-ctrl.held = held;                       // the panels' wheel checks it too
+ctrl.held = held;                       // pages may check it
 // "Ctrl+Shift+KeyK" from a key event (physical key code, so it doesn't depend on the keyboard layout)
 function comboOf(e) {
   const mods = [(e.ctrlKey || held.ctrl) && 'Ctrl', (e.altKey || held.alt) && 'Alt', shiftOf(e) && 'Shift',
@@ -58,7 +58,7 @@ function typing(t) {
 }
 
 // ---- running an action
-function radioFrame() { return ensureFrame(current() === 'explore' ? 'explore' : 'both'); }     // the tabs tuned by hand
+const radioFrame = () => ensureFrame('explore');          // the tab tuned by hand
 async function runAction(action) {
   if (action === 'tab_next' || action === 'tab_prev' || action === 'tab_radio') {
     const i = TABS.findIndex((t) => t.id === current());
@@ -96,7 +96,10 @@ function onKey(e) {
   runAction(action);
 }
 let wheelAcc = 0, wheelAt = 0;
+// Two fingers on a touchpad, not a wheel or dial: only there do Chrome and Safari give wheelDelta as exactly -3 x delta
+const touchpad = (e) => e.deltaMode === 0 && e.wheelDeltaX !== undefined && e.wheelDeltaX === -3 * e.deltaX && e.wheelDeltaY === -3 * e.deltaY;
 function onWheel(e) {
+  if (touchpad(e) && !/\+/.test(wheelCombo(e))) return;     // plain scrolling stays scrolling, whatever the wheel is assigned to
   const combo = wheelCombo(e);
   ctrl.last = combo; showLast();
   if (ctrl.learning) { e.preventDefault(); e.stopImmediatePropagation(); learn(combo); return; }

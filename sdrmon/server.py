@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """The web server. web/ is rx888-radio's interface; its calls (/api, /ws) go to one of two sdrapps: hf/ for
-what the RX888 covers, vhf/ for everything above that, on the B210 (radio_for says which). web/both/
+what the RX888 covers, vhf/ for everything above that, on the B210 (radio_for says which). web/explore.html
 is this project's page: one tuner over both radios, its calls under /both."""
 import asyncio
 import contextlib
@@ -93,7 +93,7 @@ def info(app):
             "vhf": b.info(), "gain_range_db": GAIN, "radios": {"hf": r.last, "vhf": b.last}}
 
 
-# -- the RX888 + B210 page ------------------------------------------------------------------------------
+# -- Explore: either radio ------------------------------------------------------------------------------
 @routes.get("/both/api/info")
 async def get_info(request):
     return web.json_response(info(request.app))
@@ -137,6 +137,16 @@ async def ws_status(request):
             await asyncio.sleep(1)
     await serve(ws, client, nothing, repeat())
     return ws
+
+
+@routes.get("/both/")
+@routes.get("/both/index.html")
+@routes.get("/survey.html")
+@routes.get("/uhf.html")
+async def moved(request):
+    """Pages Explore replaced in Dec 2026: bookmarks go there, on the same range."""
+    k = "uhf" if request.path == "/uhf.html" else request.query.get("range", "")
+    raise web.HTTPFound("/#" + (k if k in ("hf", "vhf", "uhf", "lband", "sband", "cband") else "explore"))
 
 
 # -- every page -----------------------------------------------------------------------------------------
@@ -184,7 +194,7 @@ async def ws_panels(request):
 
 SERVICES = "airband|safety|marine|aprs|uhf|p25"
 B210_CALLS = re.compile(rf"/(api|ws)/({SERVICES}|tv|survey|vhf|broadcast/fm|scan/(fm|air|2m|wx))(/|$)")
-B210_PAGES = {"airband", "aprs", "marine", "p25", "uhfvoice", "tv", "uhf", "survey", "safety", "both"}
+B210_PAGES = {"airband", "aprs", "marine", "p25", "uhfvoice", "tv", "safety"}
 
 
 async def radio_for(request):
@@ -202,12 +212,12 @@ async def radio_for(request):
         return app[R if session and not (DATA / m[1] / Path(session).name).is_dir() else B]
     if m := re.match(r"/api/tv/recordings/([^/]+)", path):
         return app[B if (DATA / "tv" / "recordings" / m[1]).exists() else R]
-    if path.startswith("/api/adsb"):                    # from the internet: fetched once, by the RX888's if it runs
-        return app[R if app[R].health else B]
+    if path.startswith("/api/adsb"):                    # the B210 hears the aircraft; the online feed is fetched once, by the same one
+        return app[B if app[B].health else R]
     if B210_CALLS.match(path):
         return app[B]
     page = URL(request.headers.get("Referer", "")).path
-    return app[B if page.startswith("/both/") or Path(page).stem in B210_PAGES else R]
+    return app[B if Path(page).stem in B210_PAGES else R]
 
 
 async def sdrapp(request):

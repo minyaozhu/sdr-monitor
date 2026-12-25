@@ -50,6 +50,7 @@ from . import tv as tvmod
 from .ssbvoice import SsbTranscriber
 from .p25live import P25Live, soften_wav
 from .store import Store
+from .survey import keep as keep_survey
 from .supervisor import Supervisor
 
 log = logging.getLogger("sdrapp")
@@ -1692,7 +1693,7 @@ def _survey_file(page: str) -> Path:
 async def survey_stream(lo_mhz: float = 200.0, hi_mhz: float = 1000.0, secs: float = 1.5, page: str = "uhf"):
     """A live VHF / UHF survey for a survey page (uhf: 200-1000 MHz, lband: 1000-1700 MHz), as NDJSON:
     {"partial": {start, av, mx, window, windows}} per tuner window (cells of 100 kHz from lo_mhz, dB above that
-    window's floor), then {"done": the whole survey}, also kept as that page's last survey. It steps the tuner, so
+    window's floor), then {"done": the whole survey}, also kept as that page's last survey (survey.py: a part goes into it). It steps the tuner, so
     the voice session must be paused ("pause" focus). hf (0.1-64 MHz, cells of 5 kHz) moves nothing and needs no pause."""
     out = _survey_file(page)
     focus = None
@@ -1706,7 +1707,7 @@ async def survey_stream(lo_mhz: float = 200.0, hi_mhz: float = 1000.0, secs: flo
 
     async def run(emit):
         r = await (S.scanner.survey_hf if page == "hf" else S.scanner.survey)(lo_mhz * 1e6, hi_mhz * 1e6, secs, on_window=emit)
-        out.write_text(json.dumps(r))
+        out.write_text(json.dumps(keep_survey(await survey_last(page), r)))
         return {k: v for k, v in r.items() if k not in ("av", "mx")}
     return _ndjson(run)
 
@@ -1722,7 +1723,7 @@ async def survey_stop():
 async def survey_last(page: str = "uhf"):
     """A survey page's last live survey (null if none yet)."""
     try:
-        return json.loads(_survey_file(page).read_text())
+        return {"parts": [], **json.loads(_survey_file(page).read_text())}
     except (OSError, ValueError):
         return None
 

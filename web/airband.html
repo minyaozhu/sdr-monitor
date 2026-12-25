@@ -190,6 +190,7 @@ button.on{background:var(--magenta)}
         <label><input type="checkbox" id="acShow" checked> Aircraft (ADS-B)</label>
         <label><input type="checkbox" id="acTrails" checked> Tracks</label>
         <label title="Aircraft from the adsb.fi online feed. Off: only the aircraft this receiver heard itself"><input type="checkbox" id="acFeed" checked> Online feed (adsb.fi)</label>
+        <button type="button" id="acPark" title="Parks the B210 at 1090 MHz and decodes aircraft for as long as it stays there. No B210 voice meanwhile">Track aircraft at 1090 MHz</button>
         <span class="aclegend" id="acLegend"></span>
         <span id="acStatus" class="lanesub"></span>
       </div>
@@ -243,7 +244,7 @@ button.on{background:var(--magenta)}
 <script src="clips.js?v=2"></script>
 <script src="statsreset.js?v=3" data-page="airband"></script>
 <script src="/api/region.js"></script>
-<script src="airband.js?v=35"></script>
+<script src="airband.js?v=36"></script>
 <script src="focus.js?v=3" data-focus="air" data-what="the airband (118–137 MHz)"></script>
 <script src="spectheme.js?v=3"></script>
 <script src="minispec.js?v=15"></script>

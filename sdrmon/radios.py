@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """The two radios. Each is run by an sdrapp and used here through its API: the RX888's is hf/ (port 8093), the B210's
-vhf/ (port 8092); services.py starts them. For the RX888 + B210 page this keeps one listening
+vhf/ (port 8092); services.py starts them. For Explore this keeps one listening
 channel per open use on each, labelled so that it can be cleaned up after a crash."""
 import asyncio
 import contextlib
