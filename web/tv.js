@@ -6,7 +6,7 @@
   const $ = (id) => document.getElementById(id);
   const chanSel = $('chan'), video = $('video');
   const MIN_DB = 15;            // stations weaker than this aren't listed: they don't decode reliably
-  let st = {}, hls = null, playing = null, scanning = false;
+  let st = {}, scanning = false;
 
   const mhz = (n) => ((tvBand.lowHz(n) + 3e6) / 1e6).toFixed(0);
   for (let n = 2; n <= 36; n++) chanSel.add(new Option(`${n} · ${mhz(n)} MHz`, n));
@@ -21,53 +21,10 @@
   }
   const say = (t) => { $('msg').textContent = t || ''; };
 
-  // ---- the player
-  function attach() {
-    const src = '/api/tv/live/live.m3u8';
-    if (playing === src) return;
-    detach();
-    playing = src;
-    if (window.Hls && Hls.isSupported()) {
-      hls = new Hls({liveSyncDurationCount: 3, manifestLoadingMaxRetry: 30, manifestLoadingRetryDelay: 1000});
-      hls.loadSource(src); hls.attachMedia(video);
-      hls.on(Hls.Events.ERROR, (_, d) => {
-        if (!d.fatal) return;
-        if (d.type === Hls.ErrorTypes.NETWORK_ERROR) hls.startLoad(); else if (d.type === Hls.ErrorTypes.MEDIA_ERROR) hls.recoverMediaError();
-      });
-    } else if (video.canPlayType('application/vnd.apple.mpegurl')) {
-      video.src = src;
-    } else { say('This browser cannot play HLS video.'); return; }
-    play();
-  }
-  // The browser may refuse to start with sound (no click on this page yet): start muted rather than not at all.
-  function play() {
-    video.play().catch(() => {
-      if (video.muted) return;
-      video.muted = true;
-      video.play().then(() => say('Playing muted: the browser wanted a click first. Unmute with the speaker button.')).catch(() => {});
-    });
-  }
-  // A gap in the stream's timeline (a fade, a moment of lost data) leaves the player waiting at the hole for
-  // ever: if the picture hasn't moved for 4 s while playing, jump to the live edge, and if that doesn't help,
-  // load the stream again.
-  let lastT = -1, stuckSince = 0, jumps = 0;
-  setInterval(() => {
-    if (!playing || video.paused) { stuckSince = 0; return; }
-    const now = Date.now();
-    if (video.currentTime !== lastT) { lastT = video.currentTime; stuckSince = 0; jumps = 0; return; }
-    if (!stuckSince) { stuckSince = now; return; }
-    if (now - stuckSince < 4000) return;
-    stuckSince = now;
-    const edge = hls && hls.liveSyncPosition;
-    if (edge && jumps < 2 && edge > video.currentTime + 1) { jumps++; video.currentTime = edge; play(); }
-    else { jumps = 0; const p = playing; detach(); if (p) attach(); }
-  }, 1000);
-
-  function detach() {
-    if (hls) { hls.destroy(); hls = null; }
-    if (playing) { video.removeAttribute('src'); video.load(); }
-    playing = null;
-  }
+  // ---- the player (tvplayer.js). Started from another tab (Explore), it plays there: here only once this tab is looked at
+  const player = TvPlayer(video, say);
+  let mine = false;
+  const attach = () => { if (mine || video.clientWidth) player.attach(); }, detach = player.detach;
 
   // ---- state
   const dur = (s) => { s = Math.max(0, Math.round(s)); const m = Math.floor(s / 60); return `${m}:${String(s % 60).padStart(2, '0')}`; };
@@ -115,7 +72,7 @@
     $('facts').innerHTML = f.join('');
     if (st.error) say(st.error);              // also why it stopped: another tab took the tuner
 
-    if (st.state === 'live' && st.live) attach(); else if (st.state !== 'live') detach();
+    if (st.state === 'live' && st.live) attach(); else if (st.state !== 'live') { detach(); if (st.state === 'off') mine = false; }
     renderStations();
   }
 
@@ -158,7 +115,7 @@
   async function start() {
     say('');
     try { localStorage.setItem('tv.channel', chanSel.value); } catch (e) { /* private window */ }
-    $('watch').disabled = true;
+    $('watch').disabled = true; mine = true;
     try { detach(); st = await api('/start', {channel: +chanSel.value}); } catch (e) { say(e.message); }
     render();
   }

@@ -903,6 +903,22 @@ def test_eibi_season_days_and_on_air(tmp_path, monkeypatch):
     assert e.on_air(when=sat_0030)[0]["language"] == "English" and e.on_air(when=sat_0030)[0]["target_name"] == "North America"
 
 
+def test_eibi_replaces_an_error_page_saved_as_the_schedule(tmp_path, monkeypatch):
+    head = "kHz:75;Time(UTC):93;Days:59;ITU:49;Station:201;Lng:49;Target:62;Remarks:135;P:35;Start:60;Stop:60;\n"
+    monkeypatch.setattr(broadcast, "season", lambda today=None: "b26")
+    (tmp_path / "sked-a26.csv").write_text(head + "9410;0000-2400;;G;Summer;E;NAm;;1;;\n")
+    (tmp_path / "sked-b26.csv").write_text("<HTML><TITLE>404 Not Found</TITLE></HTML>")
+    tries = []
+    monkeypatch.setattr(broadcast.Eibi, "fetch", lambda self, s: tries.append(s) and False)
+    e = broadcast.Eibi(tmp_path)                                  # not to be had: last season's
+    assert tries == ["b26"] and e.file == "sked-a26.csv" and not e.stale()
+    e.tried -= e.RETRY_SEC + 1
+    assert e.stale()
+    monkeypatch.setattr(broadcast.Eibi, "fetch", lambda self, s: (self.folder / f"sked-{s}.csv").write_text(head + "9410;0000-2400;;G;Winter;E;NAm;;1;;\n"))
+    e.load()
+    assert e.file == "sked-b26.csv" and [x["station"] for x in e.on_air()] == ["Winter"] and not e.stale()
+
+
 def test_broadcast_station_tables():
     s = broadcast.stations()
     assert {x["call"] for x in s["am"]} >= {"KCBS", "KNBR"}
@@ -1576,6 +1592,112 @@ def test_ssb_transcripts_api(tmp_path, monkeypatch):
     assert [r["text"] for r in c.get("/api/ssb/transcripts").json()] == ["CQ CQ this is W6ABC"]   # no-words hidden
     assert len(c.get("/api/ssb/transcripts?empty=true").json()) == 2
     assert c.get("/api/ssb/transcripts?after=15&empty=true").json()[0]["t0"] == 20.0
+
+
+def test_other_pages_transcribe_too_each_into_its_own_list(tmp_path, monkeypatch):
+    from sdrapp import ssbvoice
+    ch = SimpleNamespace(freq_hz=88.5e6, mode="wfm", sample_rate=48000)
+    subs, nch = [], {"n": 2}
+    rtp = SimpleNamespace(subscribe=lambda s, cb: subs.append(cb), unsubscribe=lambda s, cb: subs.remove(cb), channels=lambda s: nch["n"])
+    tr = ssbvoice.SsbTranscriber(SimpleNamespace(channels={7: ch}), rtp, tmp_path)
+    fed = []
+    tr.beat(7, page="broadcast")
+    assert tr.seg.rate == 16000 and tr.seg.soft == ssbvoice.SOFT_SEC and tr.status()["page"] == "broadcast"
+    monkeypatch.setattr(tr.seg, "feed", lambda a, t: fed.append(a) or [])
+    t = np.arange(4801) / 48000                                              # an odd length: the thirds go on across pieces
+    mono = (8000 * np.sin(2 * np.pi * 1000 * t)).astype("<i2")
+    subs[0](np.stack([mono, mono], 1).astype("<i2").tobytes(), 0, 0)         # stereo ...
+    nch["n"] = 1
+    subs[0](mono.tobytes(), 0, 1)                                            # ... and, the pilot lost, mono
+    assert sum(map(len, fed)) == -(-2 * 4801 // 3) and abs(int(fed[0][800:].max()) - 8000) < 150
+    # the next station: what was said on the last one keeps its frequency, and goes to this page's list
+    monkeypatch.setattr(tr.seg, "flush", lambda: [{"audio": np.zeros(16000, np.int16), "t0": 100.0, "t1": 101.0, "voiced": 0.5}])
+    ch.freq_hz = 94.1e6
+    subs[0](mono.tobytes(), 0, 2)
+    u = tr.q.get_nowait()
+    assert u["freq_hz"] == 88.5e6 and u["rate"] == 16000 and tr.at[0] == 94.1e6
+    tr._save(u, {"text": "the news"})
+    tr._save({**u, "page": "ssb", "t0": 200.0}, {"text": "CQ"})
+    assert [r["text"] for r in tr.transcripts(page="broadcast")] == ["the news"]
+    assert [r["text"] for r in tr.transcripts(page="ssb")] == ["CQ"] and len(tr.transcripts()) == 2
+    tr.beat(7, page="explore")                                               # another page, the same channel
+    assert tr.page == "explore" and len(subs) == 1
+
+
+def test_a_long_talk_is_cut_at_a_short_pause():
+    from sdrapp.ssbvoice import FRAME_SEC, Segmenter
+    fr = np.zeros(640, np.int16)
+    def run(soft):
+        s, out = Segmenter(16000, soft), []
+        for k in range(int(28 / FRAME_SEC)):
+            out += s._frame(fr, k % 50 < 42, k * FRAME_SEC)                  # a 0.32 s pause every 2 s
+        return out
+    assert run(None) == [] and 15 <= run(15.0)[0]["t1"] - run(15.0)[0]["t0"] < 18
+
+
+def test_ssb_other_languages_are_translated(monkeypatch):
+    from sdrapp import speech, translate
+    from sdrapp.ssbvoice import SsbTranscriber
+    u = {"audio": np.zeros(12000, np.int16), "rate": 12000}
+    monkeypatch.setattr(speech, "transcribe", lambda a, rate, pr: {"text": "CQ CQ", "text_atc": "CQ"})
+    monkeypatch.setattr(speech, "transcribe_foreign", lambda a, rate: None)
+    assert SsbTranscriber._read(u) == {"text": "CQ CQ", "text_atc": "CQ"}                      # English: as before
+    monkeypatch.setattr(speech, "transcribe_foreign", lambda a, rate: {"text": "buenas noches", "lang": "Spanish"})
+    monkeypatch.setattr(translate, "to_english", lambda text, lang: "good evening")
+    assert SsbTranscriber._read(u) == {"text": "good evening", "lang": "Spanish", "orig": "buenas noches"}
+
+    def no_model(text, lang):
+        raise RuntimeError("LM Studio isn't installed")
+    monkeypatch.setattr(translate, "to_english", no_model)
+    assert SsbTranscriber._read(u) == {"text": "buenas noches", "lang": "Spanish"}             # as spoken
+
+
+def test_only_clearly_foreign_speech_leaves_the_english_reading(monkeypatch):
+    import sys
+    import types
+    from sdrapp import speech
+    seg = {"text": " Hola.", "no_speech_prob": 0.0, "compression_ratio": 1.0, "avg_logprob": -0.5}
+    fake = types.ModuleType("mlx_whisper")
+    fake.transcribe = lambda x, **kw: {"segments": [seg]} if kw["language"] == "es" else None
+    tok = types.ModuleType("mlx_whisper.tokenizer")
+    tok.LANGUAGES = {"es": "spanish", "ja": "japanese"}
+    monkeypatch.setitem(sys.modules, "mlx_whisper", fake)
+    monkeypatch.setitem(sys.modules, "mlx_whisper.tokenizer", tok)
+    a = np.ones(12000, np.int16)
+    for p, want in (({"en": .9, "es": .1}, None), ({"ja": .39, "en": .3}, None), ({"es": .95, "en": .02}, {"text": "Hola.", "lang": "Spanish"})):
+        monkeypatch.setattr(speech, "_languages", lambda x, p=p: p)
+        assert speech.transcribe_foreign(a) == want
+    x = np.ones(16000 * 20, np.float32)
+    x[16000 * 6:16000 * 6 + 6400] = 0                                                           # a pause at 6.0-6.4 s
+    cut = speech.pieces(x)
+    assert abs(len(cut[0]) / 16000 - 6.2) < 0.15 and sum(map(len, cut)) == len(x) and max(map(len, cut)) <= 16000 * 9.8
+    assert speech.transcribe_foreign(np.ones(12000 * 20, np.int16))["text"].count("Hola.") > 1   # 20 s: read in pieces
+    seg["text"] = " ¡Gracias!"                                                                  # its filler for noise
+    assert speech.transcribe_foreign(a) == {"text": "", "lang": "Spanish"}
+    seg.update(text=" Hola.", avg_logprob=-2.1)                                                 # guessing
+    assert speech.transcribe_foreign(a) == {"text": "", "lang": "Spanish"}
+
+
+def test_translator_shares_memory_with_the_summary_model(monkeypatch, tmp_path):
+    import json
+    from sdrapp import summary, translate
+    calls, loaded = [], []
+
+    def lms(*args, timeout=0):
+        calls.append(args[0])
+        return json.dumps(loaded) if args[0] == "ps" else ""
+    monkeypatch.setattr(summary, "_lms", lms)
+    monkeypatch.setattr(summary, "server_up", lambda: True)
+    monkeypatch.setattr(summary, "start_server", lambda say=None: None)
+    monkeypatch.setattr(summary, "MODEL_LOCK", tmp_path / "lock")
+    assert translate._model() == translate.IDENT and "load" in calls
+    loaded.append({"identifier": "sdrapp-summary", "modelKey": summary.MODEL})
+    calls.clear()
+    assert translate._model() == "sdrapp-summary" and "load" not in calls                      # the big one is there: that
+    loaded[:] = [{"identifier": translate.IDENT, "modelKey": translate.MODEL}]
+    calls.clear()
+    summary.ensure_model()
+    assert calls == ["ps", "unload", "load"]                                                   # room for the big one first
 
 
 # ---- SSB auto-tune (sdrapp/ssbtune.py) ------------------------------------------------------------

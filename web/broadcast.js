@@ -1,295 +1,552 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Broadcast Radio: Bay Area AM/FM stations and scheduled shortwave broadcasters; scan, then click to listen.
+// The Broadcast tab: AM, shortwave and FM as one live spectrum + waterfall each, with the stations' names on it. Built like
+// the SSB tab (ssb.js). AM and shortwave come from the RX888, which hears them all the time; FM from the B210, wherever its
+// tuner is: it moves here only on a click.
+//   /ws/panels    one feed per band; feed 0 is the B210's window      /api/broadcast/stations, sw/now   who is where
+//   /api/channels, /ws/audio     the station being heard, this page's own      /api/broadcast/fm/stereo   who sends stereo
 'use strict';
 
 const $ = (id) => document.getElementById(id);
-const api = async (p, opts) => {
-  const r = await fetch(p, opts);
-  if (!r.ok) throw new Error((await r.json().catch(() => ({}))).detail || r.statusText);
+const esc = (x) => String(x ?? '').replace(/[&<>"]/g, (c) => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'})[c]);
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const keep = {get: (k, d) => { try { return localStorage.getItem('broadcast.' + k) ?? d; } catch (e) { return d; } },
+  set: (k, v) => { try { localStorage.setItem('broadcast.' + k, v); } catch (e) { /* private window */ } }};
+const api = async (method, path, body) => {
+  const r = await fetch(path, {method, headers: body ? {'Content-Type': 'application/json'} : {}, body: body ? JSON.stringify(body) : undefined});
+  if (!r.ok) throw Object.assign(new Error((await r.json().catch(() => ({}))).detail || r.statusText), {status: r.status});
   return r.json();
 };
-const post = (p, b) => api(p, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(b)});
-const esc = (x) => String(x ?? '').replace(/[&<>"]/g, (c) => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'})[c]);
-const khz = (f) => (f / 1e3).toLocaleString(undefined, {maximumFractionDigits: 1});
-const mhzs = (f) => (f / 1e6).toFixed(1);
-
+const wsUrl = (p) => (location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + p;
+const T = () => specTheme.t();
 // the region's broadcast bands (window.REGION from /api/region.js; US values if it didn't load)
 const BC = window.REGION || {mw: [530e3, 1700e3, 10e3], fm: [88.1e6, 107.9e6, 200e3]};
-const S = {stereo: {}, stereoAt: 0, sec: 'am', st: null, sw: null, hits: {am: {}, fm: {}, sw: {}}, scanned: {}, playing: null, chans: {}};
+const isFm = (f) => f > 30e6, isMw = (f) => f <= BC.mw[1] + 15e3;
+const khz = (f) => (f / 1e3).toLocaleString('en-US', {maximumFractionDigits: 2});
+const fstr = (f) => (isFm(f) ? (f / 1e6).toFixed(+(f / 1e5).toFixed(3) % 1 ? 2 : 1) : khz(f)), unit = (f) => (isFm(f) ? 'MHz' : 'kHz');
 
-// ------------------------------------------------------------------ receiver input
-// AM and shortwave are on the RX888, which hears all of HF at once; FM is on the B210, whose tuner comes to the station unless
-// it covers it already. Either way the radio is this tab's from then on (sdrapp/ownership.py), and the other tabs keep what
-// the tuner still reaches. scan: an FM scan steps the tuner across the band and puts it back, so it needn't be there first.
-async function ensureInput(sec, freq, scan = false) {
-  const fm = sec === 'fm', on = `?radio=${fm ? 'b210' : 'rx888'}`;            // which radio's calls (sdrmon/server.py)
-  await post('/api/voice/focus' + on, {focus: fm ? 'pause' : 'hf', owner: 'broadcast', ...(fm && !scan ? {need: [freq - 0.15e6, freq + 0.15e6]} : {})});
-  window.dispatchEvent(new Event('receiver'));
+const SCAN_MS = 2000, KEEP_MS = 120000;                  // a look every 2 s; a station not heard for 2 minutes leaves the list
+const MIN_DB = 10, CARRIER = 8, FM_DB = 8, HUMP = 3;     // dB: above the band's floor, a carrier over what is beside it, FM above the floor, an FM station's middle over its edges
+const TOP = 25, B = 20;                                  // TOP: the bands' row, B: the frequencies' row, px
+const st = {group: 'am', stations: null, sw: null, stereo: {}, heard: new Map(), bands: [], view: null, total: 0, sigs: [], ch: null, chFm: false, tuned: null, listening: false, job: 0, stereoAt: 0};
+let noteTimer = null;
+function note(text, bad) {
+  $('note').textContent = text; $('note').style.color = bad ? 'var(--bad)' : 'var(--accent)';
+  clearTimeout(noteTimer); noteTimer = setTimeout(() => { $('note').textContent = ''; }, 8000);
 }
-// the spectrum tile's click: the station playing, else the middle of FM
-window.receiverFocus = {me: 'broadcast',
-  claim: () => ensureInput('fm', S.playing && S.playing.sec === 'fm' ? S.playing.freq : (BC.fm[0] + BC.fm[1]) / 2).then(() => '', (e) => e.message)};
 
-// ------------------------------------------------------------------ player
-const audio = {ctx: null, gain: null, ws: null, next: 0, ssrc: null, retry: null};
-async function play(item) {
-  const sec = item.sec, freq = item.freq_hz, band = sec === 'fm' ? 'vhf' : 'hf', mode = sec === 'fm' ? 'wfm' : 'am';
-  $('nowName').textContent = 'Tuning…'; $('nowMeta').textContent = '';
-  try {
-    await ensureInput(sec, freq);
-    let ssrc = S.chans[band];
-    if (ssrc) {
-      try { await api(`/api/channels/${ssrc}`, {method: 'PATCH', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({freq_hz: freq, mode})}); }
-      catch (e) { ssrc = null; }
+// ------------------------------------------------------------------ the bands, end to end
+// u: a place on the joined axis. A band takes its own width in Hz, a narrow one at least 110 kHz so it can be read.
+const GROUPS = {am: 'AM', sw: 'Shortwave', fm: 'FM'};
+const STEPS = {am: [BC.mw[2], 1e3], sw: [5e3, 1e3], fm: [BC.fm[2], BC.fm[2] / 2]};
+const RANGE = {am: 55, sw: 45, fm: 45};                  // dB, the waterfall's
+const groupOf = (f) => (isFm(f) ? 'fm' : isMw(f) ? 'am' : 'sw');
+const grid = (g, f) => { const s = STEPS[g][0], z = g === 'sw' ? 0 : g === 'am' ? BC.mw[0] : BC.fm[0]; return z + Math.round((f - z) / s) * s; };
+function layBands() {
+  const l = st.group === 'am' ? [{name: 'AM', lo: BC.mw[0] - 10e3, hi: BC.mw[1] + 10e3}] : st.group === 'fm' ? [{name: 'FM', lo: BC.fm[0] - 0.6e6, hi: BC.fm[1] + 0.2e6}]
+    : (st.sw ? st.sw.bands : []).map((b) => ({name: b.name.replace('m', ' m'), lo: b.start_hz, hi: b.stop_hz}));
+  let u = 0; for (const b of l) { b.u = u; b.w = Math.max(110e3, b.hi - b.lo); u += b.w; }
+  st.bands = l; st.total = u; st.view = l.length ? [0, u] : null;
+}
+function setGroup(g) {                                   // what is being heard goes on
+  st.group = g; keep.set('group', g); close();
+  st.sigs = []; st.scanned = 0; rows.length = 0; names = []; overBand = null; where = null;
+  layBands(); drawGroups(); drawZooms(); drawRx(); drawList(); look(); if (st.view) draw(true);
+}
+function drawGroups() {
+  $('groups').innerHTML = Object.entries(GROUPS).map(([g, name]) => `<button data-g="${g}" aria-pressed="${g === st.group}">${name}</button>`).join('');
+  $('heard').checked = keep.get('heard.' + st.group, st.group === 'sw' ? '1' : '0') === '1'; $('probe').hidden = st.group !== 'fm';
+}
+$('groups').addEventListener('click', (e) => { const g = e.target.dataset.g; if (g && g !== st.group) setGroup(g); });
+const U = (b, f) => b.u + (f - b.lo) / (b.hi - b.lo) * b.w;
+const F = (b, u) => b.lo + (u - b.u) / b.w * (b.hi - b.lo);
+const bandAt = (u) => st.bands.find((b) => u < b.u + b.w) || st.bands.at(-1);
+const bandOf = (f) => st.bands.find((b) => f >= b.lo - 3e3 && f <= b.hi + 3e3);
+const X = (u, w) => (u - st.view[0]) / (st.view[1] - st.view[0]) * w;
+const alone = () => st.bands.find((b) => Math.abs(b.u - st.view[0]) < 1 && Math.abs(b.u + b.w - st.view[1]) < 1);
+const minSpan = () => (st.group === 'fm' ? 1e6 : 15e3);
+function setView(a, b) {
+  const span = clamp(b - a, minSpan(), st.total); a = clamp((a + b - span) / 2, 0, st.total - span);
+  st.view = [a, a + span]; drawZooms(); draw(true);
+}
+const showBand = (b) => (b && alone() !== b ? setView(b.u, b.u + b.w) : setView(0, st.total));
+
+// Who is on a frequency: the Bay Area list, or the shortwave schedule of this hour
+function who(f) {
+  const g = groupOf(f);
+  if (g !== 'sw') { const s = st.stations && st.stations[g].find((x) => Math.abs(x.freq_hz - f) < (g === 'fm' ? 60e3 : 2e3)); return s ? {name: s.call.replace(/-FM$/, ''), sub: `${s.format} · ${s.city}`} : null; }
+  const l = (st.sw ? st.sw.now : []).filter((x) => Math.abs(x.khz * 1e3 - f) < 2.5e3); if (!l.length) return null;
+  const all = (k) => [...new Set(l.map((x) => x[k]))].join(', ');
+  return {name: [...new Set(l.map((x) => x.station))].join(' / '), sub: `${all('language')} → ${all('target_name')} · ${l.map((x) => eibiPt(x.time)).join(', ')}`};
+}
+
+// ------------------------------------------------------------------ the feeds
+let ws = null, feeds = new Map(), tuner = null;          // feeds: id -> band; tuner: the B210's window
+const pct = (a, q) => { const s = Float32Array.from(a).filter((x) => x === x).sort(); return s[Math.floor(s.length * q)]; };
+function open() {
+  const fm = st.group === 'fm', w = ws = new WebSocket(wsUrl('/ws/panels')); w.binaryType = 'arraybuffer'; feeds = new Map(fm ? [[0, st.bands[0]]] : []);
+  w.onopen = () => w.send(JSON.stringify({ranges: fm ? [] : st.bands.map((b) => [b.lo, b.hi])}));
+  w.onmessage = (e) => {
+    if (typeof e.data === 'string') {
+      const d = JSON.parse(e.data); if (!fm) for (const f of d.feeds || []) feeds.set(f.id, st.bands.find((b) => b.lo === f.lo && b.hi === f.hi));
+      if (d.vhf) { if (fm && tuner && tuner.center_hz !== d.vhf.center_hz) st.bands[0].raw = null; tuner = d.vhf; }
+      return;
     }
-    if (!ssrc) { ssrc = (await post('/api/channels', {freq_hz: freq, mode, band, label: 'broadcast'})).ssrc; S.chans[band] = ssrc; }
-    if (sec === 'fm') await setStereo(stereoPref());
-    if (!audio.ctx) { audio.ctx = new AudioContext(); audio.gain = audio.ctx.createGain(); audio.gain.connect(audio.ctx.destination); }
-    audio.ctx.resume(); audio.gain.gain.value = +$('vol').value;
-    connect(ssrc);
-    audioFocus.claim(stop);
-    S.playing = {sec, freq};
-    $('nowName').textContent = item.title;
-    $('nowMeta').textContent = `${sec === 'fm' ? mhzs(freq) + ' MHz' : khz(freq) + ' kHz'} · ${item.sub || ''}`;
-    $('stop').disabled = false;
-    $('stereoWrap').style.display = sec === 'fm' ? '' : 'none';
-  } catch (e) { $('nowName').textContent = 'Could not tune'; $('nowMeta').textContent = e.message; }
-  draw();
+    const v = new DataView(e.data), b = feeds.get(v.getUint32(0, true)); if (!b || Date.now() / 1000 - v.getFloat64(20, true) > 3) return;      // the other radio's, or a remembered picture
+    const first = v.getFloat64(4, true), bin = v.getFloat32(12, true), db = new Float32Array(e.data.slice(28));
+    if (fm) join(b, first, bin, db); else take(b, first, bin, db);
+  };
+  w.onclose = () => { if (ws !== w) return; ws = null; setTimeout(() => { if (!ws && shown()) open(); }, 1500); };
 }
-function connect(ssrc) {
-  clearTimeout(audio.retry); audio.retry = null;      // a pending reconnect is for the stream being replaced
-  if (audio.ws) { const w = audio.ws; audio.ws = null; w.onmessage = w.onclose = null; w.close(); }
-  audio.ssrc = ssrc;
-  if (!ssrc) return;
-  audio.next = 0;
-  const ws = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + `/ws/audio/${ssrc}`);
-  ws.binaryType = 'arraybuffer';
-  ws.onmessage = (e) => {
-    const hdr = new DataView(e.data).getUint32(0, true), rate = hdr & 0x7fffffff, nch = hdr >>> 31 ? 2 : 1;
-    if (nch === 2) S.stereoAt = performance.now();
-    const pcm = new Int16Array(e.data, 4), frames = Math.floor(pcm.length / nch);
-    if (!frames) return;
-    const buf = audio.ctx.createBuffer(nch, frames, rate);
-    for (let c = 0; c < nch; c++) { const out = buf.getChannelData(c); for (let k = 0; k < frames; k++) out[k] = pcm[k * nch + c] / 32768; }
-    const src = audio.ctx.createBufferSource(); src.buffer = buf; src.connect(audio.gain);
-    const now = audio.ctx.currentTime;
-    if (audio.next < now + 0.05 || audio.next > now + 1.0) audio.next = now + 0.25;
+function close() { const w = ws; ws = null; if (w) w.close(); for (const b of st.bands) { b.now = b.raw = b.avg = b.lin = null; } began = 0; }
+// The B210's window comes in three pieces, wider than FM: each goes into its place; what the tuner doesn't reach stays empty
+function join(b, first, bin, db) {
+  if (!b.raw || Math.abs(b.rawBin - bin) > 1e-3) { b.raw = new Float32Array(Math.ceil((b.hi - b.lo) / bin)).fill(NaN); b.rawBin = bin; b.now = null; }
+  const at = Math.round((first - b.lo) / bin); if (at >= b.raw.length || at + db.length <= 0) return;
+  for (let i = Math.max(0, -at); i < db.length && at + i < b.raw.length; i++) b.raw[at + i] = db[i];
+  take(b, b.lo, bin, b.raw);
+}
+function take(b, first, bin, raw) {
+  const fl = pct(raw, 0.2); if (fl == null) return;
+  b.floor = b.floor == null || !b.now ? fl : b.floor + (Math.abs(fl - b.floor) > 3 ? 1 : 0.1) * (fl - b.floor);        // a jump (a feed just opened) at once
+  const db = raw.map((x) => x - b.floor), same = (a) => a && a.length === db.length;
+  if (!b.now) b.since = Date.now();
+  b.first = first; b.bin = bin; b.now = db; b.at = Date.now();
+  if (!same(b.avg)) b.avg = Float32Array.from(db); else for (let i = 0; i < db.length; i++) b.avg[i] = b.avg[i] === b.avg[i] ? b.avg[i] + 0.3 * (db[i] - b.avg[i]) : db[i];
+  b.held = same(b.held) ? b.held.map((x, i) => (x >= db[i] ? x : db[i])) : db;
+  if (Date.now() - b.since < 1000) return;
+  if (!same(b.lin)) b.lin = Float64Array.from(db, (x) => 10 ** (x / 10)); else for (let i = 0; i < db.length; i++) { const p = 10 ** (db[i] / 10); b.lin[i] = b.lin[i] === b.lin[i] ? b.lin[i] + 0.1 * (p - b.lin[i]) : p; }      // for the scan: the power over some seconds
+}
+
+// ------------------------------------------------------------------ the scan
+// Stations keep to a raster, so each place on it is looked at. AM: a carrier, standing over the sound beside it. FM: up on both
+// sides of its middle (a neighbor's digital sidebands cover only one; two strong neighbors' both, so an unlisted one between
+// such two doesn't count), and stronger there than at its edges. What is on a list, or was heard just now, may be a little weaker.
+let began = 0;                                           // when the last scan began
+function startScan() {
+  if (!st.bands.some((b) => b.now && b.lin)) return;
+  began = Date.now(); for (const b of st.bands) if (b.lin) scanBand(b);
+  st.sigs = st.sigs.filter((s) => Date.now() - s.at < KEEP_MS); st.scanned = Date.now();
+  for (const s of st.sigs) st.heard.set(s.dial, s.at);
+  drawList(); placeNames(); drawSpec();
+}
+const isOn = (s) => s.at === s.band.scanned;
+function scanBand(b) {
+  const now = b.scanned = Date.now(), g = st.group, step = STEPS[g][0], dB = (p) => 10 * Math.log10(p + 1e-9);
+  const cut = (f, lo, hi) => { const out = []; for (let i = Math.max(0, Math.round((f + lo - b.first) / b.bin)); i <= Math.min(b.lin.length - 1, Math.round((f + hi - b.first) / b.bin)); i++) out.push(b.lin[i]); return out; };
+  const mean = (l) => (l.length ? dB(l.reduce((a, x) => a + x, 0) / l.length) : NaN);
+  for (let f = grid(g, b.lo); f <= b.hi; f += step) {
+    if (f < b.lo + 1e3 || f > b.hi - 1e3) continue;
+    const known = who(f), was = st.sigs.find((s) => s.dial === f); let v;
+    if (g === 'fm') {
+      v = Math.min(mean(cut(f, -60e3, -5e3)), mean(cut(f, 5e3, 60e3)));
+      if (!(v >= FM_DB) || v - Math.max(mean(cut(f, -100e3, -85e3)), mean(cut(f, 85e3, 100e3))) < (known ? HUMP - 1 : HUMP)) continue;
+      if (!known && [-step, step].every((d) => mean(cut(f + d, -60e3, 60e3)) > v + 3)) continue;
+    } else {
+      v = dB(Math.max(...cut(f, -150, 150))); const side = pct([...cut(f, -step / 2 + 300, -900), ...cut(f, 900, step / 2 - 300)], 0.5);
+      const less = known || was ? 3 : 0; if (!(v >= MIN_DB - less) || v - dB(side) < CARRIER - less) continue;
+    }
+    const h = {f, dial: f, band: b, db: was ? was.db + 0.4 * (v - was.db) : v, title: known ? known.name : '', at: now};
+    if (was) Object.assign(was, h); else st.sigs.push(h);
+  }
+}
+let pressed = false, items = [];                         // the list isn't redrawn under a press: the click would be lost
+const ago = (ms) => (ms < 60e3 ? `${Math.round(ms / 1000)} s` : ms < 3600e3 ? `${Math.round(ms / 60e3)} min` : `${Math.floor(ms / 3600e3)} h`) + ' ago';
+const stKey = (f) => String(Math.round(f / 1e5) * 100), sendsStereo = (f) => isFm(f) && (st.stereo[stKey(f)] || {}).stereo === true;
+function stereoOf(f) {                                   // from the last stereo check, or heard while listening
+  const v = isFm(f) && st.stereo[stKey(f)]; if (!v) return '';
+  return v.stereo === true ? ' <i title="Sends stereo">ST</i>' : v.weak ? ' <i class="m" title="Too weak here for stereo">weak</i>' : v.stereo === false ? ' <i class="m" title="Comes in clearly, without stereo">mono</i>' : '';
+}
+function drawList() {
+  if (pressed) return;
+  const g = st.group, fs = new Set(st.sigs.map((s) => s.dial)), q = $('find').value.trim().toLowerCase(), only = $('heard').checked;
+  for (const f of g === 'sw' ? (st.sw ? st.sw.now : []).map((x) => grid('sw', x.khz * 1e3)) : st.stations ? st.stations[g].map((x) => x.freq_hz) : []) fs.add(f);
+  items = [...fs].map((f) => { const s = st.sigs.find((x) => x.dial === f), w = who(f), at = s ? s.at : st.heard.get(f) || 0; return {f, s, w, at, on: !!s && isOn(s)}; });
+  const on = items.filter((x) => x.on).length;
+  $('nSig').textContent = st.scanned ? `${on} on the air here` : 'Stations';
+  items = items.filter((x) => (!only || x.s) && (!q || `${fstr(x.f)} ${x.w ? x.w.name + ' ' + x.w.sub : ''}`.toLowerCase().includes(q)));
+  items.sort($('sort').value === 'mhz' ? (a, b) => a.f - b.f : (a, b) => b.on - a.on || (a.on ? b.s.db - a.s.db : b.at - a.at) || a.f - b.f);
+  $('list').innerHTML = items.map(({f, s, w, at, on}) => `<button class="sig${on || !st.scanned ? '' : ' gone'}" data-f="${f}" aria-pressed="${!!st.tuned && Math.abs(st.tuned.freq - f) < 1000}"><b>${fstr(f)} ${w ? esc(w.name) : ''}${stereoOf(f)}</b><b>${on ? `+${Math.round(s.db)} dB` : ''}</b>
+    <span title="${w ? esc(w.sub) : ''}">${w ? esc(w.sub) : g === 'sw' ? 'Not in this hour\'s schedule' : 'Not in the Bay Area list'}</span><span>${on ? '' : at ? ago(Date.now() - at) : st.scanned ? 'not heard' : ''}</span></button>`).join('')
+    || `<p class="muted">${q ? 'No match.' : st.scanned ? 'Nothing heard.' : 'The first scan takes a few seconds.'}</p>`;
+}
+$('list').addEventListener('click', (e) => { const b = e.target.closest('.sig'); if (b) tuneTo(+b.dataset.f); });
+$('list').addEventListener('pointerdown', () => { pressed = true; });
+for (const k of ['pointerup', 'pointercancel']) addEventListener(k, () => { if (pressed) setTimeout(() => { pressed = false; drawList(); }, 0); });
+$('sort').value = keep.get('sort', 'mhz'); $('sort').addEventListener('change', () => { keep.set('sort', $('sort').value); drawList(); });
+$('heard').addEventListener('change', () => { keep.set('heard.' + st.group, $('heard').checked ? '1' : '0'); drawList(); });
+$('find').addEventListener('input', drawList);
+async function loadSw() { try { st.sw = await api('GET', '/api/broadcast/sw/now'); } catch (e) { if (!st.sw) st.sw = {bands: [], now: []}; } }
+setInterval(async () => { await loadSw(); if (st.group === 'sw') { if (!st.bands.length) setGroup('sw'); drawList(); } }, 5 * 60000);      // the schedule changes on the hour and half hour
+$('probe').addEventListener('click', async () => {       // listens to each station heard for some seconds (sdrapp/server.py)
+  const fs = st.sigs.filter(isOn).map((s) => s.dial); if (!fs.length) { note('No FM station heard yet', true); return; }
+  $('probe').disabled = true; $('probe').textContent = 'Checking…';
+  try { st.stereo = (await postStream('/api/broadcast/fm/stereo/stream', {freqs_hz: fs}, (part) => { st.stereo = {...st.stereo, ...part}; drawList(); })).known; } catch (e) { note('Could not check: ' + e.message, true); }
+  $('probe').disabled = false; $('probe').textContent = 'Check stereo'; drawList();
+});
+
+// ------------------------------------------------------------------ where the B210 is
+let where = null, coming = 0;                            // where: whose it is (sdrapp/ownership.py); coming: until when it may be on its way
+const covers = (f) => !!tuner && !!tuner.center_hz && Math.abs(f - tuner.center_hz) < tuner.span_hz / 2 - 0.15e6;
+const away = () => st.group === 'fm' && !!tuner && !!tuner.center_hz && (tuner.center_hz + tuner.span_hz / 2 < st.bands[0].lo || tuner.center_hz - tuner.span_hz / 2 > st.bands[0].hi);
+async function look() { if (st.group !== 'fm' || !shown()) return; try { where = await api('GET', '/api/voice/focus?radio=b210'); } catch (e) { /* restarting */ } }
+setInterval(look, 2000);
+function awayText() {
+  if (Date.now() < coming) return 'Tuning the B210…';
+  if (where && where.busy) return `B210 is busy: ${where.busy}`;
+  const tab = where && where.owner && where.owner !== 'broadcast' ? (where.label || '').replace(/^the | tab$/g, '') : '';
+  return `B210 is ${tab ? `on ${tab}` : `at ${(tuner.center_hz / 1e6).toFixed(1)} MHz`}. Click to tune here.`;
+}
+// Makes the radio this tab's (the other tabs keep what the tuner still reaches). FM: brings the tuner to the station unless it covers it
+const claim = (f) => api('POST', `/api/voice/focus?radio=${isFm(f) ? 'b210' : 'rx888'}`, {focus: isFm(f) ? 'pause' : 'hf', owner: 'broadcast', ...(isFm(f) ? {need: [f - 0.15e6, f + 0.15e6]} : {})});
+async function bring() {
+  if (Date.now() < coming || (where && where.busy)) return; coming = Date.now() + 15000;
+  try { await claim(st.tuned && isFm(st.tuned.freq) ? st.tuned.freq : (BC.fm[0] + BC.fm[1]) / 2); } catch (e) { coming = 0; note(e.message, true); }
+  look();
+}
+
+// ------------------------------------------------------------------ drawing
+function ctx(c) {
+  const d = Math.min(2, devicePixelRatio || 1), w = c.clientWidth, h = c.clientHeight, W = Math.round(w * d), H = Math.round(h * d);
+  if (c.width !== W || c.height !== H) { c.width = W; c.height = H; }
+  const g = c.getContext('2d'); g.setTransform(d, 0, 0, d, 0, 0); g.font = '12px system-ui,sans-serif'; g.lineWidth = 1;
+  return [g, w, h];
+}
+// n columns of the view: the strongest bin in each, dB above its band's floor. get(b) -> levels
+function across(get, n) {
+  const out = new Float32Array(n).fill(NaN), [a, z] = st.view, per = (z - a) / n;
+  for (const b of st.bands) {
+    const db = get(b); if (!db || b.u + b.w <= a || b.u >= z) continue;
+    for (let i = Math.max(0, Math.ceil(X(b.u, n))); i < Math.min(n, X(b.u + b.w, n)); i++) {
+      const p = Math.round((F(b, a + i * per) - b.first) / b.bin), q = Math.max(p + 1, Math.round((F(b, a + (i + 1) * per) - b.first) / b.bin));
+      let m = NaN; for (let j = Math.max(0, p); j < Math.min(db.length, q); j++) if (!(db[j] <= m)) m = db[j];
+      out[i] = m;
+    }
+  }
+  return out;
+}
+let top_ = 30;                                           // dB at the top of the scale
+const glow = specTheme.trail(), off = document.createElement('canvas'), rows = [];             // rows: newest first, Map band -> levels
+const ROW = 23, nameRows = () => ($('spec').clientHeight > 280 ? 4 : $('spec').clientHeight > 190 ? 3 : $('spec').clientHeight > 150 ? 2 : 1);
+const nameSize = (s) => Math.round(clamp(10 + (s.db - 10) / 3.5, 10, 20));              // px: the stronger, the bigger
+const yOf = (h) => { const t = TOP + ROW * nameRows() + 14; return (v) => h - B - clamp((v + 4) / (top_ + 4), 0, 1) * (h - B - t); };
+function passband(g, w, y, h) {
+  const p = st.tuned, b = p && bandOf(p.freq); if (!b) return;
+  const [a, z] = p.filter || bwEdges(p.mode, BW_DEFAULT[p.mode]), x = X(U(b, p.freq + a), w), x2 = X(U(b, p.freq + z), w), t = T(); if (x2 < 0 || x > w) return;
+  g.fillStyle = t.playFill; g.fillRect(x, y, Math.max(2, x2 - x), h - y); g.strokeStyle = t.play; g.beginPath(); g.moveTo(X(U(b, p.freq), w), y); g.lineTo(X(U(b, p.freq), w), h); g.stroke();
+}
+// Each band has its own tint behind it: under the spectrum, and over the waterfall, added (dark) or taken away (light) so that
+// signals keep their brightness.
+function tints(g, w, y, h, over) {
+  const light = lightBg(); g.save(); if (over) g.globalCompositeOperation = light ? 'multiply' : 'lighter';
+  for (const b of st.bands) {
+    const x = Math.max(0, Math.round(X(b.u, w))), x2 = Math.min(w, Math.round(X(b.u + b.w, w))), hue = HUES[st.bands.indexOf(b) % HUES.length]; if (x2 <= 0 || x >= w) continue;
+    g.fillStyle = light ? `hsl(${hue} 70% ${over ? 95 : 94}%)` : over ? `hsl(${hue} 60% 4.5%)` : `hsl(${hue} 45% 12%)`; g.fillRect(x, y, x2 - x, h);
+  }
+  g.restore();
+}
+const lightBg = () => T().bgRGB[0] + T().bgRGB[1] + T().bgRGB[2] > 380;
+const HUES = [265, 205, 165, 28, 340, 95, 225, 48, 190];                 // a band's own color, neighbors far apart
+const bandColor = (b, hot) => { const h = HUES[st.bands.indexOf(b) % HUES.length]; return lightBg() ? `hsl(${h} 70% ${hot ? 72 : 82}%)` : `hsl(${h} 55% ${hot ? 42 : 32}%)`; };
+let overBand = null;                                     // the header under the pointer
+const ticks = (span, most) => { const raw = span / most, p = 10 ** Math.floor(Math.log10(raw)); return [1, 2, 5, 10].map((k) => k * p).find((k) => k >= raw); };
+function drawSpec() {
+  const c = $('spec'); if (!c.clientWidth || !st.view) return;
+  const [g, w, h] = ctx(c), t = T(), Y = yOf(h), n = Math.round(w);
+  g.fillStyle = t.bg; g.fillRect(0, 0, w, h); tints(g, w, TOP, h - TOP);
+  g.textAlign = 'center';
+  for (const b of st.bands) {
+    const x = Math.max(0, X(b.u, w)), x2 = Math.min(w, X(b.u + b.w, w)); if (x2 <= 0 || x >= w) continue;
+    g.fillStyle = bandColor(b, overBand === b); g.fillRect(x, 0, x2 - x, TOP); g.font = '600 13px system-ui,sans-serif';
+    const name = [...(alone() === b && st.bands.length > 1 ? [`${b.name} · back to all bands`] : []), b.name, b.name.replace(' m', '')].find((s) => g.measureText(s).width < x2 - x - 6);
+    if (name) { g.fillStyle = t.strong; g.fillText(name, (x + x2) / 2, 17); }
+    g.font = '12px system-ui,sans-serif';
+    const f1 = F(b, st.view[0] + x / w * (st.view[1] - st.view[0])), f2 = F(b, st.view[0] + x2 / w * (st.view[1] - st.view[0])), step = ticks(f2 - f1, Math.max(1, (x2 - x) / 75));
+    let said = 0;
+    for (let f = Math.ceil(f1 / step) * step; f <= f2; f += step) {
+      const q = X(U(b, f), w); g.fillStyle = t.grid; g.fillRect(q, TOP, 1, h - B - TOP);
+      const s = String(+(f / 1e6).toFixed(4)), hw = g.measureText(s).width / 2; if (q - hw > x + 2 && q + hw < x2 - 2) { said++; g.fillStyle = t.gridText; g.fillText(s, q, h - 6); }
+    }
+    if (!said) { const s = (b.lo / 1e6).toFixed(2), hw = g.measureText(s).width; if (hw < x2 - x - 4) { g.fillStyle = t.gridText; g.fillText(s, (x + x2) / 2, h - 6); } }
+  }
+  const live = across((b) => b.avg && b.now && b.avg, n), some = live.filter((v) => v === v).sort();
+  if (some.length) { const want = clamp(some[some.length - 1 - Math.floor(some.length * 0.002)] + 6, 25, 70); top_ += (want > top_ ? 0.3 : 0.03) * (want - top_); }
+  g.textAlign = 'left';
+  for (let v = 0; v < top_; v += 10) { g.fillStyle = t.grid; g.fillRect(0, Y(v), w, 1); if (v % 20 === 0) { g.fillStyle = t.gridText; g.fillText(`${v} dB`, 4, Y(v) - 3); } }
+  const key = `${st.view},${n}`; glow.push(key, across((b) => b.now, n)); glow.draw(g, key, (i) => i, Y, 1);
+  g.strokeStyle = t.trace; g.lineWidth = 1.3; g.beginPath(); let pen = false;
+  for (let i = 0; i < n; i++) { if (live[i] !== live[i]) { pen = false; continue; } if (pen) g.lineTo(i, Y(live[i])); else { g.moveTo(i, Y(live[i])); pen = true; } }
+  g.stroke(); g.lineWidth = 1;
+  passband(g, w, TOP, h - B); drawNames(g, w, live, Y);
+}
+// The stations' names: in rows over the spectrum, so they stand still; the arrow reaches down to the peak
+// They stay a minute after the signal was last heard, a step dimmer every 10 s (on white: paler).
+let names = [];
+const short = (x) => (x.length > 20 ? x.slice(0, 19).trim() + '…' : x);
+const NAME_MS = 60000, AGE = {dark: ['#FFE45C', '#E3C94A', '#C6AF3E', '#AB9736', '#93822F', '#7D6F2B'], light: ['#0B1B33', '#2B3B54', '#485872', '#62718A', '#7685A0', '#8896AE']};
+const ageOf = (s) => Date.now() - s.at;
+const ageColor = (s) => AGE[lightBg() ? 'light' : 'dark'][Math.min(5, Math.floor(ageOf(s) / 10000))];
+// The station tuned to has a box around its name, and keeps it for as long as it is tuned to, heard or not.
+const own = {own: true, db: 0, at: 0};
+function tunedSig() {
+  const p = st.tuned, b = p && bandOf(p.freq); if (!b) return null;
+  const d = (s) => Math.abs(s.dial - p.freq), near = st.sigs.filter((s) => s.band === b && d(s) < 1000).sort((x, y) => d(x) - d(y))[0];
+  return near || Object.assign(own, {band: b, dial: p.freq, f: clamp(p.freq, b.lo, b.hi)});
+}
+function placeNames() {
+  const c = $('spec'), w = c.clientWidth; if (!w || !st.view) return;
+  const g = c.getContext('2d'), taken = Array.from({length: nameRows()}, () => []), was = new Map(names.map((n) => [n.s, n])); 
+  names = []; const mine = tunedSig(), shown = st.sigs.filter((x) => x !== mine && ageOf(x) < NAME_MS);
+  for (const s of [...(mine ? [mine] : []), ...shown.sort((a, b) => Math.floor(ageOf(a) / 10000) - Math.floor(ageOf(b) / 10000) || b.db - a.db)]) {
+    const boxed = s === mine, x = X(U(s.band, s.f), w), text = short(s.own ? (who(s.dial) || {}).name || fstr(s.dial) : s.title || fstr(s.dial)) + (sendsStereo(s.dial) ? ' ST' : ''), size = boxed ? Math.max(13, nameSize(s)) : nameSize(s); g.font = `600 ${size}px system-ui,sans-serif`; const half = g.measureText(text).width / 2 + (boxed ? 6 : 0); if (x < 0 || x > w) continue;
+    // where it was, else straight above in a row whose names its arrow doesn't cross, else any free row, else moved aside
+    const old = was.get(s), at = (k) => clamp(x + k, half + 4, w - half - 4), rows = taken.map((_, i) => i);
+    const free = (r, q) => taken[r].every((o) => Math.abs(o.p - q) > o.half + half + 6), clear = (r, q) => taken.every((l, k) => k === r || l.every((o) => (k > r ? Math.abs(o.p - x) > o.half + 3 : Math.abs(q - o.x) > half + 3)));
+    let row, p; const take = (l, ok) => { for (const [r, q] of l) if (row == null && ok(r, q)) { row = r; p = q; } };
+    if (old && old.w === w && Math.abs(old.x - x) < 6) take([[old.row, old.p]], (r, q) => r < rows.length && free(r, q));
+    take(rows.map((r) => [r, at(0)]), (r, q) => free(r, q) && clear(r, q)); take(rows.map((r) => [r, at(0)]), free);
+    for (let k = 10; k <= 160 && row == null; k += 10) take(rows.flatMap((r) => [[r, at(k)], [r, at(-k)]]), free);
+    if (row == null) continue;
+    const o = {s, boxed, x, p, w, half, row, text, size, y: TOP + 20 + ROW * row, tip: old && old.tip}; taken[row].push(o); names.push(o);
+  }
+}
+function drawNames(g, w, live, Y) {
+  const t = T(), color = (o) => (o.s.own ? t.strong : ageColor(o.s)); g.textAlign = 'center';
+  for (const o of names) {
+    let v = 0; for (let i = Math.max(0, Math.round(o.x) - 3); i <= Math.min(live.length - 1, Math.round(o.x) + 3); i++) if (live[i] > v) v = live[i];
+    o.tip = o.tip == null ? Y(v) - 3 : o.tip + 0.15 * (Y(v) - 3 - o.tip);
+    g.strokeStyle = g.fillStyle = color(o); g.globalAlpha = 0.75; g.beginPath(); g.moveTo(clamp(o.x, o.p - o.half, o.p + o.half), o.y + 3); if (Math.abs(o.x - o.p) > o.half) g.lineTo(o.x, Math.min(o.tip - 8, TOP + ROW * nameRows() + 10)); g.lineTo(o.x, o.tip); g.stroke();
+    g.globalAlpha = 1; g.beginPath(); g.moveTo(o.x, o.tip); g.lineTo(o.x - 3, o.tip - 6); g.lineTo(o.x + 3, o.tip - 6); g.closePath(); g.fill();
+  }
+  for (const o of [...names].reverse()) {                // the box, placed first, is drawn last
+    if (o.boxed) { g.beginPath(); g.roundRect(o.p - o.half, o.y - o.size * 0.75 - 4, 2 * o.half, o.size * 0.75 + 8, 4); g.fillStyle = t.bg; g.fill(); g.strokeStyle = t.strong; g.lineWidth = 2; g.stroke(); }
+    g.fillStyle = color(o); g.strokeStyle = t.bg; g.lineWidth = 4; g.lineJoin = 'round'; g.font = `600 ${o.size}px system-ui,sans-serif`; g.strokeText(o.text, o.p, o.y);
+    if (o.text.endsWith(' ST')) {                        // stereo: green, as in the list
+      const x = o.p - g.measureText(o.text).width / 2, name = o.text.slice(0, -2); g.textAlign = 'left'; g.fillText(name, x, o.y); g.fillStyle = lightBg() ? '#1B7A48' : '#4FE08A'; g.fillText('ST', x + g.measureText(name).width, o.y); g.textAlign = 'center';
+    } else g.fillText(o.text, o.p, o.y);
+    g.lineWidth = 1;
+  }
+}
+function paintRow(o, r, y, n, im) {
+  const v = across((b) => r.get(b), n), t = T(), L = t.lut, d = im.data;
+  for (let i = 0; i < n; i++) {
+    const q = i * 4;
+    if (v[i] !== v[i]) { d[q] = t.bgRGB[0]; d[q + 1] = t.bgRGB[1]; d[q + 2] = t.bgRGB[2]; } else { const c = clamp(Math.round((v[i] - 2) / RANGE[st.group] * 255), 0, 255) * 3; d[q] = L[c]; d[q + 1] = L[c + 1]; d[q + 2] = L[c + 2]; }
+    d[q + 3] = 255;
+  }
+  o.putImageData(im, 0, y);
+}
+function drawFall(all, fresh) {
+  const c = $('fall'); if (!c.clientWidth || !st.view) return;
+  const [g, w, h] = ctx(c), n = Math.round(w), m = Math.ceil(h / 2);
+  if (off.width !== n || off.height !== m) { off.width = n; off.height = m; all = true; }
+  const o = off.getContext('2d', {willReadFrequently: true}), im = o.createImageData(n, 1);
+  if (all) { o.fillStyle = T().bg; o.fillRect(0, 0, n, m); for (let y = 0; y < Math.min(m, rows.length); y++) paintRow(o, rows[y], y, n, im); }
+  else if (fresh) { o.drawImage(off, 0, 1); paintRow(o, rows[0], 0, n, im); }
+  g.imageSmoothingEnabled = false; g.drawImage(off, 0, 0, w, m * 2); tints(g, w, 0, h, true); passband(g, w, 0, h);
+}
+let raf = 0;
+function draw(all) { if (all) { placeNames(); if (!raf) raf = requestAnimationFrame(() => { raf = 0; drawFall(true); drawSpec(); }); } else { drawFall(false); drawSpec(); } }
+
+// ------------------------------------------------------------------ zoom, pan, click
+function drawZooms() {
+  if (!st.view) { $('zooms').innerHTML = ''; $('zooms').hidden = true; delete $('zooms').dataset.g; return; }
+  $('zooms').hidden = st.bands.length < 2; const one = alone(), all = st.view[1] - st.view[0] > st.total - 1;
+  if ($('zooms').dataset.g !== st.group) { $('zooms').dataset.g = st.group; $('zooms').innerHTML = st.bands.length > 1 ? '<button data-i="-1">All bands</button>' + st.bands.map((b, i) => `<button data-i="${i}">${b.name}</button>`).join('') : ''; }
+  for (const x of $('zooms').children) x.setAttribute('aria-pressed', String(+x.dataset.i < 0 ? all : st.bands[+x.dataset.i] === one));
+}
+$('zooms').addEventListener('click', (e) => { const x = e.target.closest('button'); if (!x) return; const b = st.bands[+x.dataset.i]; if (b) setView(b.u, b.u + b.w); else setView(0, st.total); });
+function zoomBy(k, frac) {
+  if (!st.view) return;
+  const [a, z] = st.view, b = st.tuned && bandOf(st.tuned.freq), at = b && U(b, st.tuned.freq);
+  if (frac == null) frac = at > a && at < z ? (at - a) / (z - a) : 0.5;
+  const u = a + frac * (z - a), span = clamp((z - a) * k, minSpan(), st.total); setView(u - frac * span, u + (1 - frac) * span);
+}
+$('zin').addEventListener('click', () => zoomBy(0.5)); $('zout').addEventListener('click', () => zoomBy(2));
+let wheelOn = false;                                     // as in Explore: after a click on the spectrum the wheel is its
+document.addEventListener('pointerdown', (e) => { wheelOn = !!e.target.closest('#scope'); $('scope').classList.toggle('wheel', wheelOn); }, true);
+addEventListener('blur', () => { wheelOn = false; $('scope').classList.remove('wheel'); });
+$('scope').addEventListener('wheel', (e) => {
+  if (!wheelOn || !st.view) return; e.preventDefault();
+  const r = $('scope').getBoundingClientRect(), [a, z] = st.view;
+  if (Math.abs(e.deltaX) > Math.abs(e.deltaY)) { const k = clamp(e.deltaX * (e.deltaMode ? 20 : 1) / r.width * (z - a), -a, st.total - z); setView(a + k, z + k); }
+  else if (e.deltaY) zoomBy(Math.exp(clamp(e.deltaY * (e.deltaMode ? 0.05 : 0.0025), -0.5, 0.5)), (e.clientX - r.left) / r.width);
+}, {passive: false});
+let drag = null;
+for (const c of [$('spec'), $('fall')]) {
+  const named = (e) => { if (c !== $('spec')) return null; const r = c.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top, m = e.pointerType === 'touch' ? 8 : 3; return names.find((o) => Math.abs(x - o.p) < o.half + m && y > o.y - o.size + 1 - m && y < o.y + 3 + m); };
+  const header = (e) => { if (c !== $('spec') || !st.view) return null; const r = c.getBoundingClientRect(), y = e.clientY - r.top; return y >= 0 && y < TOP ? bandAt(st.view[0] + (e.clientX - r.left) / r.width * (st.view[1] - st.view[0])) : null; };
+  c.addEventListener('pointerleave', () => { overBand = null; });
+  c.addEventListener('pointerdown', (e) => { if (!st.view || e.button) return; drag = {x: e.clientX, view: st.view, moved: false, band: header(e), name: named(e)}; c.setPointerCapture(e.pointerId); });
+  c.addEventListener('pointermove', (e) => {
+    if (!drag) { const b = header(e); if (b !== overBand) { overBand = b; drawSpec(); } c.style.cursor = b || named(e) ? 'pointer' : ''; return; }
+    const d = e.clientX - drag.x; if (Math.abs(d) > 4) drag.moved = true;
+    if (drag.moved) { const [a, z] = drag.view, k = clamp(-d / c.clientWidth * (z - a), -a, st.total - z); setView(a + k, z + k); }
+  });
+  c.addEventListener('pointercancel', () => { drag = null; });
+  c.addEventListener('pointerup', (e) => {
+    const d = drag; drag = null; if (!d || d.moved) return;
+    if (away()) { bring(); return; }
+    if (d.band) { showBand(d.band); return; }
+    if (d.name) { tuneTo(d.name.s.dial); return; }
+    // a station of the scan under the pointer, else the nearest place for one
+    const r = c.getBoundingClientRect(), x = e.clientX - r.left, u = st.view[0] + x / r.width * (st.view[1] - st.view[0]), b = bandAt(u), f = F(b, u);
+    const s = st.sigs.filter((q) => q.band === b && Math.abs(X(U(b, q.f), r.width) - x) < 7).sort((p, q) => q.db - p.db)[0];
+    tuneTo(s ? s.dial : grid(st.group, f));
+  });
+}
+
+// ------------------------------------------------------------------ the receiver
+let going = Promise.resolve();
+// again: the channel was lost (the monitor restarted): make it anew, without taking the B210 from whoever has it now
+function tune(freq, mode, listen, filter = null, again = false) {
+  const fm = isFm(freq), b = groupOf(freq);
+  if (fm ? freq < BC.fm[0] - 0.7e6 || freq > BC.fm[1] + 0.3e6 : freq < 150e3) { note(`This tab covers 150 kHz–30 MHz and ${(BC.fm[0] / 1e6 - 0.6).toFixed(1)}–${(BC.fm[1] / 1e6 + 0.1).toFixed(0)} MHz`, true); return; }
+  if (fm) mode = 'wfm'; else if (mode === 'wfm') mode = 'am';
+  const job = ++st.job; st.stereoAt = 0; st.tuned = {freq, mode, filter}; if (listen && !again && b !== st.group) setGroup(b); drawRx(); drawList(); if (st.view) { placeNames(); draw(false); }
+  if (listen) wake();
+  going = going.then(async () => {
+    if (job !== st.job) return;                          // a later click or turn is on its way
+    const body = {freq_hz: freq, mode, filter_hz: filter || []};
+    try {
+      if (!again && (listen || (fm && !covers(freq)))) { if (fm && !covers(freq)) coming = Date.now() + 15000; await claim(freq); }
+      if (st.ch && st.chFm !== fm) { const old = st.ch; dropAudio(); st.ch = null; api('DELETE', `/api/channels/${old}`).catch(() => {}); }          // the other radio's
+      if (st.ch) { try { await api('PATCH', `/api/channels/${st.ch}`, body); } catch (e) { if (e.status !== 404) throw e; st.ch = null; } }
+      if (!st.ch) {
+        st.ch = (await api('POST', '/api/channels', {freq_hz: freq, mode, band: fm ? 'vhf' : 'hf', label: 'broadcast', ...(again ? {keep_tuner: true} : {})})).ssrc; st.chFm = fm;
+        if (filter) await api('PATCH', `/api/channels/${st.ch}`, body);
+        if (fm) await api('PATCH', `/api/channels/${st.ch}`, {stereo: $('stereo').checked});
+      }
+      if (listen) startAudio();
+    } catch (e) { coming = 0; note('Could not tune: ' + e.message, true); }
+  });
+}
+const amMode = () => (keep.get('mode', 'am') === 'sam' ? 'sam' : 'am');
+const tuneTo = (f) => { const p = st.tuned, m = isFm(f) ? 'wfm' : amMode(); tune(f, m, true, p && p.mode === m ? p.filter : null); };
+const retune = (o) => { const p = {...st.tuned, ...o}; tune(p.freq, p.mode, false, p.filter); };
+let stepN = 0;                                           // which of the two steps ‹ and › move by: the raster's, or a finer one
+const steps = () => STEPS[st.tuned ? groupOf(st.tuned.freq) : st.group], stepHz = () => steps()[stepN];
+const move = (n) => { const f = st.tuned.freq, s = stepHz(), g = groupOf(f); retune({freq: stepN === 0 && Math.abs(grid(g, f) - f) > 1 ? grid(g, f + n * s / 2) : f + n * s}); };
+function drawRx() {
+  const p = st.tuned, fm = p ? isFm(p.freq) : st.group === 'fm', w = p && who(p.freq);
+  if (document.activeElement !== $('freq')) $('freq').value = p ? fstr(p.freq).replace(/,/g, '') : '';
+  $('freq').placeholder = fm ? 'MHz' : 'kHz';
+  $('what').innerHTML = p ? `${unit(p.freq)} · <b>${esc(w ? w.name : 'no listed station')}</b>${w ? `<br>${esc(w.sub)}` : ''}` : `${fm ? 'MHz' : 'kHz'} · nothing tuned yet`;
+  for (const id of ['listen', 'up', 'down', 'bw']) $(id).disabled = !p; for (const x of $('modes').children) x.disabled = !p;
+  $('listen').textContent = st.listening ? 'Stop' : 'Listen'; $('listen').classList.toggle('on', st.listening);
+  $('modes').hidden = $('nrRow').hidden = fm; $('stRow').hidden = !fm;
+  for (const x of $('modes').children) x.setAttribute('aria-pressed', String((p ? p.mode : amMode()) === x.dataset.mode));
+  $('step').innerHTML = steps().map((n, i) => `<button data-n="${i}" aria-pressed="${i === stepN}">${n / 1e3} kHz</button>`).join('');
+  $('down').setAttribute('aria-label', `Tune down ${stepHz() / 1e3} kHz`); $('up').setAttribute('aria-label', `Tune up ${stepHz() / 1e3} kHz`);
+  const mode = p ? p.mode : fm ? 'wfm' : 'am', now = p && p.filter ? Math.round(p.filter[1] - p.filter[0]) : null;
+  $('bw').innerHTML = BW[mode].map((x, i) => `<option value="${i}"${x === now ? ' selected' : ''}>${fmtBw(x == null ? BW_DEFAULT[mode] : x)}${x == null ? ' (usual)' : ''}</option>`).join('');
+}
+$('listen').addEventListener('click', () => { if (st.listening) stopAudio(); else if (st.tuned) tune(st.tuned.freq, st.tuned.mode, true, st.tuned.filter); });
+$('modes').addEventListener('click', (e) => { const m = e.target.dataset.mode; if (m && m !== st.tuned.mode) { keep.set('mode', m); retune({mode: m}); } });
+$('step').addEventListener('click', (e) => { if (e.target.dataset.n) { stepN = +e.target.dataset.n; drawRx(); } });
+$('down').addEventListener('click', () => move(-1)); $('up').addEventListener('click', () => move(1));
+$('bw').addEventListener('change', () => retune({filter: bwEdges(st.tuned.mode, BW[st.tuned.mode][+$('bw').value])}));
+$('freq').addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') { $('freq').blur(); drawRx(); } if (e.key !== 'Enter') return;
+  const f = parseFloat($('freq').value.replace(/,/g, '')); $('freq').blur(); if (!(f > 0)) { drawRx(); return; }
+  tuneTo(Math.round(f < 30 || (f > 80 && f < 110) ? f * 1e6 : f * 1e3)); setTimeout(drawRx, 0);         // 9.41 and 98.1 are MHz, 740 kHz
+});
+$('freq').addEventListener('blur', () => setTimeout(drawRx, 0));
+// One action from a key or the dial (controller.js in the tab shell), and a line for its display
+window.rxControl = (a) => {
+  const p = st.tuned, say = () => (st.tuned ? `${fstr(st.tuned.freq)} ${unit(st.tuned.freq)} ${(who(st.tuned.freq) || {}).name || ''}`.trim() : 'Nothing tuned yet: click a station');
+  const pick = (d) => { const s = $('bw'), i = clamp(s.selectedIndex + d, 0, s.options.length - 1); if (i !== s.selectedIndex) { s.selectedIndex = i; s.dispatchEvent(new Event('change')); } return 'Width ' + s.selectedOptions[0].text; };
+  const step = (n) => { stepN = n; drawRx(); return `Step ${stepHz() / 1e3} kHz`; };
+  if (/^(tune_|bw_|mode_|listen)/.test(a) && !p) return say();
+  switch (a) {
+    case 'tune_up': case 'tune_down': case 'tune_up_fast': case 'tune_down_fast': move((/fast/.test(a) ? 10 : 1) * (/up/.test(a) ? 1 : -1)); return say();
+    case 'step_up': return step(0); case 'step_down': return step(1); case 'step_cycle': return step(1 - stepN);
+    case 'bw_up': return pick(1); case 'bw_down': return pick(-1);
+    case 'zoom_in': zoomBy(0.8); return 'Zoom in'; case 'zoom_out': zoomBy(1.25); return 'Zoom out';
+    case 'vol_up': case 'vol_down': $('vol').value = +$('vol').value + (a === 'vol_up' ? 0.05 : -0.05); $('vol').dispatchEvent(new Event('input')); return `Volume ${Math.round($('vol').value * 100)}%`;
+    case 'listen': { const was = st.listening; $('listen').click(); return was ? 'Stopped' : `Listening: ${say()}`; }
+    case 'mode_next': case 'mode_prev': if (isFm(p.freq)) { $('stereo').click(); return $('stereo').checked ? 'Stereo' : 'Mono'; } [...$('modes').children].find((b) => b.dataset.mode !== p.mode).click(); return say();
+    case 'chan_next': case 'chan_prev': {
+      const l = st.sigs.filter(isOn).map((s) => s.dial).sort((x, y) => x - y); if (!l.length) return 'No station heard yet';
+      const f = p ? p.freq : 0; tuneTo(a === 'chan_next' ? l.find((x) => x > f + 700) || l[0] : l.filter((x) => x < f - 700).at(-1) || l.at(-1)); return say();
+    }
+    case 'band': { const g = Object.keys(GROUPS); setGroup(g[(g.indexOf(st.group) + 1) % g.length]); return GROUPS[st.group]; }
+  }
+  return null;
+};
+addEventListener('keydown', (e) => {                     // ← → when the page is open by itself, without the tab shell
+  if ((e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey || !st.tuned) return;
+  if (e.target.closest && e.target.closest('select, input:not([type=checkbox])')) return;
+  e.preventDefault(); move(e.key === 'ArrowLeft' ? -1 : 1);
+});
+
+const audio = {ctx: null, gain: null, ws: null, next: 0, ch: null, den: null, rate: 0};
+$('nr').value = keep.get('denoise', '0'); $('nr').addEventListener('change', () => { keep.set('denoise', $('nr').value); if (audio.den) audio.den.floor = +$('nr').value; });
+$('vol').value = keep.get('vol', '1'); $('vol').addEventListener('input', () => { keep.set('vol', $('vol').value); loud(); });
+let talk = null;                                         // the transcript (transcript.js)
+const loud = () => { if (audio.gain) audio.gain.gain.value = talk && talk.clip ? 0 : +$('vol').value; if (talk) $('tPlayer').volume = Math.min(1, +$('vol').value); };
+// FM stereo: kept per browser; it needs a strong signal, mono is quieter on weak stations
+try { $('stereo').checked = localStorage.getItem('rx.stereo') !== '0'; } catch (e) { /* private window */ }
+$('stereo').addEventListener('change', async () => {
+  try { localStorage.setItem('rx.stereo', $('stereo').checked ? '1' : '0'); } catch (e) { /* private window */ }
+  if (st.ch && st.chFm) try { await api('PATCH', `/api/channels/${st.ch}`, {stereo: $('stereo').checked}); } catch (e) { note(e.message, true); }
+});
+function wake() {                                        // within the click: browsers allow sound only then
+  if (!audio.ctx) { audio.ctx = new AudioContext(); audio.gain = audio.ctx.createGain(); audio.gain.connect(audio.ctx.destination); }
+  audio.ctx.resume(); loud();
+}
+function startAudio() {
+  if (audio.ws && audio.ch === st.ch && st.listening) return;             // tuned along: the same stream goes on
+  dropAudio(); talk.stop(); wake(); audio.next = 0; audio.ch = st.ch; audio.den = null;
+  const s = audio.ws = new WebSocket(wsUrl(`/ws/audio/${st.ch}`)); s.binaryType = 'arraybuffer';
+  s.onmessage = (e) => {
+    const h = new DataView(e.data).getUint32(0, true), rate = h & 0x7fffffff, nch = h >>> 31 ? 2 : 1, pcm = new Int16Array(e.data, 4), n = Math.floor(pcm.length / nch); if (!n) return;
+    if (nch === 2) st.stereoAt = Date.now();
+    const buf = audio.ctx.createBuffer(nch, n, rate);
+    for (let c = 0; c < nch; c++) { const out = buf.getChannelData(c); for (let k = 0; k < n; k++) out[k] = pcm[k * nch + c] / 32768; }
+    if (!st.chFm) { if (!audio.den || audio.rate !== rate) { audio.den = new Denoiser(rate); audio.rate = rate; audio.den.floor = +$('nr').value; } buf.copyToChannel(audio.den.run(buf.getChannelData(0)), 0); }
+    const src = audio.ctx.createBufferSource(), now = audio.ctx.currentTime; src.buffer = buf; src.connect(audio.gain);
+    if (audio.next < now + 0.05 || audio.next > now + 1) audio.next = now + 0.25;
     src.start(audio.next); audio.next += buf.duration;
   };
-  // Server restart or network blip: reconnect while still listening, to the channel still wanted. The old
-  // version reconnected to the ssrc it was opened with, and a timer left over from a dead channel replaced
-  // the next station's stream about a second after it started. 4404: the channel is gone, make a new one.
-  ws.onclose = (e) => {
-    if (audio.ws !== ws || !S.playing) return;
-    audio.ws = null;
-    audio.retry = setTimeout(async () => {
-      audio.retry = null;
-      if (!S.playing || audio.ssrc !== ssrc) return;
-      try { if (e.code === 4404) { const p = S.playing, band = p.sec === 'fm' ? 'vhf' : 'hf'; S.chans[band] = (await post('/api/channels', {freq_hz: p.freq, mode: p.sec === 'fm' ? 'wfm' : 'am', band, label: 'broadcast', keep_tuner: true})).ssrc; if (p.sec === 'fm') await setStereo(stereoPref()); } } catch (err) { /* sdrapp still starting: try again */ }
-      connect(e.code === 4404 ? S.chans[S.playing.sec === 'fm' ? 'vhf' : 'hf'] : ssrc);
-    }, 1000);
-  };
-  audio.ws = ws;
+  s.onclose = (e) => { if (audio.ws !== s) return; audio.ws = null; if (e.code === 4404) st.ch = null; setTimeout(() => { if (st.listening && !audio.ws && st.tuned) tune(st.tuned.freq, st.tuned.mode, true, st.tuned.filter, true); }, 1000); };
+  st.listening = true; audioFocus.claim(stopAudio); drawRx();
 }
-// FM stereo: kept per browser; stereo needs a strong signal, mono is quieter on weak stations
-const stereoPref = () => { try { return localStorage.getItem('rx.stereo') !== '0'; } catch (e) { return true; } };
-async function setStereo(on) {
-  $('stereo').checked = on;
-  const ssrc = S.chans.vhf; if (!ssrc) return;
-  try { await api(`/api/channels/${ssrc}`, {method: 'PATCH', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({stereo: on})}); }
-  catch (e) { $('nowMeta').textContent = e.message; }
+function dropAudio() { const s = audio.ws; audio.ws = null; if (s) { s.onmessage = s.onclose = null; s.close(); } }
+function stopAudio() { dropAudio(); if (st.listening) audioFocus.release(); st.listening = false; drawRx(); }
+addEventListener('pagehide', () => { if (st.ch) fetch(`/api/channels/${st.ch}`, {method: 'DELETE', keepalive: true}); });
+async function level() {
+  $('stLive').textContent = !st.listening || !st.chFm ? '' : Date.now() - st.stereoAt < 1500 ? '● Stereo' : 'Mono now'; $('stLive').classList.toggle('on', Date.now() - st.stereoAt < 1500);
+  if (st.listening && st.chFm && Date.now() - st.stereoAt < 1000 && Math.abs(grid('fm', st.tuned.freq) - st.tuned.freq) < 1) st.stereo[stKey(st.tuned.freq)] = {stereo: true};
+  if (!st.ch || !st.listening) { $('lvl').style.width = 0; $('lvlText').textContent = '—'; return; }
+  try { const c = await api('GET', `/api/channels/${st.ch}/status`), p = c.power_db; $('lvl').style.width = p == null ? 0 : clamp((p + 130) / 90 * 100, 0, 100) + '%'; $('lvlText').textContent = c.parked ? 'The B210 is elsewhere: press the station again' : p == null ? '—' : `${p.toFixed(0)} dB · SNR ${c.snr_db == null ? '—' : c.snr_db.toFixed(0) + ' dB'}`; } catch (e) { /* restarting */ }
 }
-$('stereo').addEventListener('change', () => {
-  try { localStorage.setItem('rx.stereo', $('stereo').checked ? '1' : '0'); } catch (e) { /* private window */ }
-  setStereo($('stereo').checked);
-});
-function stop() {
-  audioFocus.release();
-  connect(null); S.playing = null; $('stereoWrap').style.display = 'none';
-  $('nowName').textContent = 'Nothing playing'; $('nowMeta').textContent = 'pick a station below'; $('stop').disabled = true;
-  draw();
-}
-$('stop').addEventListener('click', stop);
-setInterval(() => {                        // the live stereo light
-  const on = S.playing && S.playing.sec === 'fm' && performance.now() - S.stereoAt < 1500;
-  $('stLive').style.display = S.playing && S.playing.sec === 'fm' ? '' : 'none';
-  $('stLive').classList.toggle('on', !!on); $('stLive').textContent = on ? '● STEREO' : 'MONO';
-}, 400);
-$('vol').addEventListener('input', () => { if (audio.gain) audio.gain.gain.value = +$('vol').value; });
+setInterval(level, 1000);
 
-// ------------------------------------------------------------------ scanning
-const SW_BANDS = () => (S.sw ? S.sw.bands : []);
-function selectedBands() { return [...document.querySelectorAll('#bands input:checked')].map((x) => x.value); }
-// Stations show up as the scan finds them (postStream: ndjson.js), not all at the end: SW bands all at once, FM
-// tuner window by tuner window (and its stereo check the same way).
-$('scan').addEventListener('click', async () => {
-  $('scan').disabled = true;
-  const sec = S.sec;                       // the section being scanned, even if you switch while it runs
-  const swBands = selectedBands().length ? selectedBands() : SW_BANDS().map((b) => b.name);
-  S.scanning = {sec, bands: sec === 'sw' ? swBands : []};   // the spectrum tile shows all of it while it runs
-  try {
-    if (sec === 'sw') {
-      const bands = swBands;
-      await ensureInput('sw');
-      // all the selected bands at once (one capture each, side by side): about as long as one band
-      let found = 0, nb = 0;
-      $('scanNote').textContent = `scanning ${bands.length} band${bands.length === 1 ? '' : 's'}…`;
-      await postStream('/api/scans/stream', {bands}, (r) => {
-        nb++;
-        if (!r.error) { for (const h of r.hits) S.hits.sw[Math.round(h.freq_hz / 5000) * 5000] = h.snr_db; found += r.hits.length; }
-        $('scanNote').textContent = `scanning… ${nb}/${bands.length} bands, ${found} stations so far`;
-        draw();
-      });
-    } else {
-      await ensureInput(sec, (BC.fm[0] + BC.fm[1]) / 2, true);
-      const what = sec === 'fm' ? `scanning ${BC.fm[0] / 1e6}–${BC.fm[1] / 1e6} MHz (the tuner steps across the band, ~25 s)`
-        : `scanning ${BC.mw[0] / 1e3}–${BC.mw[1] / 1e3} kHz`;
-      const H = S.hits[sec] = {};
-      $('scanNote').textContent = what + '…'; draw();
-      const r = await postStream(`/api/scan/${sec}/stream`, {}, (hits) => {
-        for (const h of hits) { const k = Math.round(h.freq_hz); H[k] = Math.max(H[k] ?? -99, h.snr_db); }
-        $('scanNote').textContent = `${what}… ${Object.keys(H).length} stations so far`;
-        draw();
-      });
-      S.hits[sec] = {};                  // the final list: measured against the whole band's noise floor
-      for (const h of r.hits) S.hits[sec][Math.round(h.freq_hz)] = h.snr_db;
-      draw();
-      if (sec === 'fm' && r.hits.length) {
-        $('scanNote').textContent = `checking ${r.hits.length} stations for stereo…`;
-        try {
-          S.stereo = (await postStream('/api/broadcast/fm/stereo/stream', {freqs_hz: r.hits.map((h) => h.freq_hz)},
-            (part) => { S.stereo = {...S.stereo, ...part}; draw(); })).known;
-        } catch (e) { /* the scan result stands */ }
-      }
-    }
-    S.scanned[sec] = Date.now();
-    $('scanNote').textContent = `scanned ${new Date().toLocaleTimeString([], {hour12: false})}`;
-  } catch (e) { $('scanNote').textContent = 'scan failed: ' + e.message; }
-  S.scanning = null;
-  $('scan').disabled = false;
-  draw();
-});
-
-// ------------------------------------------------------------------ tables
-function sigCell(snr) {
-  if (snr == null) return '<span class="lanesub">–</span>';
-  return `<span class="sig"><b style="width:${Math.max(4, Math.min(100, snr * 2))}%"></b></span>${snr.toFixed(0)} dB`;
+// ------------------------------------------------------------------ start
+const shown = () => $('fall').clientWidth > 0 && !document.hidden;        // another tab: no feeds and no scans, the sound goes on
+let beats = 0;
+talk = Transcript({page: 'broadcast', radios: ['rx888', 'b210'], shown, note, onClip: loud, volume: () => +$('vol').value,
+  now: () => (st.listening && st.ch ? {ssrc: st.ch, radio: st.chFm ? 'b210' : 'rx888'} : null), name: (f) => `${fstr(f)} ${(who(f) || {}).name || unit(f)}`});
+function tick() {
+  if (!shown()) { if (ws) close(); return; }
+  if (!st.view) { $('over').hidden = false; $('over').textContent = 'No shortwave bands: is the monitor running?'; return; }
+  if (!ws) open();
+  const now = Date.now(), live = st.bands.some((b) => b.now && now - b.at < 3000), gone = away();
+  if (gone && st.bands[0].now) { st.bands[0].now = st.bands[0].raw = st.bands[0].lin = null; }
+  $('over').hidden = live && !gone; if (live) coming = 0;
+  if (gone || !live) { const x = gone ? awayText() : 'Waiting for the receiver…'; if ($('over').textContent !== x) $('over').textContent = x; began = 0; if (gone && beats++ % 6 === 0) drawSpec(); return; }
+  if (!began) began = now;
+  if (now - began >= SCAN_MS) startScan();
+  if (beats % 6 === 0) placeNames();                     // the minute is up for some
+  const every = +$('speed').value, fresh = ++beats % every === 0;
+  if (fresh) { rows.unshift(new Map(st.bands.filter((b) => b.now).map((b) => [b, b.held || b.now]))); if (rows.length > 500) rows.length = 500; for (const b of st.bands) b.held = null; }
+  drawFall(false, fresh); drawSpec();
 }
-function hitFor(sec, f) {
-  const H = S.hits[sec];
-  if (sec === 'sw') return H[Math.round(f / 5000) * 5000];
-  const tol = sec === 'fm' ? 60e3 : 2e3;
-  let best = null;
-  for (const [k, v] of Object.entries(H)) if (Math.abs(+k - f) <= tol && (best == null || v > best)) best = v;
-  return best;
-}
-function stereoOf(f) {
-  if (S.sec !== 'fm') return undefined;
-  const v = S.stereo[String(Math.round(f / 1e5) * 100)];
-  return !v ? undefined : v.stereo === true ? true : v.weak ? 'weak' : v.stereo === false ? false : v.heard === false ? 'none' : undefined;
-}
-const stSign = (st) => st === true ? ' <span class="st" title="Stereo: the pilot is decoded here">ST</span>'
-  : st === 'weak' ? ' <span class="st mono" title="Too weak here for stereo: the audio keeps dropping below the squelch">weak</span>'
-  : st === false ? ' <span class="st mono" title="Comes in clearly, but without a stereo pilot">mono</span>'
-  : st === 'none' ? ' <span class="st mono" title="Not heard here at the last check">–</span>' : '';
-function rowsFor() {
-  const q = $('find').value.trim().toLowerCase(), only = $('heardOnly').checked;
-  const rows = [];
-  if (S.sec === 'am' || S.sec === 'fm') {
-    const list = S.st ? S.st[S.sec] : [];
-    for (const s of list) rows.push({sec: S.sec, freq_hz: s.freq_hz, title: s.call, sub: `${s.city} · ${s.format}`, cols: [s.call, s.city, s.format], snr: hitFor(S.sec, s.freq_hz), st: stereoOf(s.freq_hz)});
-    const known = new Set(list.map((s) => Math.round(s.freq_hz / (S.sec === 'fm' ? 1e5 : 1e4))));
-    for (const [f, snr] of Object.entries(S.hits[S.sec])) {        // heard but not in the list
-      if (!known.has(Math.round(+f / (S.sec === 'fm' ? 1e5 : 1e4)))) rows.push({sec: S.sec, freq_hz: +f, title: 'Unlisted station', sub: 'not in the Bay Area list', cols: ['?', '', 'heard, not in the list'], snr, st: stereoOf(+f)});
-    }
-  } else {
-    const bands = selectedBands();
-    const sched = (S.sw ? S.sw.now : []).filter((x) => !bands.length || bands.includes(x.band));
-    const byF = new Map();
-    for (const x of sched) {
-      const k = Math.round(x.khz * 1000 / 5000) * 5000;
-      if (!byF.has(k)) byF.set(k, []);
-      byF.get(k).push(x);
-    }
-    for (const [f, xs] of byF) {
-      const names = [...new Set(xs.map((x) => x.station))];
-      rows.push({sec: 'sw', freq_hz: f, title: names.join(' / '), sub: `${[...new Set(xs.map((x) => x.language))].join(', ')} → ${[...new Set(xs.map((x) => x.target_name))].join(', ')}`,
-        cols: [names.join(' / '), [...new Set(xs.map((x) => x.language))].join(', '), [...new Set(xs.map((x) => x.target_name))].join(', '), xs.map((x) => eibiPt(x.time)).join(', '), xs[0].itu, xs[0].band],
-        snr: hitFor('sw', f)});
-    }
-    for (const [f, snr] of Object.entries(S.hits.sw)) {
-      if (byF.has(+f)) continue;
-      const b = SW_BANDS().find((x) => +f >= x.start_hz && +f <= x.stop_hz);
-      if (!b || (bands.length && !bands.includes(b.name))) continue;
-      rows.push({sec: 'sw', freq_hz: +f, title: 'Unscheduled signal', sub: 'not in EiBi for this hour', cols: ['unscheduled signal', '', '', '', '', b.name], snr});
-    }
-  }
-  return rows.filter((r) => (!only || r.snr != null) && (!q || (r.title + ' ' + r.sub).toLowerCase().includes(q)))
-    .sort((a, b) => a.freq_hz - b.freq_hz);
-}
-function draw() {
-  const sw = S.sec === 'sw';
-  $('thead').innerHTML = sw ? '<tr><th>kHz</th><th>Station (EiBi, now)</th><th>Language</th><th>Target</th><th>UTC · PT</th><th>From</th><th>Band</th><th>Signal</th><th></th></tr>'
-    : `<tr><th>${S.sec === 'fm' ? 'MHz' : 'kHz'}</th><th>Station</th><th>City</th><th>Format</th><th>Signal</th><th></th></tr>`;
-  const rows = rowsFor();
-  $('rows').innerHTML = rows.map((r, i) => {
-    const playing = S.playing && S.playing.sec === r.sec && Math.abs(S.playing.freq - r.freq_hz) < 1;
-    const f = r.sec === 'fm' ? mhzs(r.freq_hz) : khz(r.freq_hz);
-    return `<tr data-i="${i}" class="${playing ? 'playing' : ''} ${S.scanned[S.sec] && r.snr == null ? 'dim' : ''}"><td>${f}</td>
-      ${r.cols.map((c, k) => `<td class="${k === 0 ? 'name' : ''}">${esc(c)}${k === 0 ? stSign(r.st) : ''}</td>`).join('')}<td>${sigCell(r.snr)}</td>
-      <td><button class="smallbtn" data-i="${i}">${playing ? '● playing' : 'Listen'}</button></td></tr>`;
-  }).join('') || `<tr><td colspan="9" class="lanesub">${sw ? 'Nothing scheduled in these bands right now.' : 'No stations.'}</td></tr>`;
-  S.rows = rows;
-  $('bands').style.display = sw ? '' : 'none';
-}
-$('rows').addEventListener('click', (e) => { const b = e.target.closest('button[data-i]'); if (b) play(S.rows[+b.dataset.i]); });
-document.querySelectorAll('[data-sec]').forEach((b) => b.addEventListener('click', () => {
-  document.querySelectorAll('[data-sec]').forEach((x) => x.classList.toggle('on', x === b));
-  S.sec = b.dataset.sec;
-  $('scanNote').textContent = S.scanned[S.sec] ? `scanned ${new Date(S.scanned[S.sec]).toLocaleTimeString([], {hour12: false})}` : 'not scanned yet';
-  draw();
-}));
-$('heardOnly').addEventListener('change', draw);
-$('find').addEventListener('input', draw);
-
-async function load() {
-  S.st = await api('/api/broadcast/stations');
-  try { S.stereo = await api('/api/broadcast/fm/stereo'); } catch (e) { /* none yet */ }
-  try {
-    S.sw = await api('/api/broadcast/sw/now');
-    $('bands').innerHTML = S.sw.bands.map((b) => `<label><input type="checkbox" value="${b.name}">${b.name}</label>`).join('')
-      + `<span class="lanesub" style="align-self:center">schedule: ${esc(S.sw.file || 'none')} · ${S.sw.now.length} broadcasts scheduled now</span>`;
-    $('bands').addEventListener('change', draw);
-  } catch (e) { $('bands').innerHTML = `<span class="lanesub">no shortwave schedule: ${esc(e.message)}</span>`; }
-  $('scanNote').textContent = 'not scanned yet';
-  draw();
-}
-load();
-setInterval(async () => {                 // the shortwave schedule changes on the hour and half hour
-  try { S.sw = await api('/api/broadcast/sw/now'); if (S.sec === 'sw') draw(); } catch (e) { /* ignore */ }
-}, 5 * 60000);
-
-// the spectrum tile (minispec.js): around the station playing
-// scanning: the whole section (shortwave: its meter bands marked, the one being scanned lit), the part being
-// captured highlighted, zoom: just that part; else the section's band, the station playing shaded (zoom: around it)
-// (the region's AM / FM bands: 530-1700 kHz and 88.1-107.9 MHz in the US, 531-1602 kHz and 87.5-108 MHz in Europe)
-const SEC_BAND = {am: [BC.mw[0] - 10e3, BC.mw[1] + 20e3, `AM broadcast · ${(BC.mw[0] - 10e3) / 1e3}–${(BC.mw[1] + 20e3) / 1e3} kHz`],
-                  sw: [2.3e6, 26.1e6, 'Shortwave broadcast · 2.3–26.1 MHz'],
-                  fm: [BC.fm[0] - 0.4e6, BC.fm[1] + 0.2e6, `FM broadcast · ${((BC.fm[0] - 0.4e6) / 1e6).toFixed(1)}–${((BC.fm[1] + 0.2e6) / 1e6).toFixed(1)} MHz`]};
-window.miniSpecRange = () => {
-  const sc = S.scanning;
-  if (sc && SEC_BAND[sc.sec]) {
-    const [lo, hi, label] = SEC_BAND[sc.sec], live = miniSpec.scan();
-    const segs = sc.sec === 'sw' ? SW_BANDS().filter((b) => sc.bands.includes(b.name)).map((b) => ({lo: b.start_hz, hi: b.stop_hz,
-      label: b.name, on: !!(live && live.lo != null && live.band_lo < b.stop_hz && live.band_hi > b.start_hz)})) : [];
-    return {lo, hi, label: `${sc.sec.toUpperCase()} scan · ${label.replace('Shortwave', 'SW')}`, segs,
-            zoom: live ? miniSpec.scanRange(`${sc.sec.toUpperCase()} scan, this part`) : null};
-  }
-  const b = SEC_BAND[S.sec];
-  if (!b) return null;
-  // listening stays on the band (the station shaded); the tile's zoom button looks closer at the station
-  const here = S.playing && S.playing.freq >= b[0] && S.playing.freq <= b[1];
-  const play = here ? [{f: S.playing.freq, play: true, width: S.playing.sec === 'fm' ? 180e3 : 9e3, label: 'listening'}] : [];
-  const zoom = here ? miniSpec.around(S.playing.freq, S.playing.sec === 'fm' ? 'wfm' : 'am') : null;
-  return {lo: b[0], hi: b[1], label: b[2], marks: play, zoom};
-};
+$('speed').value = keep.get('speed', '1'); $('speed').addEventListener('change', () => keep.set('speed', $('speed').value));
+$('theme').append(specTheme.button()); specTheme.onChange(() => { if (st.view) draw(true); });
+new ResizeObserver(() => { if (st.view) draw(true); }).observe($('fallBox'));
+(async function start() {
+  try { st.stations = await api('GET', '/api/broadcast/stations'); } catch (e) { $('over').textContent = 'Waiting for the monitor…'; setTimeout(start, 2000); return; }
+  await Promise.all([loadSw(), api('GET', '/api/broadcast/fm/stereo').then((d) => { st.stereo = d; }, () => {})]);
+  const g = keep.get('group', 'am'); setGroup(GROUPS[g] ? g : 'am'); setInterval(tick, 170);
+})();

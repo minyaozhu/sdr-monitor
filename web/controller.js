@@ -58,7 +58,8 @@ function typing(t) {
 }
 
 // ---- running an action
-const radioFrame = () => ensureFrame('explore');          // the tab tuned by hand
+// The tab in front, if it is tuned by hand itself (it has an rxControl: SSB), else Explore
+const radioFrame = () => { const f = ensureFrame(current()); try { if (f.contentWindow.rxControl) return f; } catch (e) { /* still loading */ } return ensureFrame('explore'); };
 async function runAction(action) {
   if (action === 'tab_next' || action === 'tab_prev' || action === 'tab_radio') {
     const i = TABS.findIndex((t) => t.id === current());

@@ -11,6 +11,26 @@ The B210's chip is rated from 70 MHz; its wide view covers 64-70 MHz too.
 
 That is the tuning range. What you can hear in it depends on the antenna: no single one covers it all.
 
+## Screenshots
+
+**Explore**: the last survey of a range, a live view of part of it, and TV in the corner.
+
+![Explore tab: survey map, live spectrum and waterfall around TV channel 36, and a small TV window](docs/screenshots/explore.jpg)
+
+**Broadcast**: the whole FM band live, with station names and a transcript.
+
+![Broadcast tab: the FM band with named stations, a waterfall and a transcript](docs/screenshots/broadcast.jpg)
+
+**SSB**: all the amateur voice bands side by side.
+
+![SSB tab: nine amateur bands side by side in one spectrum and waterfall](docs/screenshots/ssb.jpg)
+
+**TV**: over-the-air channels 2-36, and the one being watched.
+
+![TV tab: the TV band strip, one channel's spectrum and the list of stations](docs/screenshots/tv.jpg)
+
+TV pictures and transcript text are blurred here on purpose.
+
 ## Status (23 Dec 2026)
 
 - Works: the pinned builds, and both radios at once, each with its own radiod.
@@ -71,6 +91,11 @@ How it fits together:
 - The B210 shows about 51 MHz at once, so these ranges are each watched whole: airband 118-137 MHz, VHF-high
   150.8-162, UHF 450-470, P25 769-775. A survey step covers 48 MHz (200-1000 MHz in about 40 s, 2.7-6 GHz in about 3 minutes), and FM or airband is
   scanned without moving the tuner. A voice window can be up to about 24 MHz wide; they are in `sdrmon/services.py` (`127.5/20` is 20 MHz around 127.5).
+- The SSB tab is Explore for the amateur voice bands: all of them side by side in one live spectrum and waterfall, and every
+  2 seconds a list of who is talking. The page does that scan itself, on the feeds it has open (`web/ssb.js`), so it holds up no other tab's.
+  Its switch shows the listed HF channels of aviation, the Air Force or the Coast Guard instead, one strip each.
+  Its Denoise control works on the sound you hear only (`web/denoise.js`). In the transcript below,
+  other languages are translated into English by a small model in LM Studio (`hf/sdrapp/translate.py`), on this computer.
 - The Explore tab puts the last survey of a range over a live view of any part of it: pick a signal to tune onto it, zoom from
   everything live to 4 kHz, and listen. Looking around never moves the B210's tuner; tuning outside its window, or surveying, does.
   Its view is one spectrum channel of its own (`hf/sdrapp/zoom.py`).

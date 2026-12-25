@@ -113,7 +113,7 @@ for (const t of TABS) {
 const ALIASES = {ft8: ['digital', 'ft8.html?proto=ft8'], ft4: ['digital', 'ft8.html?proto=ft4'], wspr: ['digital', 'wspr.html'], cw: ['digital', 'cw.html'],
   both: ['explore', 'explore.html'], survey: ['explore', 'explore.html'],
   ...Object.fromEntries(['hf', 'vhf', 'uhf', 'lband', 'sband', 'cband'].map((k) => [k, ['explore', `explore.html?range=${k}`]])),
-  marine: ['safety', 'marine.html']};
+  marine: ['safety', 'marine.html'], ssbnew: ['ssb', 'ssb.html']};
 function ensureFrame(id) {
   id = ALIASES[id] ? ALIASES[id][0] : id;
   const t = TABS.find((x) => x.id === id) || TABS[0];
@@ -192,7 +192,7 @@ setEl('setClose').addEventListener('click', () => { setEl('setPanel').hidden = t
 setEl('setRegion').addEventListener('change', (e) => setSave({region: e.target.value}));
 setEl('setQth').addEventListener('change', (e) => setSave({qth: e.target.value.trim()}));
 </script>
-<script src="controller.js?v=15"></script>
+<script src="controller.js?v=17"></script>
 <script>show(location.hash.slice(1));</script>
 </body>
 </html>

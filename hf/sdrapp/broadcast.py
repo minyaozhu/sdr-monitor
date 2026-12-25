@@ -108,7 +108,18 @@ def _days(s: str):
     return out
 
 
+def _is_schedule(path: Path) -> bool:
+    """False too for a page the server sent instead (a 404 saved as sked-b26.csv kept the winter schedule empty)."""
+    try:
+        with open(path, "rb") as f:
+            return b"kHz" in f.read(200)
+    except OSError:
+        return False
+
+
 class Eibi:
+    RETRY_SEC = 6 * 3600          # a new season's file can come out late
+
     def __init__(self, folder: Path):
         self.folder = folder
         self.entries: List[dict] = []
@@ -129,13 +140,18 @@ class Eibi:
             log.info("EiBi %s: %s", s, e)
             return False
 
+    def stale(self) -> bool:
+        """The season has changed, or its file wasn't to be had: time to load() again."""
+        return self.file != f"sked-{season()}.csv" and time.monotonic() - self.tried > self.RETRY_SEC
+
     def load(self):
+        self.tried = time.monotonic()
         want = season()
         path = self.folder / f"sked-{want}.csv"
-        if not path.exists():
+        if not _is_schedule(path):
             self.fetch(want)
-        files = sorted(self.folder.glob("sked-*.csv"), key=lambda p: p.stat().st_mtime)
-        if path.exists():
+        files = sorted((p for p in self.folder.glob("sked-*.csv") if _is_schedule(p)), key=lambda p: p.stat().st_mtime)
+        if path in files:
             files.append(path)
         if not files:
             return

@@ -82,7 +82,7 @@ places are the Bay's. 8.33 kHz channels are shown by frequency (118.0083), not b
 |---|---|
 | **Radios** | The **RX888** (direct sampling) for HF and the **B210** for everything above 64 MHz, both live all the time. HF **coverage** 0–32 MHz (radiod at 64.8 MS/s) or 0–64 MHz (129.6 MS/s, ~90% of one core); switching restarts the RX888's radiod and restores the channels. |
 | **Listen** | A 2 × 2 grid of spectrum + waterfall panels, each on its own range: presets (0–2 MHz, 2–30 MHz, amateur and broadcast bands, FM, airband, 2 m, VHF-high, marine, NOAA, UHF 400–470, 70 cm, FRS/GMRS) or a custom range. Defaults: 0–2 MHz, 2–30 MHz, airband, UHF 400–470 MHz; the choice is kept in the browser. Every HF panel is live, each with its own radiod spectrum channel (2048 bins, 5 fps). VHF and UHF panels are live inside the B210's window, about 51 MHz (shaded). The rest of each panel keeps the last picture, greyed, and the panel says how old it is; it catches up whenever the voice session or you move the B210 there. Each panel is half spectrum, half waterfall. Level grid lines every 10 dB, each labelled at the left (the same on every tab's spectrum tile). The spectrum is a persistence display: every live frame leaves a fading trail (half-life about a second), coloured by how often each pixel was hit lately (brief signals blue / purple, the steady floor and carriers orange / yellow), under the live trace coloured by level (blue weak → red strong); last-seen parts stay grey. **Shift + wheel** (or a trackpad pinch) zooms a panel around the pointer, and **Shift + ← / →** (so Shift + a dial that sends arrows) zooms the panel last pointed at around the tuned frequency; ✕ next to the zoom resets it. An HF panel then gets a spectrum channel for just the zoomed range, so detail sharpens (2048 bins over whatever is shown, down to 5 kHz); HF panels can also zoom out to the whole input. VHF panels zoom within their range, down to 100 kHz. A zoomed panel follows the tuning: when the channel it was showing reaches its edge, the view scrolls just enough to keep it 8 % inside (an HF panel's feed covers a quarter span either side, so scrolling needs no new feed until the view leaves that margin). On VHF, tuning past the tuner window's edge slides the tuner too, keeping the channel 0.4 MHz inside the window, rather than re-centring it; a jump of more than one window (a click elsewhere, a typed frequency) still centres it. Fit panels follow the tuner as soon as it moves. Click a panel to tune; it moves the B210 if needed, which pauses the B210's voice session. ←/→ or the wheel step (Option + ←/→: ×10). (`/ws/panels`, `sdrapp/panels.py`.) **Gain**: HF −41.5…+34 dB (below −10 dB the attenuator) or Auto; B210 0–76 dB, 34 by default. HF modes AM, SAM, USB, LSB, CW, NFM; VHF modes WFM (stereo), NFM, AM. Audio in the browser over a WebSocket, S-meter and SNR. |
-| **FM stereo** | WFM channels decode stereo (radiod's 19 kHz pilot decoder, 48 kHz L/R) with a *Stereo* switch on the Radio and Broadcast pages, kept per browser (default on); untick for mono, which is quieter on weak stations. radiod switches a stereo channel between stereo and mono by itself as it finds or loses the pilot, with a payload type per format; sdrapp learns each payload type's channel count (timestamp step against payload size) and marks every audio frame (header top bit), so mono stretches play right instead of as garbled half-frames. Recordings of a stereo channel are stereo WAVs (mono stretches written to both channels). A live STEREO / MONO light shows what is playing. After an FM scan the Broadcast page probes the stations heard (one stereo channel on each, ~3 s) and marks them **ST** or *mono*; results are kept in `data/vhf/fm_stereo.json` (`GET/POST /api/broadcast/fm/stereo`). `PATCH /api/channels/{ssrc} {stereo: true}`. |
+| **FM stereo** | WFM channels decode stereo (radiod's 19 kHz pilot decoder, 48 kHz L/R) with a *Stereo* switch on the Radio and Broadcast pages, kept per browser (default on); untick for mono, which is quieter on weak stations. radiod switches a stereo channel between stereo and mono by itself as it finds or loses the pilot, with a payload type per format; sdrapp learns each payload type's channel count (timestamp step against payload size) and marks every audio frame (header top bit), so mono stretches play right instead of as garbled half-frames. Recordings of a stereo channel are stereo WAVs (mono stretches written to both channels). A live STEREO / MONO light shows what is playing. *Check stereo* on the Broadcast page probes the stations heard (one stereo channel on each, ~3 s) and marks them **ST** or *mono*; results are kept in `data/vhf/fm_stereo.json` (`GET/POST /api/broadcast/fm/stereo`). `PATCH /api/channels/{ssrc} {stereo: true}`. |
 | **Bandwidth** | A *BW* menu per channel: AM/SAM 3–12 kHz, USB/LSB 1.8–3.6 kHz, CW 100 Hz–1 kHz, NFM 6–20 kHz, WFM 150–220 kHz, plus the mode's preset width (default). The panels shade the real passband. A new mode goes back to its default. `PATCH /api/channels/{ssrc} {filter_hz: [low, high]}` (`[]` = preset). |
 | **Channels** | Any number at once (radiod demodulates them all); the Radio page tunes and records one, the other pages make their own. |
 | **Scan** | HF: AM broadcast, shortwave broadcast bands, ham bands (peak finding for SSB), CB, WWV propagation check. VHF: FM broadcast, airband, 2 m, NOAA weather; each of these fits in the B210's window, so it is scanned in one step. HF scans use their own spectrum channel, so the display doesn't move. Run from the Broadcast and SSB pages, or `POST /api/scan/{band}`. The pages use the streaming twins (`…/stream`, NDJSON) and show stations as they are found: band by band, the FM stereo check and the SSB channel check capture by capture. On a 100 kHz FM raster a hit 20 dB or more below a neighbour 100 kHz away is dropped: it's that station's sideband, not a station (the 200 kHz raster's neighbours are clear of them). A phone-band search leaves out the FT8, FT4 and JS8 sub-bands inside it (each dial to 3.2 kHz above), which Region 1's 40 and 60 m and Australia's 40 m phone segments include. |
@@ -93,7 +93,7 @@ places are the Bay's. 8.33 kHz channels are shown by frequency (118.0083), not b
 | **SSTV** (server-side) | Watches the SSTV calling frequencies (3.845 and 7.171 MHz LSB; 14.230, 14.233, 21.340, 28.680 MHz USB) and decodes every picture into a gallery, with the audio kept. |
 | **TV** | Over-the-air ATSC 1.0 TV from the B210: *Find stations*, pick a channel and one of its programs, watch it in the page (GNU Radio's 8VSB receiver, ffmpeg to HLS), *Record* to MP4, with the channel's spectrum and waterfall. Holds the B210 and pauses its voice session while on; another tab tuning stops it. See [Broadcast TV](#broadcast-tv). |
 | **History** | Occupancy per channel, detections over time, receiver health (IF power, RF gain, spectrum rate, ADC overloads), event log: `/api/occupancy/{band}`, `/api/timeline/{band}`, `/api/health/history`, `/api/events`. |
-| **SSB voice** | Known HF voice channels (amateur nets and calling frequencies, Pacific aviation and VOLMET, USAF HFGCS, Coast Guard) with a voice-band signal check, and conversations found anywhere in the amateur phone bands. See [SSB voice](#ssb-voice). |
+| **SSB voice** | The amateur voice bands side by side in one live spectrum and waterfall, with a list of who is talking, listening, and a transcript translated into English. See [SSB voice](#ssb-voice). |
 | **Recovery** | A supervisor restarts radiod when it stops answering (USB unplug, crash) and re-creates every channel with the same SSRC; open pages reconnect and re-create their channel. |
 
 Every tab other than Listen has a **spectrum tile** in its top right corner (`web/minispec.js`), always on that tab's own range: airband 118–137 MHz, the voice windows a tab uses, the decoded bands for FT8 / FT4 / WSPR / CW / SSTV, SSB's section (Amateur 160–10 m) when nothing plays. HF ranges are live from the RX888; a range the B210 isn't on keeps its last picture, dimmed, and says where the B210 is; a click brings it. Public safety's tile shows the band picked with its BAND buttons.
@@ -386,28 +386,50 @@ send Cmd+C/V/Z/Y and media keys. Keys reach sdrapp only while its browser window
 
 ## SSB voice
 
-`ssb.html` (tab *SSB*), styled like the broadcast page. Four sections:
-- **Amateur:** QRP and SSB calling frequencies, the US 60 m channels, the Maritime Mobile Service and Hurricane Watch
-  nets. A scan also searches the 160–10 m phone segments for conversations ("activity"), placing the dial about 600 Hz
-  from the speech-energy peak.
-- **Aviation:** San Francisco Radio's Pacific families (CEP, NP) and Honolulu VOLMET.
-- **Military:** USAF HFGCS.
-- **Marine:** Coast Guard distress and safety channels, and NMC Point Reyes weather.
+`ssb.html` (tab *SSB*): the amateur voice bands from 160 to 10 m, side by side in one spectrum and waterfall (`/ws/panels`, one
+feed per band). Every 2 s the page itself looks through the last 10 s for voices (`web/ssb.js`): each gets a name on the
+spectrum for a minute, bigger when stronger and dimmer when older, and a line in the list. Frequencies are the nearest whole kHz.
+A click on a name, a line or the spectrum opens the page's own USB/LSB channel; the arrow keys tune by 100 or 20 Hz. Denoise
+works on the sound heard only (`web/denoise.js`). What is said is transcribed (`sdrapp/ssbvoice.py`) and, from other languages,
+translated (`sdrapp/translate.py`). It uses the RX888.
 
-*Scan* measures each listed channel's voice band (300–2700 Hz above the dial for USB, below for LSB) against the
-local noise floor, one spectrum capture per ~430 kHz of channels, all captured at once (`POST /api/ssb/check {group}`; the list is
-`GET /api/ssb/channels`, from `sdrapp/ssb.py`). *Listen* opens the page's own USB/LSB channel. While listening,
-±100 / ±500 Hz buttons nudge the tuning and a button flips the sideband. Like AM and shortwave, it uses the RX888.
+A switch puts the listed channels of aviation, the military or the coast guard in place of the bands (`GET /api/ssb/channels`,
+from `sdrapp/ssb.py`): a strip of 30 kHz each, and all of them in the list, heard or not. Only the group shown is scanned; what
+is being heard goes on. `POST /api/ssb/check {group}` measures each one's voice band once; no page uses it.
+
+## Transcript (SSB, Broadcast, Explore)
+
+`web/transcript.js` is the *Transcript* at the bottom of these three tabs: what was said on the channel being heard, with its
+recording, and translated when it isn't English. Each tab lists its own (`page` in the record). A heartbeat
+(`POST /api/ssb/transcribe/beat {ssrc, page}`, `?radio=rx888|b210`) says what to write down; each radio's sdrapp follows one
+channel at a time (`sdrapp/ssbvoice.py`) and keeps 7 days in `data/hf/ssb/` or `data/vhf/ssb/`. FM is mixed to mono at 16 kHz
+first. Broadcasters hardly pause, so there a line ends at the first short pause after 15 s. Music is transcribed as well as
+Whisper can. The *Transcribe* switch is each tab's own, kept in the browser.
+
+## TV in Explore
+
+Under the tuning controls on the B210's ranges: pick a channel, or click a TV name on the spectrum, and it plays there
+(`web/tvplayer.js`, shared with the TV tab). It holds the B210 until *Stop*, or until something out of its reach is tuned.
+Finding stations and recording are on the TV tab. Only one page has its sound on at a time.
 
 ## Broadcast (AM / SW / FM)
 
-`broadcast.html` (tab *Broadcast*): Bay Area AM and FM stations (`sdrapp/broadcast.py`, from Wikipedia's list
-of Bay Area stations) and shortwave broadcasters scheduled this hour in the 120 m-13 m bands, from the EiBi
-schedule (eibispace.de; downloaded for the current season, A = summer, B = winter, into `data/hf/eibi/`).
-*Scan* runs the band scanner (the shortwave bands all at once, `POST /api/scans/stream`) and adds a signal column (stations heard but not listed show as unlisted /
-unscheduled); *Listen* creates the page's own channel (AM on the RX888, or WFM on the B210) and plays it. AM and
-shortwave take the RX888, FM the B210, moving its tuner if needed. API: `/api/broadcast/stations`, `/api/broadcast/sw/now?band=`, and the scanner's
-`/api/scan/{am|fm|49m|...}`.
+`broadcast.html` (tab *Broadcast*), built like the SSB tab: a switch for AM, shortwave and FM, each as one live spectrum and
+waterfall (the shortwave bands side by side) with the stations' names on it, and a list of all of them. Click a name, a list
+entry or the spectrum to listen. AM and shortwave come from the RX888 and never move anything. FM shows what the B210 covers
+now; a click on a station outside that, or on the dimmed spectrum, brings the tuner here.
+
+Names: Bay Area AM and FM stations (`sdrapp/broadcast.py`, from Wikipedia's list) and the shortwave broadcasts scheduled now,
+from the EiBi schedule (eibispace.de; downloaded for the current season, A = summer, B = winter, into `data/hf/eibi/`; tried
+again every 6 h while it isn't to be had, last season's meanwhile).
+
+Who is on the air is worked out in the page every 2 s from the feeds it draws, on the stations' raster: AM and shortwave by the
+carrier standing over the sound beside it, FM by power on both sides of the middle, stronger than at the edges (so that a
+strong neighbor's digital sidebands don't count). A station that is on no list shows its frequency.
+
+FM plays in stereo where the station's pilot is found (*Stereo* turns it off). A green ST marks the stations known to send it,
+from the last *Check stereo* or from having been listened to. API: `/api/broadcast/stations`, `/api/broadcast/sw/now?band=`,
+`/api/broadcast/fm/stereo`.
 
 ## WSPR
 

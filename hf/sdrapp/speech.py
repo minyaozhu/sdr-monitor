@@ -6,6 +6,7 @@ import math
 import re
 import threading
 import wave
+from typing import Optional
 
 import numpy as np
 
@@ -101,6 +102,9 @@ def transcribe(a: np.ndarray, rate: int = 12000, prompt: str = None) -> dict:
     x = prepare(a, rate)
     out = {}
     for key, pr in (("text", None), ("text_atc", prompt)):
+        if key == "text_atc" and prompt is None:        # nothing to help it with: the same reading
+            out[key] = out["text"]
+            continue
         with _ONE:
             r = mlx_whisper.transcribe(x, path_or_hf_repo=WHISPER, language="en", initial_prompt=pr,
                                        condition_on_previous_text=False, temperature=0.0, without_timestamps=True)
@@ -110,6 +114,59 @@ def transcribe(a: np.ndarray, rate: int = 12000, prompt: str = None) -> dict:
         caption = re.fullmatch(r"[\[(]?[A-Z][A-Z ,.'!-]*[\])]?", text) is not None   # "BELL RINGS": a sound caption
         out[key] = "" if text.lower() in HALLUCINATIONS or caption else text
     return out
+
+
+FOREIGN_MIN = 0.8            # Whisper's certainty that it isn't English; 170 SSB clips: the English ones wrong at most 0.39, real Spanish 0.92+
+
+
+def _languages(x: np.ndarray) -> dict:
+    """Whisper's probability per language code, from the first 30 s."""
+    import mlx.core as mx
+    from mlx_whisper.audio import N_FRAMES, N_SAMPLES, log_mel_spectrogram, pad_or_trim
+    from mlx_whisper.decoding import detect_language
+    from mlx_whisper.transcribe import ModelHolder
+    model = ModelHolder.get_model(WHISPER, mx.float16)
+    mel = pad_or_trim(log_mel_spectrogram(x, n_mels=model.dims.n_mels, padding=N_SAMPLES), N_FRAMES, axis=-2)
+    return {k: float(v) for k, v in detect_language(model, mel.astype(mx.float16))[1].items()}
+
+
+PIECE_SEC = 7.0
+# "Thank you" in other languages: what Whisper writes for a piece of noise there, as "Thank you." in English
+FOREIGN_FILLER = {"gracias", "muchas gracias", "merci", "obrigado", "obrigada", "grazie", "danke", "vielen dank", "спасибо",
+                  "謝謝", "谢谢", "謝謝大家", "ありがとうございました", "ご視聴ありがとうございました", "감사합니다", "dziękuję"}
+
+
+def pieces(x: np.ndarray, rate: int = 16000, sec: float = PIECE_SEC) -> list:
+    """x cut into pieces of about sec, each cut at the quietest 0.2 s near its place (between words, if there is one)."""
+    k, n, out, i = int(rate * 0.2), int(sec * rate), [], 0
+    e = np.convolve(x ** 2, np.ones(k) / k, "same")
+    while len(x) - i > 1.4 * n:
+        lo, hi = i + int(0.7 * n), i + int(1.3 * n)
+        j = lo + int(np.argmin(e[lo:hi]))
+        out.append(x[i:j])
+        i = j
+    return out + [x[i:]]
+
+
+def transcribe_foreign(a: np.ndarray, rate: int = 12000) -> Optional[dict]:
+    """{"text", "lang"} (e.g. "Spanish") for speech that isn't English, in its own language; None for English, or
+    when unsure: transcribe() is for that. text is "" where Whisper got no words, or was guessing.
+    Read in short pieces: given 30 s of fading Spanish on 40 m at once, it stopped after a word or two ("y", "ah")."""
+    import mlx_whisper
+    from mlx_whisper.tokenizer import LANGUAGES
+    x = prepare(a, rate)
+    with _ONE:
+        p = _languages(x)
+        code = max(p, key=p.get)
+        if code == "en" or p[code] < FOREIGN_MIN:
+            return None
+        segs = [s for part in pieces(x) for s in mlx_whisper.transcribe(
+            part, path_or_hf_repo=WHISPER, language=code, condition_on_previous_text=False,
+            temperature=0.0, without_timestamps=True).get("segments") or []]
+    said = [s["text"].strip() for s in segs if s.get("no_speech_prob", 0) < 0.8
+            and s.get("compression_ratio", 0) <= COMPRESSION_MAX and s.get("avg_logprob", 0) > -1.0]
+    text = " ".join(t for t in said if t.lower().strip(" .!¡。！") not in FOREIGN_FILLER)
+    return {"text": text if re.search(r"\w", text) else "", "lang": LANGUAGES.get(code, code).capitalize()}
 
 
 def transcribe_wav(path) -> dict:

@@ -172,6 +172,131 @@ function passband(g, w, h) {
   g.strokeStyle = t.play; g.lineWidth = 1; g.beginPath(); g.moveTo(X(ch.freq_hz), 0); g.lineTo(X(ch.freq_hz), h); g.stroke();
 }
 const ticks = (span, most) => { const raw = span / most, p = 10 ** Math.floor(Math.log10(raw)); return [1, 2, 5, 10].map((k) => k * p).find((k) => k >= raw); };
+// What is where on the spectrum: the services along its top, and the strongest signals on the air by name
+const TOP = 18;                                          // px, the services' row
+const shorter = (n) => [n, n.split(/ \(|: |, /)[0]];
+const services = Object.values(MAPS).flatMap((r) => r.bands.map(([a, b, n]) => [Math.max(a, r.lo) * 1e6, Math.min(b, r.hi) * 1e6, n])).filter(([a, b]) => b > a);
+function drawServices(g, w, X, t) {
+  const [lo, hi] = st.view;
+  g.textAlign = 'center';
+  for (const [a, b, n] of services) {
+    if (b <= lo || a >= hi) continue;
+    const x = Math.max(0, X(a)), x2 = Math.min(w, X(b)), room = x2 - x - 10;
+    g.fillStyle = t.bar; g.fillRect(x, 0, x2 - x, TOP);
+    if (a > lo) { g.fillStyle = t.border; g.fillRect(x, 0, 1, TOP); }
+    const name = shorter(n).find((k) => g.measureText(k).width <= room);
+    if (name) { g.fillStyle = t.text; g.fillText(name, (x + x2) / 2, 13); }
+  }
+}
+// Channels with a fixed use (US), MHz
+const KNOWN = [[2.5, 'WWV'], [5, 'WWV'], [10, 'WWV'], [15, 'WWV'], [20, 'WWV'], [25, 'WWV'], [121.5, 'Air emergency'],
+  [156.3, 'Marine 6'], [156.45, 'Marine 9'], [156.6, 'Marine 12'], [156.65, 'Marine 13'], [156.7, 'Marine 14'], [156.8, 'Marine 16'], [157.1, 'Marine 22A'],
+  [161.975, 'AIS 161.975'], [162.025, 'AIS 162.025'], [1090, 'Aircraft (ADS-B)']].map(([f, n]) => [f * 1e6, n]);
+if (RG.aprs_hz) KNOWN.push([RG.aprs_hz, 'APRS']);
+for (const f of RG.weather_hz || []) KNOWN.push([f, `NOAA ${mhz(f, 2)}`]);
+let stations = {am: [], fm: []};
+api('GET', '/api/broadcast/stations').then((s) => { stations = s; }).catch(() => { /* frequencies only */ });
+// The name of a signal seen at f, on bins this wide, and where that is exactly; without one, its frequency as finely as they tell
+function nameAt(f, bin) {
+  const near = (l, at, reach) => l.filter((x) => Math.abs(at(x) - f) <= reach).sort((a, b) => Math.abs(at(a) - f) - Math.abs(at(b) - f))[0];
+  if (f >= RG.fm[0] - 1e5 && f <= RG.fm[1] + 1e5) { const c = settle({center_hz: f}, 'wfm'), s = near(stations.fm, (x) => x.freq_hz, 1e5); return [(s ? s.call + ' ' : '') + mhz(c, 1), c]; }
+  if (bin < 6e3 && f >= RG.mw[0] && f <= RG.mw[1]) { const s = near(stations.am, (x) => x.freq_hz, 4e3); if (s) return [`${s.call} ${s.freq_hz / 1e3}`, s.freq_hz]; }
+  const k = bin < 26e3 && near(KNOWN, (x) => x[0], Math.max(2.5e3, bin / 2));
+  return k ? [k[1], k[0]] : [(f / 1e6).toFixed(bin > 5e3 ? 2 : bin > 100 ? 3 : 4), null];
+}
+const TV = [[54, 72, 2], [76, 88, 5], [174, 216, 7], [470, 608, 14]].flatMap(([a, b, n]) => Array.from({length: (b - a) / 6}, (_, i) => [(a + 6 * i) * 1e6, n + i]));
+let marks = [], marksAt = 0, marksOf = '';               // [{f, name, exact (Hz, where known), tv}], strongest first
+let spots = [];                                          // the names as drawn, to click
+function findMarks(w, h) {                               // 2: another view, 1: a new look, 0: neither
+  const [lo, hi] = st.view, k = `${lo},${hi},${avg.lo},${avg.bin},${w},${h}`, now = Date.now();
+  if (k === marksOf && now - marksAt < 1000) return 0;
+  const still = k === marksOf, had = still ? marks : [], {bin, db} = avg, F = (i) => avg.lo + i * bin, I = (f) => Math.round((f - avg.lo) / bin);
+  marksOf = k; marksAt = now; marks = [];
+  const tv = TV.filter(([a]) => {                        // a station fills its 6 MHz evenly
+    const i = I(a + 5e5), j = I(a + 5.5e6); if (a < lo - 3e6 || a > hi - 3e6 || i < 0 || j > db.length || j - i < 20) return false;
+    const s = db.slice(i, j).sort(); return s[Math.floor(s.length * 0.2)] > 5;
+  });
+  for (const [a, n] of tv) marks.push({f: a + 3e6, name: `TV ${n}`, tv: a});
+  const side = Math.max(3, Math.round(14 * (hi - lo) / w / bin)), found = [];
+  for (let i = Math.max(1, I(lo)); i <= Math.min(db.length - 2, I(hi)); i++) {
+    const v = db[i]; if (v < 8) continue;
+    let top = true, l = v, r = v;                        // the highest for some pixels around, and well above what is on both sides
+    for (let j = 1; j <= side && top; j++) { const a = db[i - j], b = db[i + j]; if (a > v || b >= v) top = false; if (a < l) l = a; if (b < r) r = b; }
+    if (!top || v - Math.max(l, r) < 6) continue;
+    const f = F(i);
+    if (tv.some(([a]) => f >= a && f < a + 6e6) || levelOnly(f)) continue;
+    if (!hf() && (Math.abs(f - st.center) < Math.max(3e3, bin) || Math.abs(f - Math.round(f / 40e6) * 40e6) < Math.max(3e3, bin))) continue;      // the B210's own
+    const was = had.find((m) => !m.tv && Math.abs(m.f - f) <= 1.5 * bin);
+    if (v < (was ? 8 : 12)) continue;
+    const at = was ? was.f : f, [name, exact] = nameAt(at, bin), s = was ? was.s + 0.15 * (v - was.s) : v;
+    found.push({f: at, name, exact, s, v: s + (spots.some((o) => o.m.name === name) ? 8 : 0)});      // ranked by its level over some seconds; one that is shown stays, unless clearly beaten
+  }
+  const same = new Set(); for (const m of found.sort((a, b) => b.v - a.v)) if (!same.has(m.name)) { same.add(m.name); marks.push(m); }
+  for (const o of spots) {                               // one that dips for a moment stays for two more looks
+    const m = o.m, i = I(m.f); if (!still || m.tv || same.has(m.name) || (m.missed || 0) >= 2 || marks.some((x) => Math.abs(x.f - m.f) < 3 * bin)) continue;
+    if (Math.max(...db.slice(Math.max(0, i - 3), i + 4)) > 4) marks.push({...m, missed: (m.missed || 0) + 1});
+  }
+  marks.sort((a, b) => (b.v ?? 99) - (a.v ?? 99));
+  return still ? 1 : 2;
+}
+const hit = (a, b) => !!a && !!b && a[0] < b[2] && b[0] < a[2] && a[1] < b[3] && b[1] < a[3];      // [x, y, x2, y2]
+function arrow(g, [x, y], [x2, y2], t) {
+  const d = Math.atan2(y2 - y, x2 - x), P = (k) => [x2 - 6 * Math.cos(d + k), y2 - 6 * Math.sin(d + k)];
+  g.strokeStyle = t.legend; g.lineWidth = 1; g.beginPath(); g.moveTo(x, y); g.lineTo(x2, y2); g.stroke();
+  g.beginPath(); g.moveTo(x2, y2); g.lineTo(...P(0.45)); g.lineTo(...P(-0.45)); g.closePath(); g.fill();
+}
+// Which names, and on what side of their peaks: once a second. Five times a second they follow the peaks, in small steps.
+let movedAt = 0;
+function drawMarks(g, w, h, X, Y, t) {
+  g.textAlign = 'center'; g.lineJoin = 'round';
+  const look = findMarks(w, h), now = Date.now();
+  if (look || now - movedAt >= 190) { movedAt = now; if (look) placeMarks(g, w, X, Y, look === 2); else for (const o of spots) follow(o, w, X, Y); }
+  for (const s of spots) {
+    g.fillStyle = t.legend; g.strokeStyle = t.bg; g.lineWidth = 3; g.strokeText(s.m.name, s.p, s.q); g.fillText(s.m.name, s.p, s.q);
+    if (!s.m.tv) arrow(g, s.from, s.to, t);
+  }
+  g.lineWidth = 1;
+}
+// The peak under a name now: its frequency and level, followed a little if it drifts
+function peakOf(m, w) {
+  const {bin, db} = avg, i = Math.round((m.f - avg.lo) / bin);
+  const near = m.tv ? Math.round(2.5e6 / bin) : Math.max(2, Math.round(Math.min(3e3, 5 * (st.view[1] - st.view[0]) / w) / bin));
+  let v = -9, k = i; for (let j = Math.max(0, i - near); j <= Math.min(db.length - 1, i + near); j++) if (db[j] > v) { v = db[j]; k = j; }
+  return [m.tv ? m.f : avg.lo + k * bin, v];
+}
+// A name on side i of its peak: over it, higher, higher still, right, left; the arrow goes from the name to the peak's tip
+function spotOf(m, i, f, v, half, w, X, Y) {
+  const x = clamp(X(m.f), half + 42, w - half - 4), px = X(f), tip = Math.max(TOP + 20, Y(v) - 2), side = half + 16;       // the dB scale is on the left
+  const p = i < 3 ? x : i === 3 ? px + side : px - side, q = i > 2 ? tip + 9 : Math.max(TOP + 13, tip - (m.tv ? 3 : 16)) - 14 * i;
+  return aim({m, i, f, v, half, p, q, px, tip});
+}
+function aim(o) {
+  const {i, p, q, px, tip, half} = o;
+  o.from = i < 3 ? [clamp(px, p - half, p + half), q + 3] : [p + (i === 3 ? -1 : 1) * (half + 3), q - 4]; o.to = i < 3 ? [px, tip] : [px + (i === 3 ? 2 : -2), tip + 3];
+  o.text = [p - half - 4, q - 11, p + half + 4, q + 3];
+  o.arrow = o.m.tv ? null : [Math.min(o.from[0], o.to[0]) - 3, Math.min(o.from[1], o.to[1]), Math.max(o.from[0], o.to[0]) + 3, Math.max(o.from[1], o.to[1])];
+  return o;
+}
+function follow(o, w, X, Y) {
+  const [f, v] = peakOf(o.m, w), to = spotOf(o.m, o.i, o.f = f, o.v += 0.3 * (v - o.v), o.half, w, X, Y);
+  const by = (k, most) => { o[k] += clamp(0.4 * (to[k] - o[k]), -most, most); };
+  by('p', 14); by('q', 4); by('px', 6); by('tip', 6); aim(o);
+}
+function placeMarks(g, w, X, Y, fresh) {
+  const taken = [], most = Math.max(3, Math.round(w / 110)), was = new Map(spots.map((o) => [o.m.name, o]));
+  for (const m of marks) {
+    if (taken.length >= most) break;
+    const half = g.measureText(m.name).width / 2; if (X(m.f) < 38 || X(m.f) > w) continue;
+    const old = was.get(m.name), [f, v0] = peakOf(m, w), v = old && !fresh ? old.v : v0;
+    const order = [0, 1, 2, 3, 4]; if (old) order.sort((a, b) => (b === old.i) - (a === old.i));      // it keeps its side if it can
+    const spot = order.map((i) => spotOf(m, i, f, v, half, w, X, Y)).find((c) => c.q >= TOP + 12 && c.p - half >= 38 && c.p + half <= w
+      && !taken.some((o) => hit(c.text, o.at.text) || hit(c.text, o.at.arrow) || hit(c.arrow, o.at.text)));
+    if (!spot) continue;
+    const o = {...spot, at: spot}; if (old && !fresh) { o.p = old.p; o.q = old.q; o.px = old.px; o.tip = old.tip; follow(o, w, X, Y); }      // from where it is
+    taken.push(o);
+  }
+  spots = taken;
+}
 let avg = null, glowed = null;                           // glowed: the frame last given to the afterglow
 const specGlow = specTheme.trail(), mapGlow = specTheme.trail();
 function drawSpec() {
@@ -186,7 +311,7 @@ function drawSpec() {
     top_ += (want > top_ ? 0.5 : 0.04) * (want - top_);
     if (Math.abs(top_ - was) > 4) full = true;           // the colours moved: older rows with them
   }
-  const Y = (v) => h - B - clamp((v + 4) / (top_ + 6), 0, 1) * (h - B - 6);
+  const Y = (v) => h - B - clamp((v + 4) / (top_ + 6), 0, 1) * (h - B - TOP - 32);
   g.font = '12px system-ui,sans-serif'; g.lineWidth = 1;
   const step = ticks(hi - lo, w / 90), dec = Math.max(0, Math.ceil(-Math.log10(step / 1e6)));
   g.textAlign = 'center';
@@ -205,13 +330,9 @@ function drawSpec() {
     for (let i = 0; i < n; i++) { if (buf[i] !== buf[i]) { pen = false; continue; } if (pen) g.lineTo(i, Y(buf[i])); else { g.moveTo(i, Y(buf[i])); pen = true; } }
     g.stroke(); g.lineWidth = 1;
   }
-  let last = -1e9;                                       // the finds in view, named where there is room
-  g.textAlign = 'center'; g.fillStyle = t.legend;
-  for (const s of st.sigs) {
-    const x = X(s.mhz * 1e6); if (x < 40 || x > w - 40 || x - last < 74) continue;
-    last = x; g.fillText(mhz(s.mhz * 1e6, 1), x, 13);
-  }
   passband(g, w, h - B);
+  if (avg) drawMarks(g, w, h, X, Y, t); else spots = [];
+  drawServices(g, w, X, t);
 }
 
 // ------------------------------------------------------------------ the map
@@ -637,17 +758,35 @@ addEventListener('keydown', (e) => {                     // before the tab shell
 let drag = null;
 for (const c of [$('spec'), $('fall')]) {
   const at = (e) => { const r = c.getBoundingClientRect(); return (e.clientX - r.left) / r.width; };
-  c.addEventListener('pointerdown', (e) => { if (!st.view || e.button) return; drag = {x: e.clientX, view: st.view, moved: false, w: c.clientWidth}; c.setPointerCapture(e.pointerId); });
+  const named = (e) => {                                 // the name pointed at; a finger needs more room
+    if (c !== $('spec')) return null;
+    const r = c.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top, more = e.pointerType === 'touch' ? 9 : 2;
+    const off = ({text: [a, b, a2, b2]}) => Math.hypot(Math.max(a - x, 0, x - a2), Math.max(b - y, 0, y - b2));
+    return spots.filter((s) => off(s) <= more).sort((a, b) => off(a) - off(b))[0] || null;
+  };
+  c.addEventListener('pointerdown', (e) => { if (!st.view || e.button) return; drag = {x: e.clientX, view: st.view, moved: false, w: c.clientWidth, name: named(e)}; c.setPointerCapture(e.pointerId); });
   c.addEventListener('pointermove', (e) => {
-    if (!drag) return;
+    if (!drag) { c.style.cursor = named(e) ? 'pointer' : ''; return; }
     const d = e.clientX - drag.x; if (Math.abs(d) > 4) drag.moved = true;
     if (drag.moved) { const [lo, hi] = drag.view, s = d / drag.w * (hi - lo), w = windowNow(), k = clamp(-s, w[0] - lo, w[1] - hi); setView(lo + k, hi + k); }
   });
   c.addEventListener('pointercancel', () => { drag = null; });
   c.addEventListener('pointerup', (e) => {
     const d = drag; drag = null; if (!d || d.moved || !st.view || !st.live) return;
-    tuneAt(at(e), c.clientWidth);
+    if (d.name) tuneName(d.name); else tuneAt(at(e), c.clientWidth);
   });
+}
+// A click on a name tunes to that signal: where it is known to be, else where a close look finds it
+async function tuneName({m, f: seen}) {
+  st.marked = null; drawList();
+  if (m.tv) { tvWatch(+m.name.slice(3)); return; }
+  const job = ++st.job, band = hf() ? 'hf' : 'vhf', ch = cur(), bin = avg.bin, f0 = m.exact || (bin < 1e3 ? seen : m.f);      // zoomed in: where it has drifted to
+  const mode = planMode(f0, band) || (!m.exact && ch && ch.band === band ? ch.mode : 'am');
+  const fine = /^(us|ls)b$/.test(mode) ? 100 : 1000, f = m.exact || Math.round(f0 / fine) * fine;
+  if (!await go(f, mode, {listen: true, job}) || m.exact) return;
+  const reach = Math.round(Math.max(2.5e3, 0.75 * bin)), span = Math.max(band === 'hf' ? 20e3 : 100e3, 3 * reach);
+  let q; try { q = await api('GET', `/api/zoom/find?near_hz=${Math.round(f0)}&reach_hz=${reach}&span_hz=${span}&radio=${radio()}`); } catch (e) { return; }
+  if (q && job === st.job) { const to = settle(q, mode); if (Math.abs(to - f) >= 100) go(to, mode, {job}); }
 }
 // A click tunes: onto the strongest thing within a few pixels, else that spot on the tuning step
 function tuneAt(x, w) {
@@ -680,7 +819,7 @@ function startAudio() {
   const ch = cur(); if (!ch) return;
   dropAudio();
   if (!audio.ctx) { audio.ctx = new AudioContext(); audio.gain = audio.ctx.createGain(); audio.gain.connect(audio.ctx.destination); }
-  audio.ctx.resume(); audio.gain.gain.value = +$('vol').value; audio.next = 0;
+  audio.ctx.resume(); talk.stop(); tvPlay.mute(); loud(); audio.next = 0;
   const ws = audio.ws = new WebSocket(wsUrl(`/both/ws/audio/${ch.ssrc}`)); ws.binaryType = 'arraybuffer';
   ws.onmessage = (e) => {
     const h = new DataView(e.data).getUint32(0, true), rate = h & 0x7fffffff, nch = h >>> 31 ? 2 : 1, pcm = new Int16Array(e.data, 4), n = Math.floor(pcm.length / nch);
@@ -696,7 +835,56 @@ function startAudio() {
 }
 function dropAudio() { const w = audio.ws; audio.ws = null; if (w) { w.onmessage = w.onclose = null; w.close(); } }
 function stopAudio() { dropAudio(); if (st.listening) audioFocus.release(); st.listening = false; drawTop(); }
-$('vol').addEventListener('input', () => { keep.set('vol', $('vol').value); if (audio.gain) audio.gain.gain.value = +$('vol').value; });
+let talk = null;                                         // the transcript (transcript.js)
+const loud = () => { if (audio.gain) audio.gain.gain.value = talk && talk.clip ? 0 : +$('vol').value; if (talk) $('tPlayer').volume = +$('vol').value; };
+$('vol').addEventListener('input', () => { keep.set('vol', $('vol').value); loud(); });
+
+// ------------------------------------------------------------------ TV
+// A small picture beside the spectrum (sdrapp/tv.py; recording and finding stations are on the TV tab). It holds the B210
+// until Stop, or until something is tuned that it can't cover.
+const tvSay = (t) => { $('tvNote').textContent = t || ''; }, tvPlay = TvPlayer($('tvVideo'), tvSay, () => stopAudio());
+const tv = {st: null, mine: false, busy: false, list: ''};           // mine: watched here, not on the TV tab
+const tvOn = () => !!tv.st && ['tuning', 'searching', 'live'].includes(tv.st.state);
+const tvName = (n) => { const l = ((tv.st || {}).names || {})[n] || [], p = l[0]; return `${n}${p ? ` · ${p.name}` : ''}`; };
+const tvCan = (n) => { const s = tv.st.stations.find((x) => x.channel === n); return !s || s.kind === 'atsc1' || !!tv.st.names[n]; };
+async function tvCall(path, body) { const r = await api('POST', '/api/tv' + path, body || {}); tv.st = r; drawTv(); }
+function drawTv() {
+  const s = tv.st, usable = s && !(window.REGION && !REGION.tv) && !(s.missing || []).length;
+  $('tv').hidden = !usable || (hf() && !(tvOn() && tv.mine)); if (!usable) return;
+  const l = s.stations.filter((x) => x.kind === 'atsc1' && x.level_db >= 15).map((x) => x.channel), on = tvOn();
+  if (on && !l.includes(s.channel)) l.push(s.channel); if (tv.pick && !l.includes(tv.pick)) l.push(tv.pick); l.sort((a, b) => a - b);
+  const opts = l.map((n) => `<option value="${n}">${esc(tvName(n))}</option>`).join('') || '<option value="">No stations found yet</option>';
+  if (opts !== tv.list && document.activeElement !== $('tvChan')) { const was = $('tvChan').value || keep.get('tv', '') || ([...s.stations].filter((x) => l.includes(x.channel)).sort((a, b) => b.level_db - a.level_db)[0] || {}).channel; $('tvChan').innerHTML = tv.list = opts; if (l.includes(+was)) $('tvChan').value = was; }
+  if (on && tv.mine && document.activeElement !== $('tvChan')) $('tvChan').value = s.channel;
+  const progs = on ? (s.programs || []).filter((p) => p.kind === 'tv') : [], po = progs.map((p) => `<option value="${p.program}"${p.program === s.program ? ' selected' : ''}>${esc(`${p.major != null ? `${p.major}.${p.minor}` : p.program} ${p.name || ''}`)}</option>`).join('');
+  $('tvProg').hidden = progs.length < 2; if (document.activeElement !== $('tvProg') && $('tvProg').dataset.o !== po) { $('tvProg').innerHTML = po; $('tvProg').dataset.o = po; }
+  $('tvGo').disabled = tv.busy || !l.length || s.state === 'scanning' || (on && tv.mine && +$('tvChan').value === s.channel); $('tvStop').disabled = tv.busy || !on;
+  const live = s.state === 'live' && s.live;
+  if (tv.mine && live) tvPlay.attach(); else tvPlay.detach();
+  if (!on && !tv.busy) tv.mine = false;
+  const t = tv.busy ? 'Tuning…' : !on ? (s.state === 'scanning' ? 'The TV tab is searching for stations' : !l.length ? 'Find stations on the TV tab first' : s.error || 'Off') : !tv.mine ? `${tvName(s.channel)} is on in the TV tab` : live ? '' : 'Locking on…';
+  $('tvVideo').controls = !t; $('tvOver').hidden = !t; $('tvOver').textContent = t;
+}
+async function tvWatch(n) {
+  if (!tv.st || tv.busy) return;
+  if (!tvCan(n)) { note(`TV ${n} is probably ATSC 3.0, which can't be decoded here`, true); return; }
+  if (tvOn() && tv.st.channel === n) { tv.mine = true; tvSay(''); $('tvVideo').muted = false; stopAudio(); drawTv(); return; }
+  if (tv.st.recording && !confirm(`Channel ${tv.st.channel} is being recorded. Stop recording and go to channel ${n}?`)) { drawTv(); return; }
+  if (st.surveying) { note('A survey is running', true); return; }
+  tv.pick = n; tv.list = ''; tv.busy = tv.mine = true; tvSay(''); tvPlay.detach(); $('tvVideo').muted = false; if (st.on === 'vhf') stopAudio(); keep.set('tv', n);
+  { const k = mapOf((TV.find(([, c]) => c === n) || [470e6])[0] + 3e6); if (k && k !== st.key) setRange(k, true); } $('tvChan').blur(); drawTv(); $('tvChan').value = n; $('tv').scrollIntoView({block: 'nearest'});
+  try { const r = await api('POST', '/api/tv/start', {channel: n}); tv.st = r; } catch (e) { tv.mine = false; note('TV: ' + e.message, true); }
+  tv.busy = false; drawTv(); tuner();
+}
+async function tvPoll() { if (tv.busy || !(shown() || tv.mine)) return; try { const r = await api('GET', '/api/tv'); if (!tv.busy) { tv.st = r; drawTv(); } } catch (e) { /* restarting */ } }
+$('tvGo').addEventListener('click', () => { const n = +$('tvChan').value; if (n) tvWatch(n); });
+$('tvChan').addEventListener('change', () => { $('tvChan').blur(); const n = +$('tvChan').value; keep.set('tv', n); if (tvOn() && tv.mine) tvWatch(n); else drawTv(); });
+$('tvProg').addEventListener('change', async () => { $('tvProg').blur(); tvPlay.detach(); try { await tvCall('/program', {program: +$('tvProg').value}); } catch (e) { tvSay(e.message); } });
+$('tvStop').addEventListener('click', async () => {
+  if (tv.st.recording && !confirm(`Channel ${tv.st.channel} is being recorded. Stop it?`)) return;
+  tv.busy = true; tvPlay.detach(); drawTv(); try { tv.st = await api('POST', '/api/tv/stop', {}); } catch (e) { note(e.message, true); } tv.busy = tv.mine = false; drawTv(); tuner();
+});
+setInterval(tvPoll, 1500);
 
 // ------------------------------------------------------------------ surveying
 // What to survey, MHz: the whole range, or a part of it, on the survey's own cells and with some room around it for the noise
@@ -796,6 +984,8 @@ function openStatus() {
   };
   ws.onclose = () => { $('radio').textContent = 'Disconnected; trying again…'; setTimeout(openStatus, 1500); };
 }
+talk = Transcript({page: 'explore', radios: ['rx888', 'b210'], shown, note, onClip: loud, volume: () => +$('vol').value,
+  now: () => { const ch = cur(); return st.listening && ch ? {ssrc: ch.ssrc, radio: ch.band === 'hf' ? 'rx888' : 'b210'} : null; }, name: (f, mode) => `${mhz(f)} ${String(mode || '').toUpperCase()}`});
 setInterval(() => {
   if (!st.key) return;
   if (!shown()) { if (zws) closeZoom(); if (pws) closePanels(); return; }

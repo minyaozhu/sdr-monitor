@@ -15,7 +15,7 @@ from collections import Counter
 from concurrent.futures import ProcessPoolExecutor
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Dict, List, Optional, Union
+from typing import Dict, List, Literal, Optional, Union
 
 import numpy as np
 from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
@@ -1146,6 +1146,7 @@ class SsbBeat(BaseModel):
     ssrc: int
     transcribe: bool = True
     autotune: bool = False
+    page: Literal["ssb", "broadcast", "explore"] = "ssb"
 
 
 class StatsReset(BaseModel):
@@ -1197,14 +1198,15 @@ async def ssb_transcribe_set(body: SsbTranscribeSet):
 async def ssb_transcribe_beat(body: SsbBeat):
     """The page is playing this channel: transcribe and / or auto-tune it (until the heartbeats stop,
     sdrapp/ssbvoice.py)."""
-    S.ssbv.beat(body.ssrc, body.transcribe, body.autotune)
+    S.ssbv.beat(body.ssrc, body.transcribe, body.autotune, body.page)
     return S.ssbv.status()
 
 
 @app.get("/api/ssb/transcripts")
-async def ssb_transcripts(after: float = 0.0, limit: int = 300, empty: bool = False):
-    """Utterances with their text, newest first; empty=true also lists the ones Whisper found no words in."""
-    return S.ssbv.transcripts(after=after, limit=min(limit, 2000), include_empty=empty)
+async def ssb_transcripts(after: float = 0.0, limit: int = 300, empty: bool = False, page: Optional[str] = None):
+    """Utterances with their text, newest first; empty=true also lists the ones Whisper found no words in; page: one
+    page's (ssb | broadcast | explore)."""
+    return S.ssbv.transcripts(after=after, limit=min(limit, 2000), include_empty=empty, page=page)
 
 
 @app.get("/api/ssb/clip/{day}/{name}")
@@ -1254,6 +1256,8 @@ async def _schedule() -> Eibi:
     global _eibi
     if _eibi is None:                    # loads (and if needed downloads) the season's schedule on first use
         _eibi = await asyncio.to_thread(Eibi, CONFIG.data_dir / "eibi")
+    elif _eibi.stale():
+        await asyncio.to_thread(_eibi.load)
     return _eibi
 
 

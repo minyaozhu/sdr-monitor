@@ -35,13 +35,17 @@ i.go{background:#2f9e5b} i.check{background:#e0a020} i.legal{background:repeatin
 #tip .head{display:flex;justify-content:space-between;gap:12px;color:var(--muted)} #tip .top{display:flex;align-items:baseline;justify-content:space-between;gap:12px} #tip h3{margin:0;font-size:14.5px}
 #tip .top span{flex:none;font-weight:600} #tip .top i{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:6px}
 #tip article{display:grid;gap:5px;border-top:1px solid var(--line);padding-top:7px} #tip dl{display:grid;grid-template-columns:max-content 1fr;gap:3px 10px;margin:0} #tip dt{color:var(--muted)} #tip dd{margin:0} #tip ul{margin:0;padding-left:16px}
-#cols{flex:1;min-height:0;display:grid;grid-template-columns:minmax(190px,230px) minmax(0,1fr) minmax(230px,270px)}
+#cols{flex:1;min-height:0;display:grid;grid-template:'left mid right' minmax(0,1fr) 'talk talk right' minmax(120px,24vh)/minmax(190px,230px) minmax(0,1fr) minmax(230px,270px)}
+#left{grid-area:left}#mid{grid-area:mid}#right{grid-area:right}#talk{grid-area:talk}
+#tv{display:grid;gap:6px;margin-top:auto;border-top:1px solid var(--line);padding-top:10px} #tv[hidden],#tvProg[hidden],#tvOver[hidden]{display:none} #tv select{min-width:0;width:100%}
+#tvBox{position:relative} #tvVideo{display:block;width:100%;aspect-ratio:16/9;background:#000;border-radius:4px} #tvOver{position:absolute;inset:0;display:grid;place-items:center;text-align:center;padding:10px;color:#C9D3DC;font-size:13px;pointer-events:none}
+.tvrow{display:grid;grid-template-columns:auto minmax(0,1fr) auto auto;gap:6px;align-items:center} .tvrow button{padding:6px 8px} #tvNote:empty{display:none}
 #left,#right{overflow:auto;padding:10px 12px;display:flex;flex-direction:column;gap:8px}
 #left{border-right:1px solid var(--line);padding-bottom:0} #right{border-left:1px solid var(--line);background:var(--bar);gap:14px}
 #mid{padding:10px 12px;display:flex;flex-direction:column;gap:8px;min-width:0;min-height:0}
 #scope{flex:1;min-height:260px;display:flex;flex-direction:column;border:1px solid var(--spec-border);border-radius:6px;overflow:hidden;position:relative;background:var(--spec-bg)}
 #scope.wheel,#mapHit.wheel #map{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent)}
-#spec{height:32%;min-height:110px;flex:none;cursor:crosshair} #fallBox{flex:1;min-height:0;position:relative} #fall{position:absolute;inset:0;height:100%;cursor:crosshair}
+#spec{height:50%;min-height:150px;flex:none;cursor:crosshair} #fallBox{flex:1;min-height:0;position:relative} #fall{position:absolute;inset:0;height:100%;cursor:crosshair}
 #over{position:absolute;inset:0;display:grid;place-items:center;text-align:center;padding:20px;color:var(--spec-strong);background:color-mix(in srgb,var(--spec-bg) 80%,transparent);pointer-events:none}
 #over[hidden]{display:none}
 #list{overflow:auto;flex:1;display:flex;flex-direction:column;gap:6px;padding-bottom:10px;min-height:120px}
@@ -68,7 +72,7 @@ i.go{background:#2f9e5b} i.check{background:#e0a020} i.legal{background:repeatin
 .bar{height:9px;border-radius:5px;border:1px solid var(--line);overflow:hidden;background:var(--bg)} #lvl{height:100%;width:0;background:var(--good);transition:width .3s}
 #note{min-height:19px}
 @media (prefers-reduced-motion:reduce){#lvl{transition:none}}
-@media (max-width:820px){body{height:auto}#cols{grid-template-columns:minmax(0,1fr)}#mid{order:-2}#right{order:-1;border-left:0;border-top:1px solid var(--line)}#left{border-right:0;border-top:1px solid var(--line)}#list,#oppList{max-height:50vh}#scope{height:60vh;flex:none}}
+@media (max-width:820px){body{height:auto}#cols{display:flex;flex-direction:column}#mid{order:-2}#right{order:-1;border-left:0;border-top:1px solid var(--line)}#left{border-right:0;border-top:1px solid var(--line)}#list,#oppList{max-height:50vh}#scope{height:60vh;flex:none}}
 </style>
 </head>
 <body>
@@ -113,7 +117,7 @@ i.go{background:#2f9e5b} i.check{background:#e0a020} i.legal{background:repeatin
       <div id="fallBox"><canvas id="fall" role="img" aria-label="Waterfall"></canvas></div>
       <div id="over" hidden></div>
     </div>
-    <div class="row muted"><span>Click to tune, drag to pan. After a click or drag here, scroll to zoom, or sideways to pan</span><span class="push" id="note" role="status"></span></div>
+    <div class="row muted"><span>Click a name or the spectrum to tune, drag to pan. After a click or drag here, scroll to zoom, or sideways to pan</span><span class="push" id="note" role="status"></span></div>
   </section>
   <section id="right" aria-label="Receiver">
     <div style="display:grid;gap:6px">
@@ -130,7 +134,14 @@ i.go{background:#2f9e5b} i.check{background:#e0a020} i.legal{background:repeatin
     <label class="f" id="gainRow" title="How much the B210 amplifies what it receives. Lower it if the input is too strong">B210 gain<span class="g"><input type="range" id="gain" min="0" max="76" step="1"><span class="num" id="gainVal"></span></span></label>
     <div style="display:grid;gap:5px"><div class="bar"><div id="lvl"></div></div><span class="muted num" id="lvlText">—</span></div>
     <div class="muted" id="radio"></div>
+    <div id="tv" role="group" aria-label="TV" hidden>
+      <div class="tvrow"><b>TV</b><select id="tvChan" aria-label="TV channel"></select><button id="tvGo" title="Takes the B210 until you press Stop">Watch</button><button id="tvStop" disabled>Stop</button></div>
+      <div id="tvBox"><video id="tvVideo" playsinline></video><div id="tvOver">Off</div></div>
+      <select id="tvProg" aria-label="Program" hidden></select>
+      <span class="muted" id="tvNote" role="status"></span>
+    </div>
   </section>
+  <section id="talk"></section>
 </div>
 <script src="audiofocus.js?v=3"></script>
 <script src="spectheme.js?v=5"></script>
@@ -138,6 +149,8 @@ i.go{background:#2f9e5b} i.check{background:#e0a020} i.legal{background:repeatin
 <script src="tuning.js?v=1"></script>
 <script src="bands.js?v=6"></script>
 <script src="ndjson.js?v=2"></script>
-<script src="explore.js?v=15"></script>
+<script src="transcript.js?v=1"></script>
+<script src="tvplayer.js?v=1"></script>
+<script src="explore.js?v=30"></script>
 </body>
 </html>

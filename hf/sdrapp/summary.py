@@ -30,6 +30,7 @@ LMS = Path.home() / ".lmstudio" / "bin" / "lms"
 URL = "http://127.0.0.1:1234"
 MODEL = "qwen/qwen4-35b-a3b"         # MoE, ~3B active: ~4x faster than Qwen 3.8 27B on this Mac (32 GB loaded)
 IDENT = "sdrapp-summary"            # the loaded model's name in LM Studio
+TRANSLATOR = "sdrapp-translate"     # the small one of sdrapp/translate.py: unloaded to make room for this one
 CONTEXT = 32768
 TTL_SEC = 900
 MODEL_LOCK = Path(tempfile.gettempdir()) / "sdrapp-summary.lock"
@@ -179,21 +180,30 @@ def _lms(*args, timeout: float = 300.0) -> str:
     return r.stdout
 
 
-def ensure_model(say=lambda s: None):
-    """LM Studio's server up (on localhost only) and the model loaded under IDENT."""
-    if not LMS.exists():
-        raise RuntimeError("LM Studio isn't installed (no ~/.lmstudio/bin/lms)")
+def server_up() -> bool:
     try:
         _http("/v1/models")
+        return True
     except (urllib.error.URLError, OSError):
+        return False
+
+
+def start_server(say=lambda s: None):
+    """LM Studio's server up, on localhost only."""
+    if not LMS.exists():
+        raise RuntimeError("LM Studio isn't installed (no ~/.lmstudio/bin/lms)")
+    if not server_up():
         say("starting LM Studio's local server…")
         _lms("server", "start", "--port", "1234", "--bind", "127.0.0.1", timeout=60)
         for _ in range(30):
-            try:
-                _http("/v1/models")
+            if server_up():
                 break
-            except (urllib.error.URLError, OSError):
-                time.sleep(1)
+            time.sleep(1)
+
+
+def ensure_model(say=lambda s: None):
+    """The server up and the model loaded under IDENT."""
+    start_server(say)
     global _ident
     loaded = json.loads(_lms("ps", "--json", timeout=30) or "[]")
     _ident, unload = pick_instance(loaded)
@@ -201,6 +211,8 @@ def ensure_model(say=lambda s: None):
         say("reloading the model with room for long transcripts…")
         _lms("unload", ident, timeout=120)
     if _ident is None:
+        if any(m.get("identifier") == TRANSLATOR for m in loaded):
+            _lms("unload", TRANSLATOR, timeout=120)
         say("loading the model (first time: about a minute)…")
         _lms("load", MODEL, "-y", "--identifier", IDENT, "--ttl", str(TTL_SEC), "-c", str(CONTEXT), timeout=600)
         _ident = IDENT
@@ -225,13 +237,18 @@ def pick_instance(loaded: list):
 THINK_TOKENS = 6000                # the model reasons before it answers (it can't be turned off); room for both
 
 
+def answer(r: dict) -> str:
+    """The text of a chat completion, without what the model thought first."""
+    return re.sub(r"(?s)<think>.*?</think>", "", r["choices"][0]["message"].get("content") or "").strip()
+
+
 def chat(prompt: str, max_tokens: int = 2000, system: str = SYSTEM) -> str:
     r = _http("/v1/chat/completions", {"model": _ident, "temperature": 0.2, "max_tokens": max_tokens + THINK_TOKENS,
                                        "reasoning_effort": "low",
                                        "messages": [{"role": "system", "content": system},
                                                     {"role": "user", "content": prompt}]}, timeout=1800)
     ch = r["choices"][0]
-    text = re.sub(r"(?s)<think>.*?</think>", "", ch["message"].get("content") or "").strip()
+    text = answer(r)
     if not text:
         raise RuntimeError("the model ran out of room before writing (it spent its output thinking)" if ch.get("finish_reason") == "length"
                            else "the model wrote nothing")
