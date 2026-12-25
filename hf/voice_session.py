@@ -1270,7 +1270,16 @@ class Session:
             try:
                 t, db = self.frames.get(timeout=5)
             except queue.Empty:
-                if time.time() - last_frame > 10:
+                # No spectrum: the tuner may be off this window (manual tuning, then a radiod restart). A page's
+                # "switch the receiver here" has to work now too, or nothing would ever bring the tuner back.
+                now, was = time.time(), self.spec_freq
+                pw = getattr(self, "pending_window", None)
+                if pw and now >= pw[1]:
+                    self.set_window(pw[0])
+                self.read_focus(now)
+                if self.spec_freq != was:
+                    last_frame = now                      # just opened on another window: give it its 10 s
+                elif time.time() - last_frame > 10:
                     log.warning("no spectrum for 10 s (radiod restarted?); reopening")
                     self._open_spectrum(self.spec_freq)
                     last_frame = time.time()

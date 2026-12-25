@@ -51,6 +51,10 @@ CC_HZ = 772.30625e6                # control channel
 # it (the recorder lost 772.30625 for 2-7 minutes at a time, Nov 2026). Learned from the broadcast too; these
 # seed the list so a loss before the first broadcast is covered. All within 1.95 MHz of CENTRE_HZ.
 SECONDARY_CC_HZ = (771.85625e6, 772.15625e6, 772.45625e6)
+# Other systems' sites near here, (control channel, its secondaries), best first: tried when the usual one can't be heard
+# at all, as from another place or antenna (24 Dec 2026: nothing on 772.30625, these at +25 to +44 dB with clear calls)
+OTHER_SITES_HZ = ((772.54375e6, (771.94375e6, 772.24375e6, 772.84375e6)), (774.90625e6, (773.20625e6, 774.15625e6, 774.43125e6)),
+                  (774.21875e6, (773.46875e6, 773.74375e6)), (773.48125e6, (772.03125e6, 772.40625e6, 772.70625e6)))
 CENTRE_HZ = 773.45e6               # tuner centre: control channel and every voice channel seen inside
 REACH_HZ = 4.0e6             # either side of the window's centre: all of 769-775 MHz (1.95e6 in rx888-radio)
 AUDIO_PORT, VOICE_PORT = 17455, 23571   # local only: dsd-fme inputs AUDIO_PORT (+1+k), voice outputs VOICE_PORT (+k)
@@ -709,12 +713,22 @@ class P25Receiver:
             log.warning("P25: dsd-fme [%s] exited (%s)", tag, dec.proc.poll())
 
     RESTART_SEC = 30.0                 # no control-channel sync this long: restart everything
+    PROBE_SEC = 8.0                    # none since this control channel was opened: nobody there, try the next
+
+    @staticmethod
+    def site_of(hz) -> int:
+        """Which of OTHER_SITES_HZ a control channel belongs to; -1: the usual system."""
+        return next((i for i, (cc, sec) in enumerate(OTHER_SITES_HZ) if any(abs(hz - f) < 1 for f in (cc, *sec))), -1)
 
     def next_cc(self) -> float:
         """The control channel to try after this one went silent: the primary and the secondaries in turn, so a
-        site that moved its control channel is found within a few restarts and one that moved back is too."""
+        site that moved its control channel is found within a few restarts and one that moved back is too. Then the
+        other systems' control channels, and round again."""
         half = REACH_HZ                                  # retunes reach this far from the tuner's centre
-        cands = sorted({round(CC_HZ), *map(round, SECONDARY_CC_HZ), *self.trunk.secondary})
+        cands = sorted({round(CC_HZ), *map(round, SECONDARY_CC_HZ), *self.trunk.secondary},
+                       key=lambda f: (f != round(CC_HZ), f))     # the primary first
+        others = [round(cc) for cc, _ in OTHER_SITES_HZ] + [round(f) for _, sec in OTHER_SITES_HZ for f in sec]
+        cands += [f for f in others if f not in cands]
         cands = [f for f in cands if abs(f - self.tuner_hz) < half] or [round(CC_HZ)]
         i = next((i for i, f in enumerate(cands) if abs(f - self.cc_hz) < 1), -1)
         return float(cands[(i + 1) % len(cands)])
@@ -725,9 +739,15 @@ class P25Receiver:
         if not self.running:
             return
         last = self.trunk.last_sync or self.started
-        if now - last > self.RESTART_SEC and now - self.started > self.RESTART_SEC:
+        wait = self.RESTART_SEC if last > self.started else self.PROBE_SEC
+        if now - last > wait and now - self.started > wait:
             self.restarts += 1
-            self.cc_hz = self.next_cc()
+            was, self.cc_hz = self.site_of(self.cc_hz), self.next_cc()
+            if self.site_of(self.cc_hz) != was:            # another system: its talkgroups and channel plan are its own
+                old, new = self.trunk, Trunk()
+                new.on_grant, new.enc_calls = old.on_grant, old.enc_calls       # which recordings are noise stays known
+                with self.lock:
+                    self.trunk = new
             log.warning("P25: no control-channel sync for %.0f s: restarting on %.5f MHz", now - last, self.cc_hz / 1e6)
             self.start(self.ctl, self.tuner_hz, self.if_hz, *self._net)
             return

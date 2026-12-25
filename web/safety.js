@@ -199,11 +199,27 @@ function speechShare(f) {
 // once it has been read): each call in the clear plays when it has been decoded, a few seconds after it ends.
 const isDmr = (f) => (S.status.dmr || []).includes(f);
 const calls = {queue: [], src: null, rec: null};
+// An analog call with words that wasn't heard live plays the same way. A channel is only followed once it is known to
+// carry speech, so the first call on each (all of them, just after a restart) would otherwise never be heard.
+const heard = [];                           // {hz, from, to}: what was playing live, and when (to: null, still)
+const heardLive = (r) => heard.some((h) => Math.abs(h.hz - r.freq_hz) <= SAME_HZ && h.from < r.t1 && (h.to ?? Infinity) > r.t0);
+function noteHeard(ssrc) {
+  const now = Date.now() / 1000, last = heard[heard.length - 1], f = ssrc && audio.on ? freqOf(ssrc) : null;
+  if (last && last.to == null) last.to = now;
+  if (f) heard.push({hz: +f, from: now, to: null});
+  while (heard.length > 100) heard.shift();
+}
 function queueCalls(recs) {
   if (!audio.on) return;
   const mode = $('chan').value, now = Date.now() / 1000;
   for (const r of recs) {
-    if (r.mode !== 'DMR' || r.kind !== 'voice' || !(r.voice_sec > 0) || r.t1 < now - 60) continue;
+    if (r.kind !== 'voice' || r.t1 < now - 60) continue;
+    if (r.mode !== 'DMR') {
+      const t = (r.text || '').trim();
+      if (mode === 'follow' && r.clip && t && !t.startsWith('(') && !heardLive(r)) calls.queue.push(r);
+      continue;
+    }
+    if (!(r.voice_sec > 0)) continue;
     if (mode === 'follow' ? r.text : String(Math.round(r.freq_hz)) === mode) calls.queue.push(r);
   }
   calls.queue = calls.queue.slice(-8);
@@ -265,7 +281,7 @@ function keyStart(ssrc) {
 }
 function connect(ssrc, since) {
   if (audio.ws) { const w = audio.ws; audio.ws = null; w.onmessage = w.onclose = null; w.close(); }
-  audio.ssrc = ssrc;
+  audio.ssrc = ssrc; noteHeard(ssrc);
   if (!ssrc || !audio.on) return;
   const q = since ? `?since=${since.toFixed(2)}` : '';
   const ws = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + `/ws/audio/${ssrc}${q}`);
@@ -343,7 +359,7 @@ function drawChans() {
   const cur = freqOf(audio.ssrc);
   $('now').textContent = !audio.on ? '' : calls.rec ? `playing ${mhz(calls.rec.freq_hz)}${dmrName(calls.rec)} · ${hms(calls.rec.t0)}`
     : isDmr($('chan').value) ? 'DMR: each unencrypted call plays when it ends' : cur ? `playing ${mhz(+cur)}${keyed[cur] != null ? ' · on air' : ''}`
-    : $('chan').value === 'follow' ? (SVC === 'uhf' ? 'waiting for speech (DMR calls play when they end)' : 'waiting for a channel with speech (digital ones are skipped)') : '';
+    : $('chan').value === 'follow' ? (SVC === 'uhf' ? 'waiting for speech (DMR calls, and the first on a channel, play when they end)' : 'waiting for speech (the first call on a channel plays when it ends; digital ones are skipped)') : '';
   chanRows(freqs.map((f) => `<li data-f="${f}" tabindex="0" class="${keyed[f] != null ? 'on' : ''} ${(ch[f] === audio.ssrc || $('chan').value === f) && audio.on ? 'sel' : ''}"
       title="${esc(`${mhz(+f)} ${psLabel(+f) || ''}`)} · ${counts[f] || 0} transmissions${keyed[f] != null ? ' · on the air now' : ''}"><i></i><b>${mhz(+f)}</b><span>${esc(psLabel(+f) || '')}</span>${counts[f] || 0}</li>`),
     freqs.filter((f) => keyed[f] != null).length, S.status.listening === false ? `not listening to ${SVC === 'safety' ? 'public safety' : 'UHF'} right now` : 'no channels yet');

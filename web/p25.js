@@ -387,12 +387,12 @@ loadSession().catch(() => poll()).finally(() => setInterval(poll, 2000));
 
 // the spectrum tile (minispec.js): the system's control and voice channels; the channel being decoded marked
 window.miniSpecRange = () => {
-  const t = S.trunk || {}, marks = [{f: 772.30625e6, label: 'control', color: '#4cd08a'}];
+  const t = S.trunk || {}, cc = t.cc_hz || 772.30625e6, marks = [{f: cc, label: 'control', color: '#4cd08a'}];
   if (t.on_voice && t.tuned_hz) {
     marks.push(live.on ? {f: t.tuned_hz, play: true, width: 12500, label: $('lchan').value ? `TG ${$('lchan').value}` : 'following'}
       : {f: t.tuned_hz, label: 'voice'});
   }
-  const f = t.on_voice && t.tuned_hz ? t.tuned_hz : 772.30625e6;
-  const zoom = {lo: f - 60e3, hi: f + 60e3, label: `${(f / 1e6).toFixed(5)} MHz · ${f === 772.30625e6 ? 'control channel' : 'voice channel'}`, marks};
+  const f = t.on_voice && t.tuned_hz ? t.tuned_hz : cc;
+  const zoom = {lo: f - 60e3, hi: f + 60e3, label: `${(f / 1e6).toFixed(5)} MHz · ${f === cc ? 'control channel' : 'voice channel'}`, marks};
   return {lo: 769e6, hi: 775.2e6, label: 'P25 system · 769–775 MHz', marks, zoom};
 };
