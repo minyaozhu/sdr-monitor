@@ -11,7 +11,7 @@ from types import SimpleNamespace as NS
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "vhf"))
-from sdrapp import adsb1090, dmr, incidents, iqscope, jobs, p25, panels, sessions, tv, zoom  # noqa: E402
+from sdrapp import adsb1090, dmr, fftsize, incidents, iqscope, jobs, p25, panels, sessions, tv, zoom  # noqa: E402
 
 
 class P25Fallback(unittest.TestCase):
@@ -150,6 +150,25 @@ class Survey(unittest.TestCase):
         self.assertTrue(all(0 <= v < 100 for v in r["pf"]))
 
 
+class FftSize(unittest.TestCase):
+    def test_every_width_gets_a_good_length(self):
+        for rate in (129.6e6, 64.8e6, 56e6):
+            for b in np.geomspace(200.01, rate / 4096, 3000):
+                w = fftsize.good_bin(b, rate)
+                self.assertTrue(fftsize.good(round(rate / float(np.float32(w)))), (rate, b))     # as radiod works it out
+                self.assertTrue(b * (1 - 1e-6) <= w <= b * 1.045, (rate, b, w))
+
+    def test_narrow_bins_are_left_to_radiod(self):
+        self.assertEqual(fftsize.good_bin(97.65625, 56e6), 97.65625)
+
+    def test_an_hf_view_is_covered_and_stays_inside_the_range(self):
+        top = 64.8e6
+        for lo, hi in ((0, 5e6), (0.1e6, 0.65e6), (60.3e6, top), (0, top), (0, 64.7e6), (7e6, 7.3e6)):
+            c, b = fftsize.fit(lo, hi, 2048, 2 * top, top)
+            a, z = c - 1024 * b, c + 1024 * b
+            self.assertTrue(-1e-3 <= a <= lo + 1e-3 and hi - 1e-3 <= z <= top + 1e-3, (lo, hi, a, z))
+
+
 class Zoom(unittest.TestCase):
     """The Explore tab's view: a channel wherever the tuner's window reaches, never outside it."""
     def setUp(self):
@@ -215,6 +234,20 @@ class Zoom(unittest.TestCase):
         self.assertEqual(first, 162.3e6)
         self.assertEqual(len(ws.frames[0]), 28 + 4 * zoom.BINS)
         self.assertFalse(self.made[0].open)                    # the page left: its channel went too
+
+    def test_a_slow_length_is_avoided_and_the_frame_says_so(self):
+        """550 kHz on HF asked radiod for 482,583 samples, 12 times slower than the good length beside it."""
+        self.radio.band = "hf"
+        self.addCleanup(setattr, zoom.CONFIG.__class__, "max_freq_hz", zoom.CONFIG.__class__.max_freq_hz)
+        zoom.CONFIG.__class__.max_freq_hz = 64.8e6
+        lo, hi = 14e6, 14e6 + 2048 * 129.6e6 / 482583
+        ws = self.run_page([lambda ws: {"lo": lo, "hi": hi}, lambda ws: self.made[0].frame()])
+        first, = np.frombuffer(ws.frames[0], "<f8", 1, 4)
+        bin_hz, = np.frombuffer(ws.frames[0], "<f4", 1, 12)
+        self.assertEqual(round(129.6e6 / self.made[0].bin), 480200)
+        self.assertAlmostEqual(float(bin_hz), self.made[0].bin, places=3)
+        self.assertAlmostEqual(first, self.made[0].f - 1024 * self.made[0].bin, places=2)
+        self.assertTrue(first <= lo and first + 2048 * bin_hz >= hi - 1)
 
     def test_old_and_empty_frames_are_dropped(self):
         ws = self.run_page([lambda ws: {"lo": 162.3e6, "hi": 162.5e6}, lambda ws: self.made[0].frame(f=150e6),

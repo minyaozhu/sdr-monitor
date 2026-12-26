@@ -63,6 +63,32 @@ class NoRadios(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await ws.receive_json(timeout=3))["coverage_hz"], 64.8e6)
         await ws.close()
 
+    async def test_an_hf_page_leaves_the_b210_alone(self):
+        """Its displays cost about half a core, and SSB, Weak Signal and shortwave throw them away."""
+        for says, dialled in (({"vhf": False}, []), ({}, ["/ws/panels"])):
+            got, up = [], web.Application()
+
+            async def panels(request):
+                got.append(request.path)
+                ws = web.WebSocketResponse()
+                await ws.prepare(request)
+                async for _ in ws:
+                    pass
+                return ws
+            up.router.add_get("/ws/panels", panels)
+            b210 = TestServer(up)
+            await b210.start_server()
+            c = monitor("http://127.0.0.1:9", str(b210.make_url("")).rstrip("/"))
+            await c.start_server()
+            ws = await c.ws_connect("/ws/panels")
+            await ws.send_json({"ranges": [[3.5e6, 4e6]], **says})
+            self.assertEqual((await ws.receive_json(timeout=3))["coverage_hz"], 64.8e6)
+            await asyncio.sleep(0.3)
+            self.assertEqual(got, dialled)
+            await ws.close()
+            await c.close()
+            await b210.close()
+
     async def test_bookmarks_of_the_removed_pages_open_explore(self):
         for path, to in (("/both/index.html", "/#explore"), ("/both/", "/#explore"), ("/uhf.html", "/#uhf"), ("/survey.html", "/#explore"),
                          ("/survey.html?range=lband", "/#lband"), ("/survey.html?range=//evil.example", "/#explore")):

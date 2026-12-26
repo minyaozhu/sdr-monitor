@@ -25,9 +25,13 @@ window.tvBand = (function () {
     slots.push({n, lo: lowHz(n), b, name: b.children[1], age: b.children[2], db: new Float32Array(0), t: null});
   }
 
-  // ---- the feed
+  // ---- the feed, only while the tab can be seen
+  const shown = () => row.clientWidth > 0 && !document.hidden;
+  function follow() {
+    if (!shown()) { if (ws) { const w = ws; ws = null; w.close(); } } else if (!ws) connect();
+  }
   function connect() {
-    ws = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/ws/panels');
+    const w = ws = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/ws/panels');
     ws.binaryType = 'arraybuffer';
     ws.onopen = ask;
     ws.onmessage = (e) => {
@@ -38,7 +42,7 @@ window.tvBand = (function () {
       take({first: v.getFloat64(4, true), bin: v.getFloat32(12, true), n, t: v.getFloat64(20, true), db: new Float32Array(e.data, 28, n)});
       redraw();
     };
-    ws.onclose = () => { ws = null; setTimeout(connect, 2000); };
+    ws.onclose = () => { if (ws === w) { ws = null; setTimeout(follow, 2000); } };
   }
   function ask() { if (ws && ws.readyState === 1) ws.send('{"ranges":[]}'); }        // the answer starts with the remembered pictures
   function take(f) {
@@ -145,6 +149,6 @@ window.tvBand = (function () {
   }
 
   if (window.REGION && !REGION.tv) box.hidden = true;               // other countries' TV can't be decoded
-  else { connect(); setInterval(redraw, 1000); addEventListener('resize', redraw); specTheme.onChange(redraw); }
+  else { follow(); setInterval(() => { follow(); redraw(); }, 1000); document.addEventListener('visibilitychange', follow); addEventListener('resize', redraw); specTheme.onChange(redraw); }
   return api;
 })();

@@ -67,7 +67,7 @@ function weakScope(o) {
   function connect() {
     if (ws) { const w = ws; ws = null; w.close(); } if (!shown() || !segs.length) return;
     const w = ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws/panels`), ids = new Map(), mine = cur ? [seg(cur)] : segs; w.binaryType = 'arraybuffer';
-    w.onopen = () => w.send(JSON.stringify({ranges: mine.map((s) => [s.lo, s.hi])}));
+    w.onopen = () => w.send(JSON.stringify({ranges: mine.map((s) => [s.lo, s.hi]), vhf: false}));
     w.onmessage = (e) => {
       if (typeof e.data === 'string') { for (const f of JSON.parse(e.data).feeds || []) ids.set(f.id, segs.find((s) => s.lo === f.lo && s.hi === f.hi)); return; }
       const v = new DataView(e.data), s = ids.get(v.getUint32(0, true)), t = v.getFloat64(20, true); if (!s || Date.now() / 1000 - t > 3) return;      // the other radio's, or a remembered picture

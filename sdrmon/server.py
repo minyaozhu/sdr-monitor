@@ -153,10 +153,12 @@ async def moved(request):
 @routes.get("/both/ws/panels")
 @routes.get("/ws/panels")
 async def ws_panels(request):
-    """As sdrapp's: the page sends {"ranges": [[lo, hi], ...]}. Those go to the RX888; feed 0 is the B210's window."""
+    """As sdrapp's: the page sends {"ranges": [[lo, hi], ...]}. Those go to the RX888; feed 0 is the B210's window,
+    unless the page says {"vhf": false}: with no page to show it to, the B210 doesn't work it out."""
     ws = await open_socket(request)
     b, r, client = request.app[B], request.app[R], Client(ws, 200)     # room for the last pictures, sent at once
     ask_b, ask_r, said, asked = asyncio.Queue(), asyncio.Queue(), {"hf": {}, "vhf": {}}, None
+    b210 = asyncio.Event()
 
     def tell():
         hf, vhf = said["hf"], said["vhf"]
@@ -177,7 +179,13 @@ async def ws_panels(request):
         ranges = [[float(lo), float(hi)] for lo, hi in d["ranges"]]
         asked = [x for x in ranges if 0 <= x[0] < x[1] <= r.coverage]
         ask_r.put_nowait(asked)
-        ask_b.put_nowait([])
+        if d.get("vhf", True):
+            ask_b.put_nowait([])
+            b210.set()
+
+    async def b210_panels():
+        await b210.wait()
+        await b.panels(ask_b, heard("vhf"), client.put)
 
     async def repeat():
         seen = None
@@ -187,8 +195,7 @@ async def ws_panels(request):
                 seen = now
                 tell()
             await asyncio.sleep(0.5)
-    await serve(ws, client, on_message, repeat(), r.panels(ask_r, heard("hf"), client.put),
-                b.panels(ask_b, heard("vhf"), client.put))
+    await serve(ws, client, on_message, repeat(), r.panels(ask_r, heard("hf"), client.put), b210_panels())
     return ws
 
 

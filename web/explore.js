@@ -361,7 +361,7 @@ let pws = null;
 function openPanels() {
   const ws = pws = new WebSocket(wsUrl('/both/ws/panels')); ws.binaryType = 'arraybuffer';
   const asHf = hf(); let feed = asHf ? null : 0;
-  ws.onopen = () => ws.send(JSON.stringify({ranges: asHf ? [[0, HF_TOP]] : []}));
+  ws.onopen = () => ws.send(JSON.stringify({ranges: asHf ? [[0, HF_TOP]] : [], vhf: !asHf}));
   ws.onmessage = (e) => {
     if (typeof e.data === 'string') { const d = JSON.parse(e.data); if (asHf && d.feeds && d.feeds.length) feed = d.feeds[0].id; return; }
     const v = new DataView(e.data); if (v.getUint32(0, true) !== feed) return;

@@ -15,8 +15,9 @@ from typing import Optional
 import numpy as np
 
 from .config import CONFIG
+from .fftsize import fit
 from .panels import frame_bytes
-from .spectrum import LeasedSpectrumStream
+from .spectrum import LIVE_VHF_SPAN, LeasedSpectrumStream
 
 log = logging.getLogger(__name__)
 BINS = 2048
@@ -52,7 +53,13 @@ class View:
     def __init__(self, radio):
         self.radio, self.loop = radio, asyncio.get_running_loop()
         self.q: asyncio.Queue = asyncio.Queue(maxsize=8)
-        self.stream, self.open_for, self.center, self.got = None, None, None, 0.0
+        self.stream, self.open_for, self.center, self.bin, self.got = None, None, None, 0.0, 0.0
+
+    def rate(self) -> tuple:
+        """The receiver's sample rate, and on HF the top of its range."""
+        if self.radio.band == "vhf":
+            return LIVE_VHF_SPAN / 0.92, None
+        return 2 * CONFIG.max_freq_hz, CONFIG.max_freq_hz
 
     def _on_spectrum(self, st):
         db = st.spectrum.bin_power_db
@@ -63,10 +70,8 @@ class View:
         if self.center is None or abs(center - self.center) > 1 or len(db) != BINS or blank(db):
             return                              # from before the view changed
         self.got = time.monotonic()
-        lo, hi = self.open_for
-        bin_hz = (hi - lo) / BINS
         if not self.q.full():                   # a slow page: drop rather than fall behind
-            self.q.put_nowait(frame_bytes(FEED, center - BINS // 2 * bin_hz, bin_hz, db, time.time()))
+            self.q.put_nowait(frame_bytes(FEED, center - BINS // 2 * self.bin, self.bin, db, time.time()))
 
     async def show(self, want: Optional[tuple]):
         """Bring the channel to [lo, hi], or close it (None)."""
@@ -83,12 +88,16 @@ class View:
         if want is None:
             return
         lo, hi = want
-        self.center, self.got = (lo + hi) / 2, time.monotonic()
+        center, bin_hz = fit(lo, hi, BINS, *self.rate())
+        if not self.stream:
+            self.bin = bin_hz                   # a pan keeps the channel, and so its bins
+        self.center = center
+        self.got = time.monotonic()
         if self.stream:
             await asyncio.to_thread(self.stream.set_frequency, self.center)
         else:
             self.stream = LeasedSpectrumStream(control=self.radio.ctl, frequency_hz=self.center, bin_count=BINS,
-                                               resolution_bw=(hi - lo) / BINS, on_spectrum=self._on_spectrum)
+                                               resolution_bw=self.bin, on_spectrum=self._on_spectrum)
             await asyncio.to_thread(self.stream.start)
 
     async def close(self):

@@ -25,6 +25,10 @@ same time. The [detailed guide](../hf/sdrapp/README.md) covers every tab, the se
   does so while TV plays or a survey runs, and it keeps the station you hear in the window as long as both fit.
   On the map at the top, the height of a click sets how much is shown: narrow at the top, wide at the bottom.
   Its view is one spectrum channel of its own (`hf/sdrapp/zoom.py`).
+- Radio work is shared: each `radiod` does one big transform for its radio, and every listener, decoder and display draws on it.
+  Spectrum feeds are shared too when pages ask for the same range, and a page out of sight has none; an HF page leaves the B210's off (`"vhf": false`). radiod's transform for a
+  display wider than 200 Hz a point is as long as the point width makes it, and some lengths take ten times longer than their
+  neighbours, so `hf/sdrapp/fftsize.py` picks a good one. `scripts/tune_fft.sh` finds the fastest plans for the big transforms.
   Its Opportunities list and the bar over the map say what each band could give (`web/bands.js`); opening one zooms to its band, and
   moves the tuner if less than half of what could show is live. It surveys the whole range, the part shown or an opened
   opportunity's band, 1 to 6 seconds at each step; a part goes into the last survey (`hf/sdrapp/survey.py`). The B210's gain is

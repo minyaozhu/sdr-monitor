@@ -125,8 +125,11 @@
       if (live) { levels(); row(); glow.push(glowKey(r), M.cols); }
       draw(r);
     };
-    ws.onclose = () => { M.ws = null; setTimeout(connect, 2000); };
+    ws.onclose = () => { if (M.ws === ws) { M.ws = null; setTimeout(follow, 2000); } };
     M.ws = ws;
+  }
+  function follow() {                                      // a feed only while the tab can be seen
+    if (!wf.clientWidth || document.hidden) { if (M.ws) { const w = M.ws; M.ws = null; w.close(); } } else if (!M.ws) { if (!wf.height) size(); connect(); }
   }
   function reset() { if (M.cols) { M.cols.fill(NaN); M.colT.fill(0); } wctx.fillStyle = T().bg; wctx.fillRect(0, 0, wf.width, wf.height); draw(range()); }
   function overlay(r, fr) {
@@ -377,8 +380,9 @@
   size();
   specTheme.onChange(() => { wctx.fillStyle = T().bg; wctx.fillRect(0, 0, wf.width, wf.height); draw(range()); });
   window.addEventListener('resize', () => { size(); draw(range()); });
-  setInterval(() => { ask(); draw(range()); }, 1000);
+  setInterval(() => { follow(); ask(); draw(range()); }, 1000);
+  document.addEventListener('visibilitychange', follow);
   ask();                                                   // the page's script ran first: its range from the start
   setTimeout(ask, 300); setTimeout(look, 700);
-  connect();
+  follow();
 })();

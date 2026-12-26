@@ -87,7 +87,7 @@ function feedRanges() {
 }
 function open() {
   const want = feedRanges(), w = ws = new WebSocket(wsUrl('/ws/panels')); w.binaryType = 'arraybuffer'; feeds = new Map();
-  w.onopen = () => w.send(JSON.stringify({ranges: want.map((r) => [r.lo, r.hi])}));
+  w.onopen = () => w.send(JSON.stringify({ranges: want.map((r) => [r.lo, r.hi]), vhf: false}));
   w.onmessage = (e) => {
     if (typeof e.data === 'string') {
       for (const f of JSON.parse(e.data).feeds || []) feeds.set(f.id, (want.find((r) => r.lo === f.lo && r.hi === f.hi) || {}).bands);

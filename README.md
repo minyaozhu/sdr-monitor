@@ -91,6 +91,7 @@ cd sdr-monitor
 This installs what is missing from Homebrew, builds the radio programs from source and runs the tests. No radio is needed yet.
 The building and testing take about two minutes on a recent Mac; the first Homebrew installs add to that.
 `./setup.sh --no-tv` leaves out the TV tab and its large packages.
+Optional, once, for less CPU use: `scripts/tune_fft.sh` (about 25 minutes), then restart the monitor.
 
 Then plug in the radios, both on USB 3, and start it:
 

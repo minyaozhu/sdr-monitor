@@ -84,7 +84,7 @@ let ws = null, feeds = new Map(), tuner = null;          // feeds: id -> band; t
 const pct = (a, q) => { const s = Float32Array.from(a).filter((x) => x === x).sort(); return s[Math.floor(s.length * q)]; };
 function open() {
   const fm = st.group === 'fm', w = ws = new WebSocket(wsUrl('/ws/panels')); w.binaryType = 'arraybuffer'; feeds = new Map(fm ? [[0, st.bands[0]]] : []);
-  w.onopen = () => w.send(JSON.stringify({ranges: fm ? [] : st.bands.map((b) => [b.lo, b.hi])}));
+  w.onopen = () => w.send(JSON.stringify({ranges: fm ? [] : st.bands.map((b) => [b.lo, b.hi]), vhf: fm}));
   w.onmessage = (e) => {
     if (typeof e.data === 'string') {
       const d = JSON.parse(e.data); if (!fm) for (const f of d.feeds || []) feeds.set(f.id, st.bands.find((b) => b.lo === f.lo && b.hi === f.hi));

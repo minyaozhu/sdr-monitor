@@ -16,6 +16,7 @@ from typing import Dict, List, Optional, Set, Tuple
 import numpy as np
 
 from .config import CONFIG
+from .fftsize import fit, good_bin
 from .spectrum import LIVE_VHF_SPAN, LeasedSpectrumStream
 
 log = logging.getLogger(__name__)
@@ -167,7 +168,8 @@ class PanelHub:
     async def _open(self, feed: Feed, radiod_center: float, bins: int, bin_hz: float):
         feed.radiod_center, feed.bin, feed.got = radiod_center, bin_hz, time.time()
         feed.stream = LeasedSpectrumStream(control=self.radio.ctl, frequency_hz=radiod_center, bin_count=bins,
-                                     resolution_bw=bin_hz, on_spectrum=self._on_frame(feed))
+                                     resolution_bw=bin_hz, on_spectrum=self._on_frame(feed),
+                                     poll_interval_sec=SEND_EVERY)       # no faster than the pages get them
         await asyncio.to_thread(feed.stream.start)
 
     async def _close(self, feed: Feed):
@@ -200,12 +202,13 @@ class PanelHub:
             for key in wanted:
                 f = self.feed_for(*key)
                 if not f.stream:
-                    lo, hi = key
-                    await self._open(f, (lo + hi) / 2, BINS, (hi - lo) / BINS)
+                    f.center, bin_hz = fit(*key, BINS, 2 * CONFIG.max_freq_hz, CONFIG.max_freq_hz)
+                    await self._open(f, f.center, BINS, bin_hz)
             if band == "vhf" and self.clients and not self.tiles[0].stream and self.radio.vhf.center_hz:
                 width = LIVE_VHF_SPAN / TILES
                 for i, f in enumerate(self.tiles):
-                    await self._open(f, self.radio.vhf.center_hz + (i - (TILES - 1) / 2) * width, BINS, width / BINS)
+                    await self._open(f, self.radio.vhf.center_hz + (i - (TILES - 1) / 2) * width, BINS,
+                                     good_bin(width / BINS, LIVE_VHF_SPAN / 0.92))
             if band == "hf" or not self.clients:
                 await self._close_tiles()
 
