@@ -3646,3 +3646,65 @@ def test_sstv_api_lists_failed_captures_and_recording_lengths(tmp_path, monkeypa
     assert c.get("/api/sstv/failed/..%2Fa.wav").status_code == 404
     pics = c.get("/api/sstv/pictures").json()
     assert [p["seconds"] for p in pics] == [2.0, None] and "wav" not in pics[0]
+
+
+# -- Explore's signal picture (iqscope.py) ---------------------------------------------------------------
+def test_iqscope_shapes_and_requests():
+    from sdrapp import iqscope
+    rng, t = np.random.default_rng(4), np.arange(4800) / 48000
+    noise = 0.05 * (rng.standard_normal(4800) + 1j * rng.standard_normal(4800))
+    off = np.exp(2j * np.pi * (137.3 * t + 0.2))
+    voice = np.sin(2 * np.pi * 310 * t) + 0.5 * np.sin(2 * np.pi * 870 * t)
+    for shape, z in (("dot", off), ("line", (1 + 0.6 * voice) * off), ("cloud", 20 * noise)):
+        got = iqscope.raw(z + noise, 48000, 1.0)
+        assert got["shape"] == shape and got.get("offset_hz") == (None if shape == "cloud" else pytest.approx(137, abs=2))
+    assert iqscope.wanted({"hz": 810e3, "edges": [-5e3, 5e3]}) == (810e3, -5e3, 5e3)          # below 1 MHz too
+    assert iqscope.wanted({"hz": 7.2e6, "edges": [-3e3, -50]}) == (7.2e6, -3e3, -50)          # one sideband
+    assert iqscope.wanted({"hz": 27e6, "edges": [-9e6, 9e6]}) == (27e6, -20e3, 20e3)
+    for bad in (None, [], {"hz": None}, {"hz": 7e6}, {"hz": float("nan"), "edges": [0, 3e3]}, {"hz": 7e6, "edges": [3e3, 0]},
+                {"hz": 7e6, "edges": ["a", 1]}, {"hz": 7e6, "edges": [0, float("nan")]}, {"hz": 7e6, "edges": [90e3, 99e3]}):
+        assert iqscope.wanted(bad) is None
+
+
+def test_iqscope_follows_the_page_and_leaves_nothing():
+    import asyncio
+    from types import SimpleNamespace as NS
+    from sdrapp import iqscope
+    log, subs, said = [], {}, []
+    ctl = NS(create_channel=lambda **k: log.append(("open", k["frequency_hz"], k["low_edge"], k["high_edge"])),
+             set_frequency=lambda s, f: log.append(("move", f)), set_channel_lifetime=lambda *a: None,
+             remove_channel=lambda s: log.append(("close",)))
+
+    async def join(group):
+        pass
+    rtp = NS(join=join, subscribe=lambda s, cb: subs.update({s: cb}), unsubscribe=lambda s, cb: subs.pop(s))
+    radio = NS(band="hf", ctl=ctl)
+    iq = np.exp(2j * np.pi * 40 * np.arange(24000) / 48000).astype(np.complex64)
+    wire = np.frombuffer(iq.tobytes(), ">i2").astype("<i2").tobytes()            # as the hub hands it out
+
+    async def go():
+        asks = asyncio.Queue()
+
+        async def receive():
+            d = await asks.get()
+            if d is None:
+                raise RuntimeError("the page left")
+            return d
+
+        async def send(d):
+            said.append(d)
+        task = asyncio.create_task(iqscope.serve(NS(receive_json=receive, send_json=send), radio, rtp))
+        asks.put_nowait({"hz": 810e3, "edges": [-5e3, 5e3]})
+        await asyncio.sleep(0.4)
+        for i in range(0, len(wire), 7680):
+            next(iter(subs.values()))(wire[i:i + 7680], 0, 0)
+        await asyncio.sleep(0.3)
+        for ask in ({"hz": 740e3, "edges": [-5e3, 5e3]}, {"hz": 7.2e6, "edges": [-3e3, -50]}, {"hz": 99e6, "edges": [-5e3, 5e3]}, None):
+            asks.put_nowait(ask)
+            await asyncio.sleep(0.2)
+        await asyncio.gather(task, return_exceptions=True)
+    asyncio.run(go())
+    assert log == [("open", 810e3, -5e3, 5e3), ("move", 740e3), ("close",), ("open", 7.2e6, -3e3, -50), ("close",)]
+    assert subs == {} and said[-1]["live"] is False
+    pics = [d for d in said if d["points"]]
+    assert pics and pics[0]["hz"] == 810e3 and pics[0]["shape"] == "dot" and pics[0]["offset_hz"] == 40

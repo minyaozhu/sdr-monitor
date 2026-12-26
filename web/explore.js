@@ -907,52 +907,54 @@ $('tvStop').addEventListener('click', async () => {
 setInterval(tvPoll, 1500);
 
 // ------------------------------------------------------------------ the picture: the signal as dots, or TV
-// One place, on the B210's ranges. Dots: what is tuned, as P25 symbols or raw IQ (/ws/constellation, sdrapp/iqscope.py; constellation.js
+// One place. Dots: what is tuned, as P25 symbols or raw IQ (/ws/constellation, each radio's sdrapp/iqscope.py; constellation.js
 // draws); a signal that is only looked at isn't measured: tune it. The view follows the band: TV on TV frequencies, P25 in the P25
 // bands (channels there stand on a 6.25 kHz raster), Raw IQ elsewhere. P25 or Raw IQ picked outside the TV bands is kept for
-// that kind of band; any other pick lasts until the kind changes.
+// that kind of band; any other pick lasts until the kind changes. HF has Raw IQ only.
 const P25_BANDS = [[769e6, 775e6], [851e6, 869e6]], inP25 = (f) => P25_BANDS.some(([a, b]) => f >= a && f <= b);
-const con = {ws: null, asked: null, plot: Constellation({idle: 'Click a signal on the spectrum to see it.'})};
-const conTuned = () => { const c = st.ch.vhf; return st.on === 'vhf' && !hf() && c ? c : null; };
+const con = {ws: null, radio: null, asked: null, plot: Constellation({idle: 'Click a signal on the spectrum to see it.'})};
+const conTuned = () => { const b = hf() ? 'hf' : 'vhf', c = st.ch[b]; return st.on === b && c ? c : null; };
 const conAt = () => { const c = conTuned(), v = st.view; return c && (!v || (c.freq_hz >= v[0] && c.freq_hz <= v[1])) ? c.freq_hz : v ? (v[0] + v[1]) / 2 : null; };
 const tvStation = (f) => { const t = TV.find(([a]) => f >= a && f < a + 6e6), s = tv.st; return !!t && !!s && (!!s.names[t[1]] || s.stations.some((x) => x.channel === t[1] && x.kind === 'atsc1' && x.level_db >= 15)); };
 const TALK = UHF_OPPS.filter((o) => o.id === 'uhf').flatMap(oppOn);         // two-way radio, part of it inside the TV band
 const tvUsable = () => !!tv.st && !(window.REGION && !REGION.tv) && !(tv.st.missing || []).length, watching = () => tv.busy || (tvOn() && tv.mine);
 const tvBand = (f) => tvStation(f) || (TV.some(([a]) => f >= a && f < a + 6e6) && !TALK.some(([a, b]) => f >= a * 1e6 && f < b * 1e6));
-const picKind = () => { const f = conAt(); return watching() || (f != null && tvUsable() && tvBand(f)) ? 'tv' : f != null && inP25(f) ? 'p25' : 'other'; };
+const picKind = () => { const f = conAt(); return watching() ? 'tv' : hf() ? 'hf' : f != null && tvUsable() && tvBand(f) ? 'tv' : f != null && inP25(f) ? 'p25' : 'other'; };
 function picView() {
   const k = picKind(); if (con.pick && con.pick[0] !== k) con.pick = null;
-  const v = watching() ? 'tv' : con.pick ? con.pick[1] : k === 'tv' ? 'tv' : keep.get('con.' + k, k === 'p25' ? 'symbols' : 'iq');
+  const v = watching() ? 'tv' : con.pick ? con.pick[1] : k === 'tv' ? 'tv' : k === 'hf' ? 'iq' : keep.get('con.' + k, k === 'p25' ? 'symbols' : 'iq');
   return v === 'tv' && !tvUsable() ? 'iq' : v;
 }
 function showPic() {
-  const v = picView(); $('pic').hidden = hf() && !watching(); $('tv').hidden = v !== 'tv'; $('con').hidden = v === 'tv';
-  for (const b of $('conView').children) { const x = b.dataset.view; b.setAttribute('aria-pressed', x === v); if (x === 'tv') b.hidden = !tvUsable(); else b.disabled = watching(); }
+  const v = picView(); $('pic').hidden = false; $('tv').hidden = v !== 'tv'; $('con').hidden = v === 'tv';
+  for (const b of $('conView').children) { const x = b.dataset.view; b.setAttribute('aria-pressed', x === v); b.hidden = x === 'tv' ? !tvUsable() || (hf() && !watching()) : x === 'symbols' && hf(); if (x !== 'tv') b.disabled = watching(); }
   const t = v === 'tv' && !tvOn() && TV.find(([a]) => conAt() >= a && conAt() < a + 6e6), n = t ? t[1] : null;       // the channel tuned, once
   if (n !== con.chan) { con.chan = n; if (n && [...$('tvChan').options].some((o) => +o.value === n)) $('tvChan').value = n; }
-  return $('pic').hidden || v === 'tv' ? null : v;
+  return v === 'tv' ? null : v;
 }
 function conAsk(c, view) {                                 // what the feed is asked for a tuned channel
   const f = c.freq_hz, e = c.filter_hz && c.filter_hz.length ? c.filter_hz : bwEdges(c.mode, BW_DEFAULT[c.mode]) || [BW_DEFAULT[c.mode] / 2];
+  if (hf()) return {hz: f, view: 'iq', edges: e.length === 2 ? e : [-e[0], e[0]]};          // only what is heard: one sideband for SSB
   return {hz: inP25(f) ? Math.round(f / 6250) * 6250 : f, view, ...(view === 'iq' ? {half: Math.max(...e.map(Math.abs))} : {})};
 }
 function drawCon() {
-  const v = showPic(), c = v ? conTuned() : null, no = !!c && levelOnly(c.freq_hz), ask = c && !no && shown() ? conAsk(c, v) : null, key = ask && JSON.stringify(ask);
+  const v = showPic(), c = v ? conTuned() : null, no = !!c && levelOnly(c.freq_hz), ask = c && !no && shown() ? conAsk(c, v) : null, key = ask && JSON.stringify(ask), radio = hf() ? 'rx888' : 'b210';
   if (v) con.plot.view(v);
   if (no && $('conWhy').textContent !== NO_PIC) con.plot.take(null, NO_PIC);
+  if (con.ws && con.radio !== radio) { const w = con.ws; con.ws = con.asked = null; w.close(); }                    // the other radio's feed
   if (key === con.asked && (!key || con.ws)) return;
   if (key !== con.asked && !no) con.plot.take(null, key ? 'Listening…' : '');
   con.asked = key; con.ask = ask;
   if (!key) { const w = con.ws; con.ws = null; if (w) w.close(); return; }
   if (con.ws) { if (con.ws.readyState === 1) con.ws.send(key); return; }
-  const ws = con.ws = new WebSocket(wsUrl('/ws/constellation?radio=b210'));
-  ws.onopen = () => { if (con.ws === ws && con.asked) ws.send(con.asked); };
+  const ws = con.ws = new WebSocket(wsUrl('/ws/constellation?radio=' + radio)); con.radio = radio; let opened = false;
+  ws.onopen = () => { opened = true; if (con.ws === ws && con.asked) ws.send(con.asked); };
   ws.onmessage = (e) => {
     const p = JSON.parse(e.data), a = con.ask; if (con.ws !== ws || !a || p.hz !== a.hz) return;
     if ((p.view || 'symbols') !== a.view) { if (!p.view) con.plot.take(null, 'Raw IQ needs the monitor restarted once.'); return; }       // an older backend
-    if (!p.live) con.plot.take(null, 'The B210 is elsewhere: tune here again.'); else if (p.points.length) con.plot.take({...p, width: a.half ? wide(2 * a.half) : ''});
+    if (!p.live) con.plot.take(null, radio === 'rx888' ? 'Outside what the RX888 receives.' : 'The B210 is elsewhere: tune here again.'); else if (p.points.length) con.plot.take({...p, width: a.edges ? wide(a.edges[1] - a.edges[0]) : a.half ? wide(2 * a.half) : ''});
   };
-  ws.onclose = () => { if (con.ws !== ws) return; con.plot.take(null, 'Waiting for the receiver…'); setTimeout(() => { if (con.ws === ws) con.ws = null; }, 3000); };
+  ws.onclose = () => { if (con.ws !== ws) return; con.plot.take(null, opened ? 'Waiting for the receiver…' : 'No answer. If the monitor was updated while it ran, restart it.'); setTimeout(() => { if (con.ws === ws) con.ws = null; }, 3000); };
 }
 const NO_PIC = 'Private service: only its level is shown.';
 $('conView').addEventListener('click', (e) => {

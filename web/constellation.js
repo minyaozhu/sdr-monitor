@@ -10,11 +10,11 @@ function Constellation({idle}) {
   const hist = [];                                         // {at, deg} deg null: no signal
   const READ = {
     symbols: [['Spread', 'How far the dots stray from their arm. At 45° a dot is read as the wrong bits; noise alone gives about 26°'], ['Tuning error', 'How far off frequency the signal arrives, taken out of the picture'], ['Symbols/s', '4,800: control channel or Phase 1 voice. 6,000: Phase 2 voice']],
-    iq: [['Strength varies', 'How much the distance from the middle changes: near 0% for FM, 52% for noise alone'], ['Carrier offset', 'How far off the tuned frequency the carrier is, taken out of the picture. FM and digital signals have no steady carrier'], ['Width', 'How much spectrum around the tuned frequency goes into the picture: set by Width above']]};
+    iq: [['Strength varies', 'How much the distance from the middle changes: near 0% for FM, about 52% for noise alone (60 to 70% on HF)'], ['Carrier offset', 'How far off the tuned frequency the carrier is, taken out of the picture. FM and digital signals have no steady carrier'], ['Width', 'How much spectrum around the tuned frequency goes into the picture: set by Width above']]};
   const TREND = {symbols: [30, [10, 20], '°', 'Spread over the last 2 minutes: lower is better'], iq: [75, [25, 50], '%', 'How much the strength varied over the last 2 minutes']};
   const PLOT = {symbols: 'One dot per symbol. The angle carries two bits, the distance from the middle is the strength', iq: 'The signal itself, 600 moments of the last 0.1 s. The distance from the middle is the strength, the angle the phase'};
-  const SHAPE = {dot: ['Dot', 'A bare carrier: steady strength and phase.'], ring: ['Ring', 'The strength is constant and only the phase moves, as in FM.'],
-    line: ['Line', 'A carrier whose strength changes, as in AM.'], cloud: ['Cloud', 'Strength and phase both change: noise, or a digital or sideband signal.']};
+  const SHAPE = {dot: ['Dot', 'A steady carrier with little or no sound on it.'], ring: ['Ring', 'The strength is constant and only the phase moves, as in FM.'],
+    line: ['Line', 'A carrier whose strength changes, as in AM.'], cloud: ['Cloud', 'Strength and phase both change: noise, or a digital or sideband signal.'], busy: ['Cloud', 'The strength jumps more than in steady noise: voice on SSB, Morse, or static.']};
   let last = null, kind = null;
   const fit = (c) => { const r = devicePixelRatio || 1, w = c.clientWidth, h = c.clientHeight; if (c.width !== Math.round(w * r) || c.height !== Math.round(h * r)) { c.width = Math.round(w * r); c.height = Math.round(h * r); } const g = c.getContext('2d'); g.setTransform(r, 0, 0, r, 0, 0); return [g, w, h]; };
   function draw() {
@@ -44,7 +44,7 @@ function Constellation({idle}) {
   }
   const value = (...v) => v.forEach((x, i) => { $('conRead').querySelectorAll('dd')[i].textContent = x; });
   function sayRaw(c, why) {
-    const on = c && c.points.length, s = on ? SHAPE[c.shape] : ['No signal', why || idle];
+    const on = c && c.points.length, s = on ? SHAPE[c.shape === 'cloud' && c.varies > 0.75 ? 'busy' : c.shape] : ['No signal', why || idle];
     $('conState').textContent = s[0]; $('conWhy').textContent = s[1];
     value(on ? `${Math.round(c.varies * 100)}%` : '–', on && c.offset_hz != null ? `${c.offset_hz > 0 ? '+' : ''}${c.offset_hz.toLocaleString()} Hz` : '–', on ? c.width : '–');
   }

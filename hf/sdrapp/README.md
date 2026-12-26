@@ -422,21 +422,22 @@ Whisper can. The *Transcribe* switch is each tab's own, kept in the browser.
 
 ## TV in Explore
 
-Under the tuning controls on the B210's ranges, one panel has a switch: **Raw IQ**, **P25** (next section) and **TV**. TV is chosen by
+Under the tuning controls, one panel has a switch: **Raw IQ**, **P25** (next section) and **TV**; on HF only Raw IQ. TV is chosen by
 itself on TV frequencies, though not in 482–494 MHz, which is two-way radio here, unless there is a station. It plays when told to: pick a channel, or click a TV name on the spectrum, and it plays there
 (`web/tvplayer.js`, shared with the TV tab). It holds the B210 until *Stop*, or until something out of its reach is tuned.
 Finding stations and recording are on the TV tab. Only one page has its sound on at a time.
 
 ## A signal as dots in Explore
 
-*Raw IQ* and *P25* on the same switch draw what is tuned on the B210 as dots (`web/constellation.js`, `WS /ws/constellation`,
-`vhf/sdrapp/iqscope.py`): renewed twice a second from an IQ channel of the page's own, which never moves the tuner. Private services
+*Raw IQ* and *P25* on the same switch draw what is tuned as dots (`web/constellation.js`, `WS /ws/constellation`,
+`vhf/sdrapp/iqscope.py`; on HF `sdrapp/iqscope.py`, Raw IQ only): renewed twice a second from an IQ channel of the page's own, which never moves the tuner. Private services
 (phones, pagers) aren't drawn. The choice is kept separately for the P25 bands (P25 at first) and the
 rest (Raw IQ); on TV frequencies it lasts until another band is shown.
 
 **Raw IQ** is the signal itself, 0.1 s of it, as wide as the page listens (240 kHz IQ for broadcast FM, else 48 kHz). The strongest line is
 brought to rest first, or tuning error would smear every shape into a disc. FM draws a ring, AM a line, a bare carrier a dot, and
-noise, digital and sideband signals a cloud. *Strength varies* is the strength's standard deviation over its mean: 52% for noise alone.
+noise, digital and sideband signals a cloud. *Strength varies* is the strength's standard deviation over its mean: 52% for noise alone, 60 to 70% for
+HF's. On HF only what is heard is drawn (one sideband for SSB): AM stations and carriers show well, SSB voice, Morse and FT8 stay a cloud.
 
 **P25** draws the symbols (769–775 and 851–869 MHz, there on the nearest 6.25 kHz step; other bands as tuned), from 0.4 s of 48 kHz IQ.
 4800 and 6000 symbols a second are tried (control and Phase 1 voice; Phase 2 voice) and the one with the tighter arms is shown. A dot's

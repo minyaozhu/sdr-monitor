@@ -30,7 +30,7 @@ from .broadcast import Eibi, stations as broadcast_stations
 from . import ssb
 from .ownership import OWNERS, Control
 from .panels import PanelHub
-from . import zoom
+from . import iqscope, zoom
 from .vhf import WINDOW_HZ
 from .bandfall import Fall, Falls
 from .ft8 import FT4, Ft8, conversations
@@ -2020,6 +2020,16 @@ async def ws_zoom(ws: WebSocket):
     await ws.accept()
     try:
         await zoom.serve(ws, S.radio)
+    except (WebSocketDisconnect, RuntimeError):
+        pass
+
+
+@app.websocket("/ws/constellation")
+async def ws_constellation(ws: WebSocket):
+    """A signal as dots, for Explore: send {"hz", "edges"}, pictures come back twice a second (see iqscope.py)."""
+    await ws.accept()
+    try:
+        await iqscope.serve(ws, S.radio, S.rtp)
     except (WebSocketDisconnect, RuntimeError):
         pass
 
