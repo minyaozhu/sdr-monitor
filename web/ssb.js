@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The SSB tab: Explore for the amateur voice bands (and the listed channels of aviation, the military and the coast guard). All of them side by side in one spectrum + waterfall, live from the
-// RX888, which hears them all at once; every 2 s a scan of the last 10 s lists who is talking.
+// RX888, which hears them all at once; every second a scan of the last 10 s lists who is talking.
 //   /ws/panels    one feed per band      /api/ssb/channels  the bands and the listed channels
 //   /api/channels, /ws/audio     the channel being heard, this page's own      transcript.js   what was said on it
 // The scan is done here on the feeds the page has anyway: it holds up no other tab's scan (one at a time in sdrapp/jobs.py).
@@ -21,7 +21,7 @@ const wsUrl = (p) => (location.protocol === 'https:' ? 'wss://' : 'ws://') + loc
 const khz = (f) => (f / 1e3).toLocaleString('en-US', {minimumFractionDigits: 1, maximumFractionDigits: 2});
 const T = () => specTheme.t();
 
-const SCAN_MS = 2000, HEAR_MS = 10000, CELL = 250, MIN_DB = 8;   // the scan: every 2 s, over the last 10 s, in 250 Hz cells, this far above the band's floor
+const SCAN_MS = 1000, HEAR_MS = 10000, CELL = 250, MIN_DB = 8;   // the scan: every second, over the last 10 s, in 250 Hz cells, this far above the band's floor
 const KEEP_MS = 120000;                                  // a signal not heard for this long leaves the list
 const TOP = 25, B = 20;                  // TOP: the bands' row, B: the frequencies' row, px
 const st = {group: 'ham', data: null, heard: new Map(), bands: [], chans: [], view: null, total: 0, sigs: [], ch: null, tuned: null, listening: false, job: 0};

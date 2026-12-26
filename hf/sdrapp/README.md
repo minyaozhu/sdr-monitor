@@ -401,7 +401,7 @@ send Cmd+C/V/Z/Y and media keys. Keys reach sdrapp only while its browser window
 ## SSB voice
 
 `ssb.html` (tab *SSB*): the amateur voice bands from 160 to 10 m, side by side in one spectrum and waterfall (`/ws/panels`, one
-feed per band). Every 2 s the page itself looks through the last 10 s for voices (`web/ssb.js`): each gets a name on the
+feed per band). Every second the page itself looks through the last 10 s for voices (`web/ssb.js`): each gets a name on the
 spectrum for a minute, bigger when stronger and dimmer when older, and a line in the list. Frequencies are the nearest whole kHz.
 A click on a name, a line or the spectrum opens the page's own USB/LSB channel; the arrow keys tune by 100 or 20 Hz. Denoise
 works on the sound heard only (`web/denoise.js`). What is said is transcribed (`sdrapp/ssbvoice.py`) and, from other languages,
