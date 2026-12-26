@@ -11,7 +11,7 @@ from types import SimpleNamespace as NS
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "vhf"))
-from sdrapp import adsb1090, dmr, incidents, jobs, p25, panels, sessions, tv, zoom  # noqa: E402
+from sdrapp import adsb1090, dmr, incidents, iqscope, jobs, p25, panels, sessions, tv, zoom  # noqa: E402
 
 
 class P25Fallback(unittest.TestCase):
@@ -361,6 +361,95 @@ class Dmr(unittest.TestCase):
         rows, wavs, page = self.rows({"calls": [{"slot": s, "tg": 10 * s, "src": 5, "audio": quiet} for s in (1, 2)]})
         self.assertEqual(wavs, ["120000_451975.wav", "120000_451975_s2.wav"])
         self.assertEqual([(p["tg"], p["kind"], p["voice_sec"]) for p in page], [(10, "voice", 1.0), (20, "voice", 1.0)])
+
+
+class ExploreConstellation(unittest.TestCase):
+    """The symbols of the tuned P25 signal: an IQ channel of the page's own, never a tuner move."""
+    HZ = 772.30625e6
+
+    @staticmethod
+    def iq(rate, secs=0.5):
+        sps, n = 48000 // rate, int(rate * secs)
+        up = np.zeros(n * sps, complex)
+        up[::sps] = np.exp(1j * np.cumsum(np.random.default_rng(1).choice([-3, -1, 1, 3], n)) * np.pi / 4)
+        return np.convolve(up, p25.rrc_taps(sps), mode="same").astype(np.complex64)
+
+    def test_the_symbol_rate_is_found(self):
+        for rate in (4800, 6000):
+            got = iqscope.picture(self.iq(rate), 1.0)
+            self.assertEqual((got["rate"], got["locked"]), (rate, True))
+        off = self.iq(4800) * np.exp(2j * np.pi * 300 * np.arange(24000) / 48000)
+        got = iqscope.picture(off.astype(np.complex64), 1.0)
+        self.assertAlmostEqual(got["error_hz"], 300, delta=10)
+        a = np.degrees(np.arctan2(*np.array(got["points"]).T[::-1]))
+        self.assertLess(np.abs(np.abs(np.abs(a) - 90) - 45).max(), 25)
+        self.assertEqual(len(set(np.floor(a / 90))), 4)
+        rng = np.random.default_rng(3)
+        self.assertFalse(iqscope.picture((rng.standard_normal(19200) + 1j * rng.standard_normal(19200)).astype(np.complex64), 1.0)["locked"])
+
+    def test_raw_shapes(self):
+        rng, t = np.random.default_rng(4), np.arange(4800) / 48000
+        noise = 0.05 * (rng.standard_normal(4800) + 1j * rng.standard_normal(4800))
+        voice = np.sin(2 * np.pi * 310 * t) + 0.5 * np.sin(2 * np.pi * 870 * t)
+        off = np.exp(2j * np.pi * (137.3 * t + 0.2))                # a tuning error must not smear the line
+        for shape, z in (("dot", off), ("ring", np.exp(2j * np.pi * 2500 * np.cumsum(voice) / 48000) * off),
+                         ("line", (1 + 0.6 * voice) * off), ("cloud", 20 * noise)):
+            got = iqscope.raw(z + noise, 48000, 1.0)
+            self.assertEqual(got["shape"], shape)
+            if shape in ("dot", "line"):
+                self.assertAlmostEqual(got["offset_hz"], 137, delta=2)
+        self.assertAlmostEqual(got["varies"], 0.52, delta=0.03)
+        self.assertNotIn("offset_hz", got)
+        self.assertEqual(iqscope.raw(np.zeros(4800, complex), 48000, 1.0)["points"], [])
+
+    def test_what_the_page_asks(self):
+        self.assertEqual(iqscope.wanted({"hz": 772e6}), (772e6, "symbols", 12e3))
+        self.assertEqual(iqscope.wanted({"hz": 101e6, "view": "iq", "half": 9e9}), (101e6, "iq", 110e3))
+        for bad in (None, [], {"hz": None}, {"hz": "x"}, {"hz": float("nan")}):
+            self.assertIsNone(iqscope.wanted(bad))
+
+    def test_it_follows_the_page_and_leaves_nothing(self):
+        log, subs, said = [], {}, []
+        ctl = NS(create_channel=lambda **k: log.append(("open", k["frequency_hz"], k["sample_rate"])), set_frequency=lambda s, f: log.append(("move", f)),
+                 set_channel_lifetime=lambda *a: None, remove_channel=lambda s: log.append(("close",)))
+
+        async def join(group):
+            pass
+        rtp = NS(join=join, subscribe=lambda s, cb: subs.update({s: cb}), unsubscribe=lambda s, cb: subs.pop(s))
+        vhf = NS(center_hz=772e6, to_if=lambda f: f, in_window=lambda f: abs(f - vhf.center_hz) < 25e6)
+        radio, asks = NS(band="vhf", vhf_paused=False, vhf=vhf, ctl=ctl), asyncio.Queue()
+        wire = np.frombuffer(self.iq(4800, 1.0).tobytes(), ">i2").astype("<i2").tobytes()       # as the hub hands it out
+
+        async def receive():
+            d = await asks.get()
+            if d is None:
+                raise RuntimeError("the page left")
+            return d
+
+        async def send(d):
+            said.append(d)
+
+        async def go():
+            task = asyncio.create_task(iqscope.serve(NS(receive_json=receive, send_json=send), radio, rtp))
+            asks.put_nowait({"hz": self.HZ})
+            await asyncio.sleep(0.4)
+            for i in range(0, len(wire), 7680):
+                next(iter(subs.values()))(wire[i:i + 7680], 0, 0)
+            await asyncio.sleep(0.6)
+            asks.put_nowait({"hz": self.HZ + 3e5})
+            await asyncio.sleep(0.2)
+            asks.put_nowait({"hz": self.HZ, "view": "iq", "half": 110e3})
+            await asyncio.sleep(0.2)
+            vhf.center_hz = 140e6                            # another tab took the tuner
+            await asyncio.sleep(0.2)
+            asks.put_nowait(None)
+            await asyncio.gather(task, return_exceptions=True)
+        asyncio.run(go())
+        self.assertEqual(log, [("open", self.HZ, 48000), ("move", self.HZ + 3e5), ("close",), ("open", self.HZ, 240000), ("close",)])
+        self.assertEqual(subs, {})
+        pics = [d for d in said if d["points"]]
+        self.assertTrue(pics and pics[0]["locked"] and pics[0]["hz"] == self.HZ)
+        self.assertFalse(said[-1]["live"])
 
 
 if __name__ == "__main__":

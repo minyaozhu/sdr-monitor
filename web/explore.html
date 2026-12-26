@@ -38,9 +38,11 @@ i.go{background:#2f9e5b} i.check{background:#e0a020} i.legal{background:repeatin
 #tip article{display:grid;gap:5px;border-top:1px solid var(--line);padding-top:7px} #tip dl{display:grid;grid-template-columns:max-content 1fr;gap:3px 10px;margin:0} #tip dt{color:var(--muted)} #tip dd{margin:0} #tip ul{margin:0;padding-left:16px}
 #cols{flex:1;min-height:0;display:grid;grid-template:'left mid right' minmax(0,1fr) 'talk talk right' minmax(120px,24vh)/minmax(190px,230px) minmax(0,1fr) minmax(230px,270px)}
 #left{grid-area:left}#mid{grid-area:mid}#right{grid-area:right}#talk{grid-area:talk}
-#tv{display:grid;gap:6px;margin-top:auto;border-top:1px solid var(--line);padding-top:10px} #tv[hidden],#tvProg[hidden],#tvOver[hidden]{display:none} #tv select{min-width:0;width:100%}
+#pic{display:grid;gap:7px;margin-top:auto;border-top:1px solid var(--line);padding-top:10px} #pic[hidden],#conView [hidden]{display:none} #tv{display:grid;gap:6px} #tv[hidden],#tvProg[hidden],#tvOver[hidden]{display:none} #tv select{min-width:0;width:100%}
 #tvBox{position:relative} #tvVideo{display:block;width:100%;aspect-ratio:16/9;background:#000;border-radius:4px} #tvOver{position:absolute;inset:0;display:grid;place-items:center;text-align:center;padding:10px;color:#C9D3DC;font-size:13px;pointer-events:none}
-.tvrow{display:grid;grid-template-columns:auto minmax(0,1fr) auto auto;gap:6px;align-items:center} .tvrow button{padding:6px 8px} #tvNote:empty{display:none}
+.tvrow{display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:6px;align-items:center} .tvrow button{padding:6px 8px} #tvNote:empty{display:none}
+#con{display:grid;gap:7px} #con[hidden]{display:none} #conPlot{width:100%;aspect-ratio:1;border-radius:4px} #conTrend{height:64px;border-radius:4px} #conView button{padding:5px 9px;font-size:13px}
+#con dl{display:flex;justify-content:space-between;gap:8px;margin:0} #con dt{color:var(--muted);font-size:12.5px} #con dd{margin:0;font-weight:600}
 #left,#right{overflow:auto;padding:10px 12px;display:flex;flex-direction:column;gap:8px}
 #left{border-right:1px solid var(--line);padding-bottom:0} #right{border-left:1px solid var(--line);background:var(--bar);gap:14px}
 #mid{padding:10px 12px;display:flex;flex-direction:column;gap:8px;min-width:0;min-height:0}
@@ -135,11 +137,20 @@ i.go{background:#2f9e5b} i.check{background:#e0a020} i.legal{background:repeatin
     <label class="f" id="gainRow" title="How much the B210 amplifies what it receives. Lower it if the input is too strong">B210 gain<span class="g"><input type="range" id="gain" min="0" max="76" step="1"><span class="num" id="gainVal"></span></span></label>
     <div style="display:grid;gap:5px"><div class="bar"><div id="lvl"></div></div><span class="muted num" id="lvlText">—</span></div>
     <div class="muted" id="radio"></div>
+    <div id="pic" hidden>
+    <div class="row"><div class="seg" id="conView" role="group" aria-label="Picture"><button data-view="iq" title="The signal itself: FM draws a ring, AM a line, noise a cloud">Raw IQ</button><button data-view="symbols" title="P25's symbols, one dot each: four arms or clusters when it can be read">P25</button><button data-view="tv" title="Watch a TV channel. Chosen by itself on TV frequencies">TV</button></div></div>
+    <div id="con" role="group" aria-label="Signal as dots" hidden>
+      <canvas id="conPlot" role="img"></canvas>
+      <div><b id="conState"></b> <span class="muted" id="conWhy"></span></div>
+      <dl class="num" id="conRead"></dl>
+      <canvas id="conTrend" role="img"></canvas>
+    </div>
     <div id="tv" role="group" aria-label="TV" hidden>
-      <div class="tvrow"><b>TV</b><select id="tvChan" aria-label="TV channel"></select><button id="tvGo" title="Takes the B210 until you press Stop">Watch</button><button id="tvStop" disabled>Stop</button></div>
+      <div class="tvrow"><select id="tvChan" aria-label="TV channel"></select><button id="tvGo" title="Takes the B210 until you press Stop">Watch</button><button id="tvStop" disabled>Stop</button></div>
       <div id="tvBox"><video id="tvVideo" playsinline></video><div id="tvOver">Off</div></div>
       <select id="tvProg" aria-label="Program" hidden></select>
       <span class="muted" id="tvNote" role="status"></span>
+    </div>
     </div>
   </section>
   <section id="talk"></section>
@@ -152,6 +163,7 @@ i.go{background:#2f9e5b} i.check{background:#e0a020} i.legal{background:repeatin
 <script src="ndjson.js?v=2"></script>
 <script src="transcript.js?v=1"></script>
 <script src="tvplayer.js?v=1"></script>
-<script src="explore.js?v=31"></script>
+<script src="constellation.js?v=5"></script>
+<script src="explore.js?v=35"></script>
 </body>
 </html>
