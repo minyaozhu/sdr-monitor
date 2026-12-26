@@ -69,13 +69,13 @@ function drawMap() {
 }
 function drawSel() {
   const st = S.sel && S.stations.get(S.sel);
-  if (!st) { $('dCall').textContent = '–'; $('dWhere').textContent = ''; $('dMeta').textContent = 'Click a station on the map or a spot.'; $('dText').style.display = 'none'; return; }
+  if (!st) { $('dCall').textContent = '–'; $('dWhere').textContent = ''; $('dMeta').textContent = 'Click a station on the map or a spot.'; $('dText').hidden = true; return; }
   const air = onAir(st);
   $('dCall').textContent = st.call;
   $('dWhere').textContent = `${st.where || 'unknown prefix'}${st.km ? ' · ~' + Math.round(st.km).toLocaleString() + ' km' : ''}`;
   $('dMeta').innerHTML = `${st.band} · ${khz(st.freq_hz)} kHz · ${Math.round(st.wpm)} wpm · SNR ${Math.round(st.snr)} dB · spotted ${st.n}× ${utc(st.first)}–${utc(st.t)} UTC · ${ptParts(st.first).hm}–${ptTime(st.t)}` +
     (air ? ' · <b style="color:var(--green)">on the air now</b>' : '') + ` · <a href="#" id="dListen">listen</a>`;
-  $('dText').style.display = air ? '' : 'none';
+  $('dText').hidden = !air;
   if (air) $('dText').innerHTML = marked(air.text.trimEnd().slice(-160));
 }
 function select(call, focus) {
@@ -97,23 +97,11 @@ $('win').addEventListener('change', () => { buildStations(); drawMap(); });
 const marked = (text) => esc(text).split(' ').map((w) => CALL.test(w) && /[A-Z]/.test(w.slice(0, 3)) ? `<span class="call">${w}</span>` : w).join(' ');
 
 // ------------------------------------------------------------------ drawing
-function drawBands() {
-  const i = S.info; if (!i) return;
-  const count = {};
-  for (const s of S.live) count[s.band] = (count[s.band] || 0) + 1;
-  const bands = i.running ? i.bands.map((b) => b.band) : i.available;
-  if (S.band && !bands.includes(S.band)) S.band = '';
-  const chip = (b, label, n) => `<button type="button" data-band="${b}" class="${S.band === b ? 'on' : ''}${n ? '' : ' idle'}" aria-pressed="${S.band === b}">${label}${n ? `<b>${n}</b>` : ''}</button>`;
-  setHTML($('bands'), chip('', 'All', S.live.length) + bands.map((b) => chip(b, b, count[b] || 0)).join(''));
-  const fb = i.bands.find((b) => b.band === S.band);
-  $('bandRange').textContent = fb ? `${(fb.lo_hz / 1e6).toFixed(3)}–${(fb.hi_hz / 1e6).toFixed(3)} MHz` : '';
-}
-$('bands').addEventListener('click', (e) => {
-  const b = e.target.closest('[data-band]'); if (!b) return;
-  S.band = b.dataset.band;
+function setBand(b) {
+  S.band = b;
   try { localStorage.setItem('cw.band', S.band); } catch (err) { /* storage blocked */ }
-  drawBands(); drawSigs(); drawSpots(); buildStations(); drawMap();
-});
+  drawSigs(); drawSpots();
+}
 
 function drawSigs() {
   const now = Date.now() / 1000;
@@ -157,18 +145,18 @@ $('log').addEventListener('click', (e) => { const r = e.target.closest('[data-f]
 function drawMonitor() {
   const i = S.info; if (!i) return;
   $('fNow').textContent = i.running ? `${S.live.length} signal${S.live.length === 1 ? '' : 's'}` : '–';
-  $('monBtn').parentElement.style.display = i.running ? 'none' : '';      // they run all the time; this is for one that was stopped
+  $('monBtn').parentElement.hidden = i.running;      // they run all the time; this is for one that was stopped
   const h = S.health;
   const notice = h && h.ok === false && h.fails ? 'The receiver isn’t answering (radiod can’t reach the RX888: is it plugged in?). sdrapp keeps retrying.'
     : !i.running ? `The CW skimmer is stopped.`
     : i.bands.every((b) => b.parked) ? 'Paused: the RX888 isn’t receiving. It resumes by itself.'
     : '';
-  $('notice').textContent = notice; $('notice').style.display = notice ? '' : 'none';
+  $('notice').textContent = notice; $('notice').hidden = !notice;
 }
 $('monBtn').addEventListener('click', async () => {
   $('monBtn').disabled = true;
   try { S.info = await post('/api/cw', {on: true}); } catch (e) { alert(e.message); }
-  $('monBtn').disabled = false; drawMonitor(); drawBands(); drawSigs();
+  $('monBtn').disabled = false; drawMonitor(); drawSigs();
 });
 
 // ------------------------------------------------------------------ listening
@@ -242,12 +230,12 @@ addEventListener('pagehide', () => { if (S.ssrc) fetch(`/api/channels/${S.ssrc}`
 // ------------------------------------------------------------------ polling
 async function pollLive() {
   try { S.live = await api('/api/cw/live'); } catch (e) { S.live = []; }
-  drawBands(); drawSigs(); drawMonitor(); drawMap();
+  drawSigs(); drawMonitor(); drawMap();
 }
 async function pollInfo() {
   try { [S.info, S.health] = await Promise.all([api('/api/cw'), api('/api/health').catch(() => null)]); }
-  catch (e) { $('notice').textContent = 'sdrapp not reachable: ' + e.message; $('notice').style.display = ''; return; }
-  drawMonitor(); drawBands();
+  catch (e) { $('notice').textContent = 'sdrapp not reachable: ' + e.message; $('notice').hidden = false; return; }
+  drawMonitor();
 }
 async function pollHome() {
   try { S.qth = (await api('/api/wspr')).qth; S.home = gridLL(S.qth); } catch (e) { /* sdrapp restarting */ }
@@ -262,16 +250,30 @@ async function pollSpots() {
 pollInfo().then(pollLive); pollHome().then(pollSpots);
 setInterval(pollLive, 1000); setInterval(pollInfo, 5000); setInterval(pollSpots, 10000);
 
-// the spectrum tile (minispec.js): every band the skimmer watches, each band's CW segment shaded (the band picked
-// stronger); zoom: the picked band's segment with its CW signals and the one listened to
-window.miniSpecRange = () => {
-  const bands = ((S.info && S.info.bands) || []).slice().sort((a, b) => a.lo_hz - b.lo_hz);
-  if (!bands.length) return null;
-  const segs = bands.map((b) => ({lo: b.lo_hz, hi: b.hi_hz, label: b.band, on: b.band === S.band}));
-  const lo = segs[0].lo, hi = segs[segs.length - 1].hi, pad = (hi - lo) * 0.02;
-  const listen = S.playing ? [{f: S.playing.freq, play: true, width: 500, label: 'listening'}] : [];
-  const pick = bands.find((b) => b.band === S.band);
-  return {lo: Math.max(0, lo - pad), hi: hi + pad, label: `CW · ${bands.length} bands · ${(lo / 1e6).toFixed(2)}–${(hi / 1e6).toFixed(2)} MHz`, segs, marks: listen,
-          zoom: pick ? {lo: pick.lo_hz, hi: pick.hi_hz, label: `CW ${pick.band} · ${(pick.lo_hz / 1e3).toFixed(0)}–${(pick.hi_hz / 1e3).toFixed(0)} kHz`,
-                        marks: S.live.filter((x) => x.band === pick.band).map((x) => ({f: x.freq_hz, label: ''})).concat(listen)} : null};
-};
+// ------------------------------------------------------------------ the spectrum (weakscope.js)
+// Every band the skimmer watches, 24 kHz of each, live. Names: the signals keyed now (green, by call once one is known) and the
+// stations spotted in the last 5 minutes.
+$('theme').append(specTheme.button());
+const NAME_SEC = 300;
+weakScope({
+  keep: 60, countWord: 'signals on the air',
+  bands: () => ((S.info && S.info.bands) || []).map((b) => ({band: b.band, dial_hz: b.dial_hz, lo: b.lo_hz, hi: b.hi_hz})),
+  band: () => S.band,
+  counts: () => { const by = new Map(); for (const s of S.live) { const b = by.get(s.band) || {n: 0, calls: new Set()}; b.n++; b.calls.add(s.freq_hz); by.set(s.band, b); } return by; },
+  names: () => {
+    const now = Date.now() / 1000, out = [], heard = (f) => !!S.playing && Math.abs(S.playing.freq - f) < 60;
+    for (const s of S.live) {
+      const st = S.spots.find((x) => x.band === s.band && x.t > now - 600 && Math.abs(x.freq_hz - s.freq_hz) < 80);
+      out.push({key: `${s.band}|${Math.round(s.freq_hz / 50)}`, band: s.band, f: s.freq_hz, call: st && st.call, text: st ? st.call : khz(s.freq_hz), db: s.snr, age: 0, on: true, sel: heard(s.freq_hz)});
+    }
+    for (const x of S.spots) {
+      if (x.t < now - NAME_SEC) break;
+      if (!out.some((n) => n.band === x.band && Math.abs(n.f - x.freq_hz) < 80)) out.push({key: `${x.band}|${x.call}`, band: x.band, f: x.freq_hz, call: x.call, text: x.call, db: x.snr, age: (now - x.t) / NAME_SEC, sel: heard(x.freq_hz)});
+    }
+    return out;
+  },
+  pickName: (n) => { if (n.call && S.sel !== n.call) select(n.call, false); listen(n.f); },
+  passband: () => (S.playing ? [S.playing.freq - 200, S.playing.freq + 200] : null),
+  onPlace: (b, f) => listen(f),
+  onBand: setBand,
+});

@@ -6,7 +6,7 @@ One SSB channel per frequency (LSB below 10 MHz, USB above). Every few seconds t
 in the 1100-2350 Hz video band, and a 1200 Hz sync pulse repeating once per picture line).
 When it fires, the channel captures from 40 s before the trigger until SSTV has been gone for
 20 s (or 6 minutes), then the `sstv` decoder (Rust, 18 modes) looks for pictures in it. Pictures
-are saved as PNG with the audio; captures without a picture are dropped.
+are saved as PNG with the audio; the last 10 captures without a picture are kept in failed/.
 """
 
 import asyncio
@@ -15,6 +15,7 @@ import time
 import wave
 from collections import deque
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Dict, List, Optional
 
 import numpy as np
@@ -107,6 +108,27 @@ def decode_pictures(audio: np.ndarray) -> list:
         return pics
     from . import sstvdec
     return sstvdec.decode(np.asarray(audio, np.float64), RATE)
+
+
+def wav_seconds(path) -> Optional[float]:
+    """Length of a saved capture, from its size (a 44-byte header, then 16-bit mono at RATE)."""
+    try:
+        return round((Path(path).stat().st_size - 44) / 2 / RATE, 1)
+    except OSError:
+        return None
+
+
+def failed_captures(folder: Path) -> list:
+    """The captures kept in failed/, newest first: signals that looked like SSTV but gave no picture."""
+    out = []
+    for f in sorted(folder.glob("*.wav"), reverse=True):
+        stamp, _, band = f.stem.partition("_")
+        try:
+            t = time.mktime(time.strptime(stamp, "%Y%m%d-%H%M%S"))
+        except ValueError:
+            continue
+        out.append({"name": f.name, "t": t, "band": band, "seconds": wav_seconds(f)})
+    return out
 
 
 def _write_wav(path, audio: np.ndarray):

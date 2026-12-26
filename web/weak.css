@@ -1,0 +1,83 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* The HF Weak Signal tab's pages (FT8 / FT4, WSPR, CW), in the look of the Broadcast tab: the map on top, the bands' spectrum
+   and waterfall (weakscope.js) under it, then the rest. */
+:root{
+  --bg:#F2F4EE;--panel:#FFFFFF;--ink:#1D2833;--muted:#5A6774;--line:#CBD3D8;--magenta:#A3316F;--accent:#A3316F;--green:#2E7B57;--amber:#B26E12;--key:#C2410C;--mhz:#806600;
+  --land:#E6EBD8;--land-edge:#B9C4A4;--water:#CFE2EC;--grat:#BCD3E0;--home:#C2410C;
+  --p-cq:#2E7B57;--p-grid:#2A5A93;--p-rep:#B26E12;--p-rrep:#A3316F;--p-end:#6A4DA1;--p-other:#9AA5AE;
+}
+@media (prefers-color-scheme: dark){:root:not([data-theme="light"]){
+  color-scheme:dark;--bg:#0E151B;--panel:#151F27;--ink:#E4EAEE;--muted:#93A2AE;--line:#2B3843;--magenta:#E07BB2;--accent:#E07BB2;--green:#6CC99A;--amber:#E3A54B;--key:#FB923C;--mhz:#FFD84A;
+  --land:#1B2621;--land-edge:#33443A;--water:#10222D;--grat:#1A3140;--home:#FB923C;
+  --p-cq:#6CC99A;--p-grid:#7FAEE6;--p-rep:#E3A54B;--p-rrep:#E07BB2;--p-end:#B39AE8;--p-other:#66737D;
+}}
+:root[data-theme="dark"]{
+  color-scheme:dark;--bg:#0E151B;--panel:#151F27;--ink:#E4EAEE;--muted:#93A2AE;--line:#2B3843;--magenta:#E07BB2;--accent:#E07BB2;--green:#6CC99A;--amber:#E3A54B;--key:#FB923C;--mhz:#FFD84A;
+  --land:#1B2621;--land-edge:#33443A;--water:#10222D;--grat:#1A3140;--home:#FB923C;
+  --p-cq:#6CC99A;--p-grid:#7FAEE6;--p-rep:#E3A54B;--p-rrep:#E07BB2;--p-end:#B39AE8;--p-other:#66737D;
+}
+*{box-sizing:border-box} [hidden]{display:none!important}
+body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.4 -apple-system,BlinkMacSystemFont,"Segoe UI",system-ui,sans-serif;padding:10px 12px 16px;display:grid;grid-template-columns:minmax(0,1fr);gap:10px}
+button,input,select{font:inherit;color:var(--ink);background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:6px 11px}
+button{cursor:pointer} button:hover:not(:disabled){border-color:var(--accent)} button:disabled{opacity:.5;cursor:default}
+button:focus-visible,input:focus-visible,select:focus-visible,a:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+input[type=range]{padding:0;accent-color:var(--accent)} input[type=text]{width:9ch;text-transform:uppercase}
+h2{margin:0;font-size:14px} h2 small,.meta{font-weight:400;font-size:13px;color:var(--muted);margin:0}
+.row{display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px} .push{margin-left:auto} .meta,.num{font-variant-numeric:tabular-nums}
+.seg{display:inline-flex;flex-wrap:wrap;border:1px solid var(--line);border-radius:6px;overflow:hidden}
+.seg a,.seg button{border:0;border-radius:0;padding:6px 11px;font-weight:600;color:var(--muted);background:var(--panel);text-decoration:none;display:inline-flex;align-items:center;gap:5px}
+.seg>*+*{border-left:1px solid var(--line)!important} .seg a:focus-visible,.seg button:focus-visible{outline-offset:-2px}
+.seg .on,[aria-pressed=true]{background:color-mix(in srgb,var(--accent) 22%,var(--panel))!important;color:var(--ink)!important}
+#fallBands button{padding:6px 9px} #fallBands i{width:9px;height:9px;border-radius:2px} #fallBands small{font-weight:400;font-size:11.5px;color:var(--muted)}
+.facts{display:flex;flex-wrap:wrap;align-items:center;gap:4px 16px;font-variant-numeric:tabular-nums} .facts b{font-weight:400;color:var(--muted);margin-right:5px} .facts em{font-style:normal;font-weight:600}
+.notice{border-left:3px solid var(--amber);background:var(--panel);padding:6px 12px;margin:0}
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:6px;min-width:0}
+
+/* the map and what is beside it */
+.maprow{display:grid;grid-template-columns:calc((100% - 370px)*.7) minmax(0,1fr);gap:10px;height:clamp(300px,46vh,560px)}
+.maprow>*{min-height:0}
+.map,.wmap{position:relative;overflow:hidden;padding:0!important}
+.map svg,.wmap svg{display:block;width:100%!important;height:100%!important;background:var(--water);border-radius:0!important;touch-action:none;cursor:grab}
+.map .zoomhint,.wmap .zoomhint{position:absolute;right:8px!important;bottom:7px!important;font-size:12px;color:var(--muted);background:var(--panel);padding:2px 7px;border-radius:4px;opacity:.88}
+.wmap .wlegend{position:absolute;left:8px;bottom:7px;max-width:60%;font-size:12px;gap:2px 9px;padding:2px 7px;background:var(--panel);border-radius:4px;opacity:.88}
+.land{fill:var(--land);stroke:var(--land-edge);stroke-width:.5;vector-effect:non-scaling-stroke} .grat{fill:none;stroke:var(--grat);stroke-width:.5;vector-effect:non-scaling-stroke}
+.arc{fill:none;stroke-width:1.6;vector-effect:non-scaling-stroke;stroke-linecap:round} .stn{cursor:pointer;vector-effect:non-scaling-stroke}
+.stn.approx{fill-opacity:0!important;stroke-width:1.5} .stn.sel{stroke:var(--ink)!important;stroke-width:2.5}
+.homestar{fill:var(--home);stroke:var(--panel);stroke-width:1;vector-effect:non-scaling-stroke}
+.maptag{font:600 11px system-ui,sans-serif;fill:var(--ink);paint-order:stroke;stroke:var(--panel);stroke-width:3px;stroke-linejoin:round;pointer-events:none}
+.side{padding:9px 12px;display:flex;flex-direction:column;gap:7px;overflow:auto}
+.side.two{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:9px 22px;align-content:start} .side.two>div{display:flex;flex-direction:column;gap:7px;min-width:0}
+.dhead{display:flex;flex-wrap:wrap;align-items:baseline;gap:3px 10px} .dcall{font-weight:700;font-size:18px} .dwhere{color:var(--muted)}
+.chip{font-size:12.5px;font-weight:600;padding:1px 7px;border-radius:4px;border:1px solid currentColor}
+.raw{font:13px/1.45 ui-monospace,Menlo,monospace;background:var(--bg);border-left:3px solid var(--line);padding:5px 10px;margin:0;overflow-wrap:anywhere} .meaning{margin:0} .meaning:empty{display:none}
+.side a{color:var(--accent)}
+.list{margin:0;padding:0;list-style:none} .list li{display:flex;justify-content:space-between;gap:10px;border-top:1px solid var(--line);padding:4px 0;cursor:pointer} .list li span:last-child{color:var(--muted);text-align:right} .list li:hover span:first-child{color:var(--accent)}
+.tbl{width:100%;border-collapse:collapse;font-size:13px;font-variant-numeric:tabular-nums} .tbl th{font-weight:400;color:var(--muted);text-align:left;padding:2px 6px 4px 0;position:sticky;top:0;background:var(--panel)}
+.tbl td{padding:3px 6px 3px 0;border-top:1px solid var(--line)} .tbl tbody tr{cursor:pointer} .tbl tr:hover td,.tbl tr.sel td,.tbl td.c{color:var(--accent)} .tbl td.c{font-weight:600} .tbl .m,.shut{color:var(--muted)}
+.scroll{overflow:auto;min-height:0}
+
+@media (min-width:901px){.tbl td:first-child{white-space:nowrap}}
+.maprow .tbl{font-size:12.5px}
+
+/* the spectrum, and the decodes beside it */
+.scoperow{display:grid;grid-template-columns:minmax(0,1fr) minmax(280px,360px);gap:10px;height:clamp(400px,58vh,680px)} .scoperow.wide{grid-template-columns:minmax(0,1fr)} .scoperow>*{min-height:0}
+#scope{position:relative;display:flex;flex-direction:column;border:1px solid var(--spec-border);border-radius:6px;overflow:hidden;background:var(--spec-bg)} #scope.wheel{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent)}
+#scope canvas{display:block;width:100%;touch-action:none;cursor:crosshair} #wsSpec{height:46%;flex:none} #wsFallBox{flex:1;min-height:0;position:relative} #wsFall{position:absolute;inset:0;height:100%}
+#wsOver{position:absolute;inset:0;display:grid;place-items:center;text-align:center;padding:20px;color:var(--spec-strong);background:color-mix(in srgb,var(--spec-bg) 80%,transparent);pointer-events:none}
+#fallList{list-style:none;margin:0;padding:3px 10px;overflow:auto;font-size:13px;font-variant-numeric:tabular-nums} #fallList li{display:grid;grid-template-columns:38px 22px minmax(0,1fr) auto;gap:8px;padding:3px 0;border-top:1px solid var(--line);cursor:pointer} #fallList li:first-child{border:0}
+#fallList li.on,#fallList li:hover{color:var(--accent)} #fallList li.none{display:block;color:var(--muted);cursor:default} #fallList .hz,#fallList .sc,#fallList .ts{color:var(--muted);text-align:right} #fallList .m{padding-left:6px;overflow-wrap:anywhere}
+#listenBox{display:inline-flex;align-items:center;gap:8px} #listenBox button[aria-pressed=true]{background:var(--green)!important;border-color:var(--green);color:var(--bg)!important}
+
+/* Play and the timeline (FT8, FT4) */
+.controls{padding:8px 12px} .controls label{color:var(--muted)} #scrub{flex:1 1 240px} #play{min-width:76px;font-weight:600} #clock{font-weight:600;font-variant-numeric:tabular-nums;min-width:12ch} .live{color:var(--green)}
+.legend{display:flex;flex-wrap:wrap;gap:3px 14px;font-size:13px;color:var(--muted);padding:0 12px 7px} .legend i{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:5px;vertical-align:-1px}
+.tl{overflow:auto;max-height:620px;border-top:1px solid var(--line)} #timeline{display:block;cursor:pointer}
+
+/* CW */
+.below{display:grid;grid-template-columns:minmax(0,1.5fr) minmax(0,1fr) minmax(0,1fr);gap:10px} .below>*{padding:9px 12px;display:flex;flex-direction:column;gap:6px;max-height:460px}
+.sigs{overflow:auto} .sig,.colhead{display:grid;grid-template-columns:12px 76px 38px 34px minmax(0,1fr);align-items:center;gap:8px;padding:4px 2px;font-variant-numeric:tabular-nums} .sig{border-top:1px solid var(--line);cursor:pointer} .sig:hover,.sig.sel{background:var(--bg)} .sig.stale{opacity:.55}
+.colhead{color:var(--muted);font-size:13px} .sig .k{width:9px;height:9px;border-radius:50%;background:var(--line)} .sig .k.on{background:var(--key)} .sig .f,.now{font-weight:600;color:var(--mhz)} .sig .w,.sig .s,.colhead span:nth-child(3),.colhead span:nth-child(4){text-align:right} .sig .w,.sig .s,.empty{color:var(--muted)}
+.sig .x{white-space:nowrap;overflow:hidden;direction:rtl;text-align:left;font-family:ui-monospace,Menlo,monospace} .sig .x span{direction:ltr;unicode-bidi:bidi-override} .call{color:var(--accent);font-weight:600}
+.log{list-style:none;margin:0;padding:0;overflow:auto;font-size:13px} .log li{border-top:1px solid var(--line);padding:4px 0;cursor:pointer;overflow-wrap:anywhere} .log li:hover{background:var(--bg)} .log .h{color:var(--muted);display:block}
+@media (max-width:900px){.maprow,.scoperow,.below{grid-template-columns:minmax(0,1fr);height:auto} .map,.wmap{aspect-ratio:960/500} .side{max-height:320px} #scope{height:62vh;min-height:380px} #fallList{max-height:260px;border:1px solid var(--line)} .zoomhint,.wmap .wlegend{display:none!important}}
+#theme button{color:var(--ink)!important;border-color:var(--line)!important;padding:6px 9px!important}

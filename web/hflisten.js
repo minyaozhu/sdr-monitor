@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Listen on the weak-signal pages (FT8, FT4, WSPR): a band picker and a Listen button in #listenBox. It plays
+// Listen on the weak-signal pages (FT8, FT4, WSPR): a Listen button in #listenBox, for the band the page is on. It plays
 // the band's dial frequency in USB, so the whole 3 kHz the decoder hears comes through as tones (FT8's 8-tone
 // warble every 15 s, WSPR's slow drift near 1500 Hz). The page gives its bands with hfListen.setBands([{band,
 // dial_hz}]) and may start a band with hfListen.play(band). It plays on the RX888, which is always on HF
@@ -12,17 +12,15 @@
   const send = (m, p, b) => api(p, {method: m, headers: {'Content-Type': 'application/json'}, body: JSON.stringify(b)});
   const LABEL = 'weak-signal listen';
 
-  box.innerHTML = `<b>LISTEN</b><select id="hlBand" aria-label="Band to listen to" style="padding:5px 6px;font-size:12px"></select>
-    <button id="hlBtn" type="button" style="min-width:0;padding:7px 11px;font-size:12px">Listen</button>
-    <input id="hlVol" type="range" min="0" max="2" step="0.05" value="1" aria-label="Volume" style="width:70px;vertical-align:middle">
-    <em id="hlNote" style="font-style:normal;color:var(--muted)"></em>`;
+  box.innerHTML = `<select id="hlBand" hidden></select><button id="hlBtn" type="button" title="Plays the band as the decoder hears it">Listen</button>
+    <input id="hlVol" type="range" min="0" max="2" step="0.05" value="1" aria-label="Volume" style="width:80px"><span id="hlNote" class="meta"></span>`;
   const $ = (id) => document.getElementById(id);
   let bands = [];
   const P = {ssrc: null, playing: null};                 // playing: {band, freq}
   const audio = {ctx: null, gain: null, ws: null, next: 0, ssrc: null, retry: null};
 
   function draw() {
-    $('hlBtn').textContent = P.playing ? 'Stop' : 'Listen';
+    $('hlBtn').textContent = P.playing ? `Stop ${P.playing.band}` : `Listen ${$('hlBand').value}`;
     $('hlBtn').setAttribute('aria-pressed', P.playing ? 'true' : 'false');
     if (P.playing) $('hlNote').textContent = `${(P.playing.freq / 1e3).toFixed(1)} kHz USB`;
   }
@@ -35,7 +33,7 @@
     $('hlBand').innerHTML = bands.map((b) => `<option value="${b.band}">${b.band} · ${(b.dial_hz / 1e3).toFixed(1)}</option>`).join('');
     const pick = P.playing ? P.playing.band : was || (bands.find((b) => b.band === '20m') || bands[0] || {}).band;
     if (pick) $('hlBand').value = pick;
-    $('hlBtn').disabled = !bands.length;
+    $('hlBtn').disabled = !bands.length; draw();
   }
 
   // The RX888 hears all of HF at once: listening gives it to this tab and takes nothing from the others.
@@ -100,14 +98,10 @@
   }
 
   $('hlBtn').addEventListener('click', () => (P.playing ? stop() : play($('hlBand').value)));
-  $('hlBand').addEventListener('change', () => {
-    if (P.playing) play($('hlBand').value);
-    if (window.pageSetBand) pageSetBand($('hlBand').value, 'listen');     // the FT8 / FT4 and WSPR pages keep their bands in step
-  });
   // the page moves Listen to a band (the FT8 / FT4 page's band sync): retune if it's playing
   function setBand(band) {
     if (!bands.some((b) => b.band === band) || $('hlBand').value === band) return;
-    $('hlBand').value = band;
+    $('hlBand').value = band; draw();
     if (P.playing) play(band);
   }
   $('hlVol').addEventListener('input', () => { if (audio.gain) audio.gain.gain.value = +$('hlVol').value; });

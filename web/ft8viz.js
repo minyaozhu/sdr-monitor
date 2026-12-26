@@ -10,14 +10,8 @@ const PROTO = (() => {
 // the page's words follow the mode
 (() => {
   const up = PROTO.toUpperCase();
-  const sub = PROTO === 'ft4'
-    ? 'Every FT4 message heard: like FT8 but twice as fast, popular for contests. Drag the slider or press Play to replay; at the end it follows live.'
-    : 'Every FT8 message heard. Drag the slider or press Play to replay; at the end it follows live.';
   document.title = `${up} Skywatch`;
   const set = (id, f) => { const el = document.getElementById(id); if (el) f(el); };
-  set('pageTitle', (el) => { el.textContent = `${up} Skywatch`; });
-  set('pageSub', (el) => { el.textContent = sub; });
-  set('pageMode', (el) => { el.textContent = up; });
   set('map', (el) => el.setAttribute('aria-label', `World map of ${up} stations heard`));
   set('timeline', (el) => el.setAttribute('aria-label', `Timeline of ${up} messages by station`));
   document.querySelectorAll('.modes [data-mode]').forEach((a) => {     // the FT8 / FT4 / WSPR switch
@@ -154,7 +148,7 @@ function renderLists() {
   const far = heard.sort((a, b) => (a.approx - b.approx) || b.dist - a.dist).slice(0, 5);
   $('farList').innerHTML = far.map((s) => `<li data-call="${esc(s.call)}"><span>${esc(s.call)} <span style="color:var(--muted)">${esc(s.country || '')}</span></span>
     <span>${s.approx ? '~' : ''}${Math.round(s.dist).toLocaleString()} km</span></li>`).join('') || '<li><span class="meta">nothing yet</span></li>';
-  if (window.ft8Fall) ft8Fall.drawBands();      // the band buttons' counts (they replaced the Bands list)
+  if (window.ft8Scope) ft8Scope.drawBands();    // the band buttons' counts
 }
 
 // ------------------------------------------------------------------ map
@@ -268,7 +262,7 @@ function renderMap() {
 }
 
 // ------------------------------------------------------------------ timeline (canvas)
-const TL = {left: 168, top: 38, lane: 18, right: 14};
+const TL = {left: 182, top: 38, lane: 18, right: 14};
 // The axis spans the window, or from the first decode if there's less data than that (at least 15 min)
 function tRange() {
   const t1 = Date.now() / 1000;
@@ -291,7 +285,7 @@ function renderTimeline() {
   TL.x = x; TL.t0 = t0; TL.t1 = t1; TL.w = w;
   const ink = css('--ink'), muted = css('--muted'), line = css('--line');
   // axis
-  g.font = '400 11px "IBM Plex Mono", monospace'; g.fillStyle = muted; g.strokeStyle = line; g.lineWidth = 1;
+  g.font = '400 11px system-ui, sans-serif'; g.fillStyle = muted; g.strokeStyle = line; g.lineWidth = 1;
   const ticks = d3.scaleUtc().domain([new Date(t0 * 1000), new Date(t1 * 1000)]).ticks(Math.floor((w - TL.left) / 90));
   for (const d of ticks) {
     const xx = Math.round(x(d / 1000)) + 0.5;
@@ -307,9 +301,9 @@ function renderTimeline() {
     const y = TL.top + i * TL.lane;
     if (i % 2) { g.fillStyle = line; g.globalAlpha = 0.18; g.fillRect(0, y, w, TL.lane); g.globalAlpha = 1; }
     g.fillStyle = S.sel && S.sel.from_call === s.call ? css('--magenta') : ink;
-    g.font = '600 13px "Barlow Condensed", sans-serif';
+    g.font = '600 13px system-ui, sans-serif';
     g.fillText(s.call, 8, y + 13);
-    g.fillStyle = muted; g.font = '400 10px "IBM Plex Mono", monospace';
+    g.fillStyle = muted; g.font = '400 10px system-ui, sans-serif';
     const sub = [s.grid || (s.country ? s.country.slice(0, 12) : ''), s.dist != null ? (s.approx ? '~' : '') + Math.round(s.dist) + 'km' : ''].filter(Boolean).join(' ');
     g.fillText(sub, 74, y + 12);
   });
@@ -383,7 +377,7 @@ function select(r, moveCursor, link) {
   const p = PHASES[r.ph];
   $('dTime').textContent = utcPt(r.t, true);
   $('dCall').textContent = r.ph === 'cq' ? `${r.from_call} · CQ` : r.from_call ? `${r.from_call} → ${r.to_call}` : r.band;
-  $('dPhase').textContent = p.label; $('dPhase').style.color = css(p.v);
+  $('dPhase').hidden = false; $('dPhase').textContent = p.label; $('dPhase').style.color = css(p.v);
   $('dRaw').textContent = r.msg;
   $('dMeaning').textContent = meaning(r);
   const s = S.stations.get(r.from_call);
@@ -391,26 +385,24 @@ function select(r, moveCursor, link) {
     s.dist != null ? `${s.approx ? '~' : ''}${Math.round(s.dist).toLocaleString()} km from ${S.qth}` : null].filter(Boolean).join(' · ') : '';
   $('dMeta').innerHTML = `${r.band} · ${((r.dial_hz + r.hz) / 1e3).toFixed(3)} kHz · SNR ${r.score.toFixed(0)} · dt ${r.dt.toFixed(1)} s${window.hfListen ? ` · <a href="#" id="dListen" data-band="${esc(r.band)}">listen to ${esc(r.band)}</a>` : ''}${where ? '<br>' + esc(where) : ''}`;
   draw();
-  if (window.ft8Fall) ft8Fall.draw();
+  if (window.ft8Scope) ft8Scope.draw();
 }
 
 // ------------------------------------------------------------------ one band everywhere
-// The band filter (map, timeline, lists), the band waterfall (bandfall.js) and Listen (hflisten.js) are kept on
-// the same band: changing any of them changes the others. "all" in the filter leaves the other two where they
-// are (they can only be on one band). Selecting a message moves the waterfall and Listen to its band (and the
-// filter too, unless it shows all bands).
+// One band for the map, the timeline, the lists, the spectrum (weakscope.js) and Listen (hflisten.js), or '' for all of them, and
+// then Listen keeps its own. Selecting a message moves Listen to its band, and the rest too unless all bands are shown.
 function setBand(b, from) {
   if (b !== S.band) {
     S.band = b; $('band').value = b;
     if (S.sel && b && S.sel.band !== b) { S.sel = null; S.selLink = false; }
     derive(); draw();
+    if (from !== 'scope' && window.ft8Scope) ft8Scope.setBand(b);
   }
   if (b) syncBand(b, from);
 }
 function syncBand(b, from) {
   if (S.band && S.band !== b) return setBand(b, from);
   if (from !== 'listen' && window.hfListen && hfListen.setBand) hfListen.setBand(b);
-  if (from !== 'fall' && window.ft8Fall) ft8Fall.setBand(b);
 }
 window.pageSetBand = setBand;
 
@@ -537,6 +529,7 @@ async function main() {
     }
   });
   new ResizeObserver(() => draw()).observe($('tlwrap'));
+  $('theme').append(specTheme.button());
   matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => draw());
   await load();
   setInterval(poll, 5000);
@@ -549,7 +542,7 @@ function drawMonitor(info) {
   if (info && window.hfListen) hfListen.setBands(info.bands);
   const b = $('monBtn'); if (!b || !info) return;
   b.textContent = `Start ${PROTO.toUpperCase()} monitor`;
-  b.parentElement.style.display = info.running ? 'none' : '';      // they run all the time; this is for one that was stopped
+  b.parentElement.hidden = info.running;      // they run all the time; this is for one that was stopped
 }
 if ($('monBtn')) {
   $('monBtn').addEventListener('click', async () => {
@@ -561,29 +554,16 @@ if ($('monBtn')) {
   setInterval(async () => { try { drawMonitor(await api(API)); } catch (e) { /* restarting */ } }, 10000);
 }
 
-// the spectrum tile (minispec.js): every band decoded, low to high, each band's 3 kHz segment shaded (the band
-// picked in the filter stronger); the tile's zoom button looks at the picked band's segment alone
-// the band listened to (hflisten.js): its 3 kHz USB passband
-const listenMark = () => (window.hfListen && hfListen.freq ? [{f: hfListen.freq + 1500, play: true, width: 3000, label: 'listening'}] : []);
-window.miniSpecRange = () => {
-  const bands = ((S.info && S.info.bands) || []).slice().sort((a, b) => a.dial_hz - b.dial_hz);
-  if (!bands.length) return null;
-  const segs = bands.map((b) => ({lo: b.dial_hz, hi: b.dial_hz + 3000, label: b.band, on: b.band === S.band}));
-  const lo = segs[0].lo, hi = segs[segs.length - 1].hi, pad = (hi - lo) * 0.02;
-  const pick = bands.find((b) => b.band === S.band);
-  return {lo: Math.max(0, lo - pad), hi: hi + pad, label: `${PROTO.toUpperCase()} · ${bands.length} bands · ${(lo / 1e6).toFixed(2)}–${(hi / 1e6).toFixed(2)} MHz`, segs,
-          marks: listenMark(),
-          zoom: pick ? {lo: pick.dial_hz - 200, hi: pick.dial_hz + 3400, label: `${PROTO.toUpperCase()} ${pick.band} · ${(pick.dial_hz / 1e3).toFixed(1)} kHz`, marks: [{f: pick.dial_hz, label: 'dial'}].concat(listenMark())} : null};
-};
-
-// ------------------------------------------------------------------ band waterfall (bandfall.js)
-// One band's 3 kHz, from sdrapp's rows (sdrapp/bandfall.py: every 2048 samples, ~0.17 s at 12 kHz, 5.9 Hz bins,
-// about one FT8 tone apart), the last 75 s. A transmission's stripe is its tones' width and length (FT8: 8 tones 6.25 Hz apart for 12.64 s;
+// ------------------------------------------------------------------ the spectrum (weakscope.js)
+// Each band's 3 kHz from sdrapp's rows (sdrapp/bandfall.py: every 2048 samples, ~0.17 s at 12 kHz, 5.9 Hz bins, about one FT8 tone
+// apart), the last 75 s. A transmission's stripe is its tones' width and length (FT8: 8 tones 6.25 Hz apart for 12.64 s;
 // FT4: 4 tones 20.8 Hz apart for 5.04 s) from 0.5 s into the slot plus its dt; ft8_lib's hz is the lowest tone.
-window.ft8Fall = window.bandFall && bandFall({
-  api: `/api/${PROTO}/waterfall`, what: PROTO.toUpperCase(), hzLo: 0, hzHi: 3000, keep: 75, slot: () => SLOT, tick: [250, 500], listSlots: 3, countWord: 'messages',
-  bands: () => (S.info && S.info.bands) || [],
-  defaultBand: () => S.band,
+const BW = PROTO === 'ft4' ? 83 : 50, DUR = PROTO === 'ft4' ? 5.04 : 12.64, NAME_SEC = 75;
+const since = function* (t) { for (let i = S.all.length - 1; i >= 0 && S.all[i].t > t; i--) yield S.all[i]; };      // newest first
+window.ft8Scope = weakScope({
+  api: `/api/${PROTO}/waterfall`, keep: 75, slot: () => SLOT, listSlots: 3, countWord: 'messages',
+  bands: () => ((S.info && S.info.bands) || []).map((b) => ({band: b.band, dial_hz: b.dial_hz, lo: b.dial_hz, hi: b.dial_hz + 3000})),
+  band: () => S.band,
   counts: () => {
     const by = new Map();
     for (const r of S.all) {
@@ -593,24 +573,26 @@ window.ft8Fall = window.bandFall && bandFall({
     }
     return by;
   },
-  decodes: (band, since) => {
-    const bw = PROTO === 'ft4' ? 83 : 50, dur = PROTO === 'ft4' ? 5.04 : 12.64, out = [];
-    for (let i = S.all.length - 1; i >= 0 && S.all[i].t > since; i--) {
-      const r = S.all[i];
-      if (r.band !== band) continue;
-      const t0 = r.t + 0.5 + (r.dt || 0);
-      out.push({id: r.id, r, t: r.t, hz: r.hz, lo: r.hz, hi: r.hz + bw, t0, t1: t0 + dur, text: r.msg, color: css(PHASES[phase(r)].v) || '#fff',
-                score: r.score, time: new Date(r.t * 1000).toISOString().slice(14, 19)});
+  names: () => {                                           // who sent something in the last slots, where they last did
+    const by = new Map(), now = Date.now() / 1000;
+    for (const r of since(now - NAME_SEC - SLOT)) {
+      const key = `${r.from_call}|${r.band}`; if (!r.from_call || r.from_call.startsWith('<') || by.has(key)) continue;
+      by.set(key, {key, r, band: r.band, f: r.dial_hz + r.hz + BW / 2, text: r.from_call, db: r.score, age: Math.max(0, now - r.t - 2 * SLOT) / NAME_SEC, sel: !!S.sel && S.sel.from_call === r.from_call && S.sel.band === r.band});
+    }
+    return [...by.values()];
+  },
+  pickName: (n) => select(n.r, false),
+  decodes: (band, t) => {
+    const out = [];
+    for (const r of since(t)) {
+      if (r.band !== band) continue; const t0 = r.t + 0.5 + (r.dt || 0), f = r.dial_hz + r.hz;
+      out.push({id: r.id, r, band, t: r.t, f, hz: r.hz, lo: f, hi: f + BW, t0, t1: t0 + DUR, text: r.msg, color: css(PHASES[phase(r)].v) || '#fff', score: r.score, time: new Date(r.t * 1000).toISOString().slice(14, 19)});
     }
     return out;
   },
-  role: (d) => {
-    const r = d.r;
-    if (!S.sel || !r.from_call) return '';
-    if (r.from_call === S.sel.from_call) return 'a';
-    if (S.selLink && r.from_call === S.sel.to_call) return 'b';
-    return '';
-  },
+  role: ({r}) => (!S.sel || !r.from_call ? '' : r.from_call === S.sel.from_call ? 'a' : S.selLink && r.from_call === S.sel.to_call ? 'b' : ''),
   pick: (d) => select(d.r, false),
-  onBand: (b) => setBand(b, 'fall'),
+  passband: () => (window.hfListen && hfListen.freq ? [hfListen.freq, hfListen.freq + 3000] : null),
+  onPlace: (b) => { if (window.hfListen) hfListen.play(b); },
+  onBand: (b) => setBand(b, 'scope'),
 });

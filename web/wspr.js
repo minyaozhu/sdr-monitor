@@ -22,28 +22,26 @@ const S = {spots: [], info: null, home: null, sel: null};       // sel: 'call|ba
 const map = worldMap('#map', {pickLines: true, onPick: (id) => selectId(S.sel === id ? null : id)});
 
 // ------------------------------------------------------------------ one band everywhere
-// As on the FT8 page: the band filter (map, table), the band waterfall and Listen move together; "all" leaves the
-// other two where they are. Selecting a station moves the waterfall and Listen to its band (and the filter, unless
-// it shows all bands), and the waterfall highlights its transmissions.
+// As on the FT8 page: the map, the table, the spectrum and Listen share it, or show all bands ('') while Listen keeps its own.
 function setBand(b, from) {
-  if (from === 'filter' || b !== $('band').value) {      // the menu has already taken its new value
+  if (b !== $('band').value) {
     $('band').value = b;
     if (S.sel && b && !S.sel.endsWith('|' + b)) S.sel = null;
     draw();
+    if (from !== 'scope' && window.wsprScope) wsprScope.setBand(b);
   }
   if (b) syncBand(b, from);
 }
 function syncBand(b, from) {
   if ($('band').value && $('band').value !== b) return setBand(b, from);
   if (from !== 'listen' && window.hfListen && hfListen.setBand) hfListen.setBand(b);
-  if (from !== 'fall' && window.wsprFall) wsprFall.setBand(b);
 }
 window.pageSetBand = setBand;
 function selectId(id) {
   S.sel = id;
   if (id) syncBand(id.split('|')[1]);
   draw();
-  if (window.wsprFall) wsprFall.draw();
+  if (window.wsprScope) wsprScope.draw();
 }
 $('legend').innerHTML = BANDS.map((b) => `<span><i style="background:${bandColor(b)}"></i>${b}</span>`).join('') + '<span>· line width = signal strength</span>';
 
@@ -81,16 +79,16 @@ $('spots').addEventListener('click', (e) => {
 });
 $('hours').addEventListener('change', draw);
 if (window.statsReset) statsReset.onChange(draw);
-$('band').addEventListener('change', () => setBand($('band').value, 'filter'));
+$('theme').append(specTheme.button());
 
 function drawMonitor() {
   const i = S.info; if (!i) return;
-  $('monBtn').parentElement.style.display = i.running ? 'none' : '';      // they run all the time; this is for one that was stopped
+  $('monBtn').parentElement.hidden = i.running;      // they run all the time; this is for one that was stopped
   const notice = !i.decoder ? 'wsprd is not built (see README, WSPR).'
     : !i.running ? 'The WSPR monitor is stopped.'
     : i.bands.every((b) => b.parked) ? 'Paused: the RX888 isn’t receiving. It resumes by itself.'
     : !S.spots.length ? 'Listening. Spots appear 2 minutes at a time (each beacon transmits for 110 s from an even minute).' : '';
-  $('notice').textContent = notice; $('notice').style.display = notice ? '' : 'none';
+  $('notice').textContent = notice; $('notice').hidden = !notice;
 }
 $('monBtn').addEventListener('click', async () => {
   $('monBtn').disabled = true;
@@ -111,33 +109,20 @@ async function refresh() {
     $('band').innerHTML = '<option value="">all</option>' + bands.map((b) => `<option>${b}</option>`).join('');
     $('band').value = bands.includes(prev) ? prev : '';
     drawMonitor(); draw();
-    if (window.wsprFall) { wsprFall.drawBands(); wsprFall.draw(); }
-  } catch (e) { $('notice').textContent = 'sdrapp not reachable: ' + e.message; $('notice').style.display = ''; }
+    if (window.wsprScope) { wsprScope.drawBands(); wsprScope.draw(); }
+  } catch (e) { $('notice').textContent = 'sdrapp not reachable: ' + e.message; $('notice').hidden = false; }
 }
 refresh(); setInterval(refresh, 20000);
 
-// the spectrum tile (minispec.js): every band decoded, each band's WSPR segment (dial + 1400-1600 Hz) shaded (the
-// band picked stronger); zoom: the picked band's segment
-window.miniSpecRange = () => {
-  const bands = ((S.info && S.info.bands) || []).slice().sort((a, b) => a.dial_hz - b.dial_hz);
-  if (!bands.length) return null;
-  const segs = bands.map((b) => ({lo: b.dial_hz + 1400, hi: b.dial_hz + 1600, label: b.band, on: b.band === $('band').value}));
-  const lo = segs[0].lo, hi = segs[segs.length - 1].hi, pad = (hi - lo) * 0.02;
-  const pick = bands.find((b) => b.band === $('band').value);
-  return {lo: Math.max(0, lo - pad), hi: hi + pad, label: `WSPR · ${bands.length} bands · ${(lo / 1e6).toFixed(2)}–${(hi / 1e6).toFixed(2)} MHz`, segs,
-          zoom: pick ? {lo: pick.dial_hz + 1000, hi: pick.dial_hz + 2000, label: `WSPR ${pick.band} · ${((pick.dial_hz + 1500) / 1e3).toFixed(1)} kHz`,
-                        marks: [{f: pick.dial_hz + 1400, label: ''}, {f: pick.dial_hz + 1600, label: ''}]} : null};
-};
-
-// ------------------------------------------------------------------ band waterfall (bandfall.js)
+// ------------------------------------------------------------------ the spectrum (weakscope.js)
 // WSPR sits in 1400-1600 Hz of the dial's USB audio; a beacon is 4 tones 1.46 Hz apart (6 Hz wide) for 110.6 s
 // from 1 s into an even minute. So sdrapp's rows (sdrapp/bandfall.py) are 8192 samples (1.46 Hz bins, a row every
 // 0.68 s) of 1380-1620 Hz, and the page shows the last 10 minutes (5 slots). wsprd's frequency is the signal's centre; drift (Hz/min) is ignored.
-window.wsprFall = window.bandFall && bandFall({
-  api: '/api/wspr/waterfall', what: 'WSPR', hzLo: 1380, hzHi: 1620, keep: 600, slot: () => (S.info && S.info.slot_sec) || 120,
-  tick: [10, 50], listSlots: 5, countWord: 'spots',
-  bands: () => (S.info && S.info.bands) || [],
-  defaultBand: () => $('band').value,
+const KEEP = 600, dialOf = (b) => (((S.info && S.info.bands) || []).find((x) => x.band === b) || {}).dial_hz;
+window.wsprScope = weakScope({
+  api: '/api/wspr/waterfall', keep: KEEP, smooth: 15, slot: () => (S.info && S.info.slot_sec) || 120, listSlots: 5, countWord: 'spots',
+  bands: () => ((S.info && S.info.bands) || []).map((b) => ({band: b.band, dial_hz: b.dial_hz, lo: b.dial_hz + 1380, hi: b.dial_hz + 1620})),
+  band: () => $('band').value,
   counts: () => {
     const cut = Date.now() / 1000 - +$('hours').value * 3600, by = new Map();
     for (const s of S.spots) {
@@ -147,16 +132,23 @@ window.wsprFall = window.bandFall && bandFall({
     }
     return by;
   },
-  decodes: (band, since) => {
-    const dial = ((S.info && S.info.bands) || []).find((b) => b.band === band);
-    if (!dial) return [];
-    return S.spots.filter((s) => s.band === band && s.t > since).map((s) => {
-      const hz = s.freq_hz - dial.dial_hz, t0 = s.t + 1 + (s.dt || 0);
-      return {id: s.id, s, t: s.t, hz, lo: hz - 3, hi: hz + 3, t0, t1: t0 + 110.6, text: s.msg || `${s.call} ${s.grid || ''} ${s.dbm ?? ''}`,
-              color: bandColor(s.band), score: s.snr, time: utc(s.t)};
-    });
+  names: () => {                                           // newest spot of each beacon in the last 10 minutes
+    const by = new Map(), now = Date.now() / 1000;
+    for (const s of S.spots) {
+      const key = s.call + '|' + s.band; if (s.t < now - KEEP - 120 || by.has(key)) continue;
+      by.set(key, {key, band: s.band, f: s.freq_hz, text: s.call, db: s.snr + 30, age: Math.max(0, now - s.t - 240) / KEEP, sel: S.sel === key});
+    }
+    return [...by.values()];
   },
+  pickName: (n) => selectId(S.sel === n.key ? null : n.key),
+  decodes: (band, since) => S.spots.filter((s) => s.band === band && s.t > since && dialOf(band)).map((s) => {
+    const t0 = s.t + 1 + (s.dt || 0);
+    return {id: s.id, s, band, t: s.t, f: s.freq_hz, hz: s.freq_hz - dialOf(band), lo: s.freq_hz - 3, hi: s.freq_hz + 3, t0, t1: t0 + 110.6, text: s.msg || `${s.call} ${s.grid || ''} ${s.dbm ?? ''}`,
+            color: bandColor(s.band), score: s.snr, time: utc(s.t)};
+  }),
   role: (d) => (S.sel === d.s.call + '|' + d.s.band ? 'a' : ''),
   pick: (d) => selectId(d.s.call + '|' + d.s.band),
-  onBand: (b) => setBand(b, 'fall'),
+  passband: () => (window.hfListen && hfListen.freq ? [hfListen.freq + 1380, hfListen.freq + 1620] : null),
+  onPlace: (b) => { if (window.hfListen) hfListen.play(b); },
+  onBand: (b) => setBand(b, 'scope'),
 });

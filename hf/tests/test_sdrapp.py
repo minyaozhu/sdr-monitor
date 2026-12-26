@@ -3625,3 +3625,24 @@ def test_voice_session_follows_the_focus_without_spectrum(tmp_path, monkeypatch)
     s.set_window = set_window
     s.run()
     assert moved == [1] and s.focus == "air"
+
+
+def test_sstv_api_lists_failed_captures_and_recording_lengths(tmp_path, monkeypatch):
+    from fastapi.testclient import TestClient
+    from sdrapp import server
+    (tmp_path / "failed").mkdir()
+    sstvmon._write_wav(tmp_path / "failed" / "20261208-163234_40m.wav", np.zeros(3 * sstvmon.RATE, np.int16))
+    sstvmon._write_wav(tmp_path / "failed" / "20261224-115918_20m-alt.wav", np.zeros(sstvmon.RATE, np.int16))
+    (tmp_path / "failed" / "notes.wav").write_bytes(b"x")             # not a capture's name
+    sstvmon._write_wav(tmp_path / "a.wav", np.zeros(2 * sstvmon.RATE, np.int16))
+    row = {"id": 1, "t": 5.0, "band": "20m", "freq_hz": 14230000.0, "mode": "Scottie S2", "complete": 1, "width": 320, "height": 256}
+    rows = [{**row, "wav": str(tmp_path / "a.wav")}, {**row, "id": 2, "wav": str(tmp_path / "gone.wav")}]
+    monkeypatch.setattr(server.S, "sstv", type("M", (), {"dir": tmp_path})(), raising=False)
+    monkeypatch.setattr(server.S, "store", type("Store", (), {"query": lambda self, *a: rows})(), raising=False)
+    c = TestClient(server.app, client=("127.0.0.1", 50000))
+    got = c.get("/api/sstv/failed").json()
+    assert [(f["band"], f["seconds"]) for f in got] == [("20m-alt", 1.0), ("40m", 3.0)]
+    assert c.get("/api/sstv/failed/" + got[0]["name"]).status_code == 200
+    assert c.get("/api/sstv/failed/..%2Fa.wav").status_code == 404
+    pics = c.get("/api/sstv/pictures").json()
+    assert [p["seconds"] for p in pics] == [2.0, None] and "wav" not in pics[0]

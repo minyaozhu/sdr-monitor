@@ -46,7 +46,7 @@ from .monitor import Monitor
 from .radio import Radio
 from .rtp import RtpHub
 from .spectrum import Spectrum
-from .sstvmon import SstvMonitor
+from .sstvmon import SstvMonitor, failed_captures, wav_seconds
 from . import tv as tvmod
 from .ssbvoice import SsbTranscriber
 from .p25live import P25Live, soften_wav
@@ -594,8 +594,23 @@ async def sstv_set(body: SstvSet):
 
 @app.get("/api/sstv/pictures")
 async def sstv_pictures(limit: int = 200):
-    return S.store.query("SELECT id, t, band, freq_hz, mode, complete, width, height FROM sstv "
+    rows = S.store.query("SELECT id, t, band, freq_hz, mode, complete, width, height, wav FROM sstv "
                          "ORDER BY t DESC, id LIMIT ?", (min(limit, 2000),))
+    return [{**{k: v for k, v in r.items() if k != "wav"}, "seconds": wav_seconds(r["wav"])} for r in map(dict, rows)]
+
+
+@app.get("/api/sstv/failed")
+async def sstv_failed():
+    """Captures that gave no picture (the last 10), for the page's timeline."""
+    return failed_captures(S.sstv.dir / "failed")
+
+
+@app.get("/api/sstv/failed/{name}")
+async def sstv_failed_wav(name: str):
+    path = S.sstv.dir / "failed" / Path(name).name
+    if path.suffix != ".wav" or not path.exists():
+        raise HTTPException(404, "no such capture")
+    return FileResponse(path, media_type="audio/wav", filename=path.name)
 
 
 def _sstv_row(pid):

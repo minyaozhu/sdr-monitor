@@ -96,7 +96,7 @@ places are the Bay's. 8.33 kHz channels are shown by frequency (118.0083), not b
 | **SSB voice** | The amateur voice bands side by side in one live spectrum and waterfall, with a list of who is talking, listening, and a transcript translated into English. See [SSB voice](#ssb-voice). |
 | **Recovery** | A supervisor restarts radiod when it stops answering (USB unplug, crash) and re-creates every channel with the same SSRC; open pages reconnect and re-create their channel. |
 
-Every tab other than Listen has a **spectrum tile** in its top right corner (`web/minispec.js`), always on that tab's own range (Explore, Broadcast, SSB, Airband, Public safety and UHF voice have a full-size one instead): the voice windows a tab uses, the decoded bands for FT8 / FT4 / WSPR / CW / SSTV, SSB's section (Amateur 160–10 m) when nothing plays. HF ranges are live from the RX888; a range the B210 isn't on keeps its last picture, dimmed, and says where the B210 is; a click brings it.
+Every tab other than Listen has a **spectrum tile** in its top right corner (`web/minispec.js`), always on that tab's own range (Explore, Broadcast, SSB, SSTV, HF Weak Signal, Airband, Public safety and UHF voice have a full-size one instead): the voice windows a tab uses, SSB's section (Amateur 160–10 m) when nothing plays. HF ranges are live from the RX888; a range the B210 isn't on keeps its last picture, dimmed, and says where the B210 is; a click brings it.
 
 ## The B210 and radiod
 
@@ -135,35 +135,29 @@ corrected for radiod's ~0.3 s filter delay; measured decode `dt` is centred on 0
 clock must be right (macOS keeps it NTP-synced). `score` is ft8_lib's rough SNR estimate, not WSJT-X's.
 Decodes are in the `ft8` table of `data/hf/sdrapp.sqlite`; the audio isn't kept.
 
-**Listen** (FT8, FT4 and WSPR pages, `web/hflisten.js`): pick a band and press Listen to hear its dial
+**Listen** (FT8, FT4 and WSPR pages, `web/hflisten.js`): pick a band (or click an empty place on the spectrum) and press Listen to hear its dial
 frequency in USB, the same 3 kHz the decoder gets (FT8's warbling tones every 15 s, WSPR's faint steady tones
 near 1500 Hz); the selected message's *listen to 40m* link does the same for its band. Changing the band while
 listening retunes. It plays alongside the monitors (a separate `listen` channel) and leaves the
 RX888 to whichever page holds it. The
-spectrum tile marks the passband being heard. CW has its own Listen (click a signal).
+spectrum marks the passband being heard. CW has its own Listen (click a signal).
 
-**Band waterfall** (FT8 / FT4 page; `web/bandfall.js`, shared with the WSPR page): one band's 3 kHz as the decoder hears it, like WSJT-X's
-waterfall, for the last 75 s (374 px tall). The monitors hear every band all the time, so
-sdrapp makes the rows itself (`sdrapp/bandfall.py`, once a second from each band's monitor audio: 2048 samples, 5.9 Hz
-bins, a row every 0.17 s, kept 90 s; WSPR: 8192 samples, 1380–1620 Hz, kept 10 min) and the page fetches them
-(`GET /api/ft8|ft4|wspr/waterfall?band=&since=`, rows as bytes, half a dB a step): picking a band shows its recent
-past at once, with no Start and no channel of its own. The rows are stamped on the decoder's air-time clock, so
-stripes sit on their traces; while the RX888 is off the rows stop and the gap shows. Listen sits in the
-waterfall's controls and plays the waterfall's band (its own band picker is hidden there; the band buttons pick it). Each decode is written on its trace, at its
-audio offset, at the top of its slot, coloured by where the QSO is; slot boundaries are dashed. Beside it, the
-band's decodes of the last three slots by frequency (WSJT-X's Band Activity); clicking one, or a label, selects
-the message. Each decode is also outlined as a stripe over its trace
-(its tones' width, 50 Hz for FT8 and 83 Hz for FT4, and length, from 0.5 s into the slot plus its `dt`); hover
-one to read it, click it to select it.
+**The spectrum** (`web/weakscope.js`, on the FT8 / FT4, WSPR and CW pages; styles in `web/weak.css`): the page is the map, then the
+bands side by side in one spectrum and waterfall like the Broadcast tab's, then the rest (on FT8 / FT4: Play and the timeline). The
+stations' calls stand over their signals, dimmer with age. A click on a name selects the station; on a band's header (or its
+button, with its message count) opens that band alone, and again goes back to all of them; on an empty place listens there. Drag
+pans; after a click the wheel zooms. For FT8, FT4 and WSPR the rows are the decoder's own audio:
+sdrapp makes them itself (`sdrapp/bandfall.py`, once a second from each band's monitor audio: 2048 samples, 5.9 Hz
+bins, a row every 0.17 s, kept 90 s; WSPR: 8192 samples, 1380–1620 Hz, kept 10 min) and the page fetches them for the bands it shows
+(`GET /api/ft8|ft4|wspr/waterfall?band=&since=`, rows as bytes, half a dB a step), with their recent past, and draws them 2.6 s late so
+that they move evenly. The rows are stamped on the decoder's air-time clock, so stripes sit on their traces; while the RX888 is off
+the rows stop and the gap shows. Each decode is outlined as a stripe over its trace (its tones' width, 50 Hz for FT8 and 83 Hz for
+FT4, and length, from 0.5 s into the slot plus its `dt`), coloured by where the QSO is; slot boundaries are dashed. With one band open
+each is written out too. Beside it, the decodes of the last three slots; hover a stripe to read it, click it or a line to select it.
 
-The waterfall's band is a row of one-hot buttons, one per band decoded, each with its colour and its message
-count in the window (they replaced the side panel's Bands list; the side panel keeps the 5 farthest stations).
-
-**Everything on one band, one station.** On the FT8 / FT4 page the band filter (map, timeline and lists), the
-waterfall's band and Listen's band move together: changing any one changes the other two, and the map then
-shows that band's stations only. The filter's *all* leaves the other two where they are. Selecting a station,
-on the map, the timeline, the farthest list or the waterfall, moves the waterfall and Listen to its band and
-highlights it everywhere: its dot on the map, its lane, and on the waterfall every one of its transmissions as a
+**Everything on one band, one station.** The map, the timeline, the lists and the spectrum show one band, or all of them; Listen
+follows the band picked. Selecting a station, on the map, the timeline, the farthest list or the spectrum, highlights it
+everywhere: its dot on the map, its lane, its name boxed, and on the waterfall every one of its transmissions as a
 white stripe, with a faint column at its frequency and its lines in the decode list. Clicking a link on the map (who
 is calling whom) selects that message and highlights both its stations on the waterfall: the sender white, the
 station it's sent to amber.
@@ -216,8 +210,15 @@ package gives up below 12–15 dB. Noise alone and the saved 80 m voice-net capt
 `data/hf/sstv/failed/` to see why. Each channel's first 30 s are ignored because its AGC settling looks
 like sync, and that restarts whenever the channel is re-created.
 
+**The page** (`sstv.html`): the channels side by side (`web/weakscope.js`; a click listens to one), and beside them the picture
+arriving, line by line with the time left, or else the last good one. Below, the gallery: pictures on one channel that start within
+6 minutes of each other are one set, and *Best* hides those less than half received or mostly noise (pixels two lines apart
+correlate below 0.11; `web/sstvpic.js`, worked out in the browser). *Clean up* is a median filter, stronger on color and on noisier
+pictures, for display and Save only: the files stay as decoded. The timeline has a row per channel and plays the kept audio,
+failed captures included.
+
 API: `GET/POST /api/sstv` (status / `{on}`), `GET /api/sstv/pictures`, `GET /api/sstv/pictures/{id}.png|.wav`,
-`DELETE /api/sstv/pictures/{id}`.
+`DELETE /api/sstv/pictures/{id}`, `GET /api/sstv/failed` (the captures without a picture), `GET /api/sstv/failed/{name}`.
 
 ## The web app
 
@@ -453,13 +454,10 @@ with the distance from this station's locator. `/api/wspr` (status, `{on}`), `/a
 `/api/propagation?minutes=30`: per band, WSPR spots and FT8/FT4 decodes, stations and the farthest one heard,
 i.e. which bands are open. Page `wspr.html`: the FT8 page's world map (`web/worldmap.js`: d3, Natural Earth, no
 tiles) with great-circle lines from home to each beacon (coloured by band, width by SNR) and the latest
-spots (`/api/propagation` is no longer shown on it). The page has the same **band waterfall** as the FT8 page (`web/bandfall.js`), set for WSPR: 1380–1620 Hz
+spots (`/api/propagation` is no longer shown on it). The page has the same **spectrum** as the FT8 page, set for WSPR: 1380–1620 Hz
 of the dial's USB audio, 8192-sample rows (1.46 Hz bins, one WSPR tone apart, a row every 0.68 s), the last 10
-minutes; each spot a stripe 6 Hz wide centred on wsprd's frequency, 110.6 s long from 1 s into its even minute,
-labelled with its message; the last five slots' spots listed beside it. Band and station are kept in step as on
-the FT8 page: the band filter, the waterfall's one-hot band buttons (with each band's spot count in the *Last*
-window) and Listen move together, and selecting a beacon (its dot, its line from home, which is now clickable, its
-row in the spots table, or its stripe) moves the waterfall and Listen to its band and highlights it on all of
+minutes; each spot a stripe 6 Hz wide centred on wsprd's frequency, 110.6 s long from 1 s into its even minute;
+the last five slots' spots listed beside it. Selecting a beacon (its name, dot, line from home, row or stripe) highlights it on all of
 them. Runs all the time on the RX888. Tested end to end with a
 beacon synthesised from `wsprsim`'s symbols, decoded at about -15 dB SNR.
 

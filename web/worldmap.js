@@ -15,7 +15,7 @@ const bandColor = (b) => BAND_COLORS[Math.max(0, BAND_ORDER.indexOf(b))];
   st.textContent = `
 .wmap{padding:8px;position:relative}
 .wmap svg{width:100%;height:auto;display:block;border-radius:4px;background:var(--water);touch-action:none;cursor:grab}
-.wmap .zoomhint{position:absolute;right:16px;bottom:14px;font:500 11px "IBM Plex Mono",monospace;color:var(--muted);background:var(--panel);padding:2px 6px;border-radius:3px;opacity:.85}
+.wmap .zoomhint{position:absolute;right:16px;bottom:14px;font:500 11px system-ui,sans-serif;color:var(--muted);background:var(--panel);padding:2px 6px;border-radius:3px;opacity:.85}
 .wmap .land{fill:var(--land);stroke:var(--land-edge);stroke-width:.5;vector-effect:non-scaling-stroke}
 .wmap .grat{fill:none;stroke:var(--grat);stroke-width:.5;vector-effect:non-scaling-stroke}
 .wmap .arc{fill:none;vector-effect:non-scaling-stroke;stroke-linecap:round}
@@ -24,8 +24,8 @@ const bandColor = (b) => BAND_COLORS[Math.max(0, BAND_ORDER.indexOf(b))];
 .wmap .stn.sel{stroke:var(--ink)!important;stroke-width:2.5}
 .wmap .ring{fill:none;stroke-width:1.4;vector-effect:non-scaling-stroke}
 .wmap .homestar{fill:var(--home);stroke:var(--panel);stroke-width:1;vector-effect:non-scaling-stroke}
-.wmap .maptag{font:600 11px "IBM Plex Mono",monospace;fill:var(--ink);paint-order:stroke;stroke:var(--panel);stroke-width:3px;stroke-linejoin:round;pointer-events:none}
-.wlegend{display:flex;flex-wrap:wrap;gap:6px 14px;font:600 13px "Barlow Condensed",sans-serif;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);padding:2px 8px 6px}
+.wmap .maptag{font:600 11px system-ui,sans-serif;fill:var(--ink);paint-order:stroke;stroke:var(--panel);stroke-width:3px;stroke-linejoin:round;pointer-events:none}
+.wlegend{display:flex;flex-wrap:wrap;gap:6px 14px;font:13px system-ui,sans-serif;color:var(--muted);padding:2px 8px 6px}
 .wlegend i{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:6px;vertical-align:-1px}
 .wlegend i.hollow{background:none!important;border:1.5px solid var(--muted);box-sizing:border-box}`;
   document.head.appendChild(st);
