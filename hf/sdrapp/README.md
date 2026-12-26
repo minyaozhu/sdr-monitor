@@ -96,7 +96,7 @@ places are the Bay's. 8.33 kHz channels are shown by frequency (118.0083), not b
 | **SSB voice** | The amateur voice bands side by side in one live spectrum and waterfall, with a list of who is talking, listening, and a transcript translated into English. See [SSB voice](#ssb-voice). |
 | **Recovery** | A supervisor restarts radiod when it stops answering (USB unplug, crash) and re-creates every channel with the same SSRC; open pages reconnect and re-create their channel. |
 
-Every tab other than Listen has a **spectrum tile** in its top right corner (`web/minispec.js`), always on that tab's own range (Explore, Broadcast, SSB, SSTV, HF Weak Signal, Airband, Public safety and UHF voice have a full-size one instead): the voice windows a tab uses, SSB's section (Amateur 160–10 m) when nothing plays. HF ranges are live from the RX888; a range the B210 isn't on keeps its last picture, dimmed, and says where the B210 is; a click brings it.
+Every tab other than Listen has a **spectrum tile** in its top right corner (`web/minispec.js`), always on that tab's own range (Explore, Broadcast, SSB, SSTV, HF Weak Signal, Airband, Public safety, Maritime and UHF voice have a full-size one instead): the voice windows a tab uses, SSB's section (Amateur 160–10 m) when nothing plays. HF ranges are live from the RX888; a range the B210 isn't on keeps its last picture, dimmed, and says where the B210 is; a click brings it.
 
 ## The B210 and radiod
 
@@ -276,7 +276,7 @@ page moves to it by itself (its live audio follows), unless an older session was
 
 ## Public safety
 
-**The page** is laid out as the Airband tab (`safety.js`, `safety.css`, shared with UHF voice): the band live on the left (`web/bandscope.js`),
+**The page** is laid out as the Airband tab (`safety.js`, `safety.css`, shared with UHF voice and Maritime): the band live on the left (`web/bandscope.js`),
 the incident map on the right, then the transcript beside the incidents, the situation summary, and a timeline by channel. *Play*
 runs the timeline through in a minute, with the map as it stood at each moment. Names on the spectrum are the channels on the air
 (green) or heard in the last five minutes; *D* is digital. A click on one listens to it; a click elsewhere goes to the nearest peak and
@@ -579,8 +579,10 @@ An on-demand marine window (`marine:vhf:159.9:marine:hold`, visited only while t
 the Maritime tab): marine voice on 25 kHz channels (ch 16, VTS 12/14, Coast Guard 22A, ...; not DSC ch 70)
 recorded and transcribed; NOAA weather radio (162.400-162.550) as listen-only channels; and AIS: a 96 kHz
 float IQ channel at 162.000 MHz (created as float: switching later mixes formats) piped into AIS-catcher (`tools/AIS-catcher`, `-r CF32 . -o 5`), with vessels and 2-hour tracks in
-`data/vhf/marine/<stamp>/vessels.json` (`sdrapp/ais.py`). Page `marine.html`: ships on the Bay map by type,
-vessel list, weather radio, marine transcript. API `/api/marine`, `/api/marine/transmissions`,
+`data/vhf/marine/<stamp>/vessels.json` (`sdrapp/ais.py`). Page `marine.html` is the Public safety
+page's script (`safety.js`) with `marine.js` for the channel names and ships: the band live from 156 to 162.6 MHz, NOAA
+weather stations included, beside the Bay map of ships by type; the transcript beside the list of ships (click one for its
+details); the timeline, which also moves the ships. *Follow activity* plays the strongest weather station until a ship talks. No summary. API `/api/marine`, `/api/marine/transmissions`,
 `/api/marine/vessels`, `/api/marine/clip/...`. Ships need line of sight to the Bay.
 
 `./setup.sh` builds AIS-catcher.

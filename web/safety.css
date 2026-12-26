@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
-/* Public safety (safety.html), UHF voice (uhfvoice.html) and P25 (p25.html): laid out as the Airband tab */
+/* Public safety (safety.html), UHF voice (uhfvoice.html), Maritime (marine.html) and P25 (p25.html): laid out as the Airband tab */
 :root{
   --bg:#F2F4EE; --bar:#FFFFFF; --accent:#A3316F; --good:#2E7B57; --panel:#FFFFFF; --ink:#1D2833; --muted:#5A6774; --line:#CBD3D8;
   --land:#E6EBD8; --land-edge:#B9C4A4; --water:#CFE2EC; --water-edge:#9CBCD0;

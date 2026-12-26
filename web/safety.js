@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Public safety and UHF voice, laid out as the Airband tab: the band live as one spectrum (bandscope.js), a map (incidents, or the
-// places UHF calls name), voice_session.py's transmissions as a transcript, and a timeline that plays back.
+// Public safety, UHF voice and Maritime, laid out as the Airband tab: the band live as one spectrum (bandscope.js), a map (incidents,
+// the places UHF calls name, or ships: marine.js), voice_session.py's transmissions as a transcript, and a timeline that plays back.
 'use strict';
 
 // Refill a <select> only when its options change, and never while it is open (focused): the pages redraw
@@ -31,10 +31,10 @@ const secs = (r) => (r.voice_sec ?? r.t1 - r.t0).toFixed(1);
 const dmrName = (r) => (r.mode === 'DMR' ? ` · DMR${r.tg != null ? ' TG ' + r.tg : ''}` : '');
 const chName = (f) => `${mhz(f)}${psLabel(f) ? ' ' + psLabel(f) : ''}`;
 
-// The same page serves public safety (safety.html) and UHF business radio (uhfvoice.html): <html data-service>.
+// The same page serves public safety (safety.html), UHF business radio (uhfvoice.html) and marine radio (marine.html): <html data-service>.
 const SVC = document.documentElement.dataset.service || 'safety';
-const ASK = SVC === 'uhf' ? '?radio=b210' : '';      // safety.html's own fetch says which radio
-const INCIDENTS = SVC === 'safety';             // incidents: police and CHP codes and highway places
+const ASK = SVC !== 'safety' ? '?radio=b210' : '';      // safety.html's own fetch says which radio
+const INCIDENTS = SVC === 'safety', MARINE = SVC === 'marine';      // incidents: police and CHP codes and highway places
 const S = {session: null, raw: [], recs: [], after: -1, status: {}, live: false, sel: null, open: null, follow: true, cursor: null};
 const clips = clipPlayer({
   url: (r) => `/api/${SVC}/clip/${S.session}/${r.clip}`,
@@ -70,7 +70,7 @@ function drawLog() {
 function more(r) {
   const act = INCIDENTS && psActivity(r.text, r.text_atc), codes = [...new Map([...psCodes(r.text), ...psCodes(r.text_atc)].map((c) => [c[1], c])).values()], inc = I.byI.get(r.i);
   return `<div class="more"><span>${esc(chName(r.freq_hz))} · ${secs(r)} s · +${r.peak_db} dB${r.tg != null ? ` · DMR talkgroup ${r.tg}, radio ${r.src}, slot ${r.slot}` : ''}</span>${act ? `<span>${esc(act)}</span>` : ''}
-    ${r.text_atc && r.text_atc !== r.text ? `<span>With police words hinted: “${marked(r.text_atc)}”</span>` : ''}${codes.length ? `<span>${codes.map(([, k, m]) => esc(`${k} = ${m}`)).join(', ')}</span>` : ''}
+    ${r.text_atc && r.text_atc !== r.text ? `<span>With ${MARINE ? 'marine' : 'police'} words hinted: “${marked(r.text_atc)}”</span>` : ''}${codes.length ? `<span>${codes.map(([, k, m]) => esc(`${k} = ${m}`)).join(', ')}</span>` : ''}
     ${inc ? `<button type="button" class="toInc" data-id="${esc(inc.id)}">${esc(inc.label)}${inc.place ? ' at ' + esc(inc.place.label) : ''}</button>` : ''}</div>`;
 }
 $('log').addEventListener('click', (e) => {
@@ -89,7 +89,7 @@ function select(r, pan) {
   if (!(S.follow && S.live)) S.cursor = r.t0 + 0.5;
   const inc = I.byI.get(r.i);
   if (inc && I.sel !== inc.id) selectIncident(inc.id, pan);
-  if (!INCIDENTS) drawPlaces(pan);
+  if (!INCIDENTS) drawMap(pan);
   for (const li of document.querySelectorAll('#log li, #incTl li')) li.classList.toggle('sel', +li.dataset.i === r.i);
   for (const g of tl.querySelectorAll('.ev')) g.classList.toggle('sel', +g.dataset.i === r.i);
   const L = $('log'), li = L.querySelector(`li[data-i="${r.i}"]`);          // the list only: the page stays where it is
@@ -107,7 +107,7 @@ if (window.statsReset) statsReset.onChange(() => {
   S.recs = afterReset(S.raw);
   if (S.sel && !S.recs.includes(S.sel)) S.sel = null;
   drawCounts(); drawLog(); drawChans(); drawTimeline();
-  if (INCIDENTS) drawIncidents(); else drawPlaces();
+  drawMap();
 });
 
 // ------------------------------------------------------------------ timeline (lanes = channels)
@@ -152,7 +152,7 @@ function moveCursor() {                     // what comes after it is dimmed, an
   $('tlNow').setAttribute('x1', x); $('tlNow').setAttribute('x2', x); $('tlLater').setAttribute('x', x); $('tlLater').setAttribute('width', Math.max(0, TL.W - RIGHT - x));
   if (document.activeElement !== $('scrub') || S.follow) $('scrub').value = S.follow ? 1000 : Math.round((at - TL.t0) / (TL.t1 - TL.t0) * 1000);
   $('clock').textContent = hms(S.cursor) + (S.follow && S.live ? ' · live' : '');
-  if (INCIDENTS) drawIncidents(); else drawPlaces();
+  drawMap();
 }
 const lastAt = (t) => { let hit = null; for (const r of S.recs) { if (r.t0 > t) break; if (visible(r)) hit = r; } return hit; };
 function goTo(t) { S.cursor = t; const r = lastAt(t); if (r && r !== S.sel) { select(r, false); S.cursor = t; } moveCursor(); }
@@ -190,13 +190,20 @@ function trackKeys() {
 }
 const keyedLongEnough = (f) => f in keyedSince && Date.now() - keyedSince[f] >= MIN_KEY_MS;
 
+// Maritime: the NOAA weather stations have channels too, always on the air. {freq: dB} of those heard, this far above the floor
+const WX_DB = 8, voiceCh = () => S.status.channels || {}, weather = () => (MARINE && S.status.weather) || {}, channels = () => ({...weather(), ...voiceCh()});
+const wxHeard = () => Object.fromEntries(Object.entries((MARINE && S.status.weather_db) || {}).filter(([f, db]) => weather()[f] && db >= WX_DB));
+function wxBest() {                         // the strongest; the one playing stays unless another is clearly stronger
+  const on = wxHeard(), best = Object.keys(on).sort((a, b) => on[b] - on[a])[0], cur = freqOf(audio.ssrc);
+  return best ? weather()[on[cur] != null && on[best] - on[cur] < 6 ? cur : best] : null;
+}
 // a frequency clicked where the voice session has no channel: one of this page's own
 const own = {freq: null, ssrc: null, job: 0};
-const freqOf = (ssrc) => ssrc != null && ssrc === own.ssrc ? String(own.freq) : Object.entries(S.status.channels || {}).find(([, s]) => s === ssrc)?.[0];
+const freqOf = (ssrc) => ssrc != null && ssrc === own.ssrc ? String(own.freq) : Object.entries(channels()).find(([, s]) => s === ssrc)?.[0];
 // How often a channel carries speech, from its recent transcripts on this page: the low band has strong
 // channels that key up all day with data, tones or carrier and no words (~80 % without speech),
 // and following the strongest keyed signal kept landing on them instead of dispatch.
-const SPEECH_MIN = 0.34;                    // share of recent transmissions with words, to be worth following
+const SPEECH_MIN = MARINE ? 0 : 0.34;       // (marine: calls are rare, each is worth hearing) share of recent transmissions with words, to be worth following
 const SAME_HZ = 5e3;                        // a key-up this close to a channel is that channel (grid neighbour)
 const NEAR_HZ = 12.5e3;                     // its speech record includes neighbours this close: a wide data
                                             // signal shows up on several grid points, all of them wordless
@@ -257,6 +264,7 @@ async function playCalls() {
       if (!calls.den || calls.rate !== buf.sampleRate) { calls.den = new Denoiser(buf.sampleRate); calls.rate = buf.sampleRate; }
       calls.den.floor = +$('nr').value; buf.copyToChannel(calls.den.run(buf.getChannelData(0)), 0);
     }
+    if (weather()[freqOf(audio.ssrc)]) connect(null);           // the weather waits
     calls.src = audio.ctx.createBufferSource();
     calls.src.buffer = buf; calls.src.connect(audio.gain); calls.src.onended = done; calls.src.start();
     drawChans();
@@ -269,7 +277,7 @@ function stopCalls() {
 }
 const keyedNear = (f, keyed) => Object.keys(keyed).some((k) => Math.abs(+k - +f) <= SAME_HZ);
 function wantedSsrc() {
-  const ch = S.status.channels || {};
+  const ch = channels();
   const mode = $('chan').value;
   if (mode === 'own') return own.ssrc;
   if (mode !== 'follow') return isDmr(mode) ? null : ch[mode];
@@ -288,8 +296,9 @@ function wantedSsrc() {
   if (curOk && keyedNear(cur, keyed)) { audio.lastKey = Date.now(); return audio.ssrc; }     // still talking
   if (curOk && Date.now() - audio.lastKey < HANG_MS) return audio.ssrc;                       // a pause in the exchange
   if (on.length) { audio.lastKey = Date.now(); return ch[on[0]]; }
+  if (MARINE) { const wx = wxBest(); if (wx || weather()[cur]) return wx; }                   // nobody talking: the weather
   if (curOk) return audio.ssrc;                                                               // nothing worth hearing: stay
-  const best = Object.keys(ch).filter((f) => speechShare(f) >= SPEECH_MIN)
+  const best = Object.keys(voiceCh()).filter((f) => speechShare(f) >= SPEECH_MIN)
     .sort((a, b) => speechShare(b) - speechShare(a))[0];                                      // starting: the most talkative
   return best ? ch[best] : null;
 }
@@ -367,15 +376,16 @@ setInterval(async () => {
 }, 300);
 
 function drawChans() {
-  const ch = S.status.channels || {}, keyed = S.status.keyed || {}, counts = {};
+  const ch = voiceCh(), keyed = S.status.keyed || {}, counts = {};
   for (const r of S.recs) { const f = Math.round(r.freq_hz); counts[f] = (counts[f] || 0) + 1; }
   const name = (f) => esc(chName(+f));
-  setOptions($('chan'), `<option value="follow">Follow activity</option>${own.freq ? `<option value="own">${name(own.freq)}</option>` : ''}` + Object.keys(ch).sort((a, b) => a - b).map((f) => `<option value="${f}">${name(f)}${counts[f] ? ` · ${counts[f]}` : ''}</option>`).join(''));
+  const wx = Object.keys(weather()).sort().map((f) => `<option value="${f}">${name(f)}</option>`).join('');
+  setOptions($('chan'), `<option value="follow">Follow activity</option>${own.freq ? `<option value="own">${name(own.freq)}</option>` : ''}` + Object.keys(ch).sort((a, b) => a - b).map((f) => `<option value="${f}">${name(f)}${counts[f] ? ` · ${counts[f]}` : ''}</option>`).join('') + wx);
   if (!$('chan').value) $('chan').value = 'follow';
   const cur = freqOf(audio.ssrc);
   $('now').textContent = !audio.on ? '' : calls.rec ? `${psShort(calls.rec.freq_hz)}${dmrName(calls.rec)} · ${hms(calls.rec.t0)}`
     : isDmr($('chan').value) ? 'DMR: calls play when they end' : cur ? `${psShort(+cur)}${keyed[cur] != null ? ' · on the air' : ''}` : $('chan').value === 'follow' ? 'Waiting for speech' : '';
-  $('now').title = audio.on && $('chan').value === 'follow' ? 'The first call on a channel, and unencrypted DMR, plays when it ends. Channels without words are skipped' : '';
+  $('now').title = audio.on && $('chan').value === 'follow' ? MARINE ? 'Plays NOAA weather until a ship talks' : 'The first call on a channel, and unencrypted DMR, plays when it ends. Channels without words are skipped' : '';
 }
 function dropOwn() { own.job++; if (own.ssrc) fetch(`/api/channels/${own.ssrc}`, {method: 'DELETE', keepalive: true}).catch(() => {}); own.ssrc = null; }
 addEventListener('pagehide', dropOwn);
@@ -383,7 +393,7 @@ let noteTimer = null;
 function note(text) { $('note').textContent = text; clearTimeout(noteTimer); noteTimer = setTimeout(() => { $('note').textContent = ''; }, 8000); }
 // A click on the spectrum: the voice session's channel there, else one of our own (it never moves the tuner)
 async function listenTo(f, near = SAME_HZ) {
-  f = Math.round(f); const had = Object.keys(S.status.channels || {}).filter((k) => Math.abs(+k - f) <= near).sort((a, b) => Math.abs(a - f) - Math.abs(b - f))[0]; dropOwn(); stopCalls();
+  f = Math.round(f); const had = Object.keys(channels()).filter((k) => Math.abs(+k - f) <= near).sort((a, b) => Math.abs(a - f) - Math.abs(b - f))[0]; dropOwn(); stopCalls();
   own.freq = had ? null : f; $('chan').blur(); drawChans(); $('chan').value = had || 'own';
   if (!had) {
     const job = own.job;
@@ -403,7 +413,7 @@ async function listenTo(f, near = SAME_HZ) {
 // call names, from OpenStreetMap, or a town), a track when it moves, the units on it, and a timeline. Open
 // incidents are bright and labelled; closed ones (cleared, cancelled, or quiet for 90 minutes) are faded.
 // opening view: this page's own (the Bay) when the receiver is there, else its locator (window.regionView, /api/region.js)
-const VIEW0 = (window.regionView ? regionView(37.42, -121.98, 9.5) : {lat: 37.42, lon: -121.98, zoom: 9.5});
+const HOME = MARINE ? [37.80, -122.36, 11] : [37.42, -121.98, 9.5], VIEW0 = window.regionView ? regionView(...HOME) : {lat: HOME[0], lon: HOME[1], zoom: HOME[2]};
 const map = L.map('map', {zoomSnap: 0.25, zoomDelta: 0.5, scrollWheelZoom: false}).setView([VIEW0.lat, VIEW0.lon], VIEW0.zoom);
 L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {maxZoom: 17,
   attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'}).addTo(map);
@@ -558,7 +568,11 @@ $('incClose').addEventListener('click', () => { I.sel = null; drawIncidents(); d
 $('incWin').addEventListener('change', () => { $('incWin').blur(); drawIncidents(); });
 }
 
-const sumPanel = summaryPanel({url: `/api/${SVC}/summary`, session: () => S.session,
+const ships = MARINE && shipMap();
+function drawMap(pan) { if (INCIDENTS) drawIncidents(); else if (MARINE) ships.draw(); else drawPlaces(pan); }
+const pollMap = () => (INCIDENTS ? pollIncidents() : MARINE ? ships.poll() : pollPlaces());
+
+const sumPanel = !$('sum') ? {show() {}} : summaryPanel({url: `/api/${SVC}/summary`, session: () => S.session,
   hint: INCIDENTS ? 'Writes up incidents, units and places from the transcripts.' : 'Writes up what happened and what each channel is used for, from the transcripts.'});
 
 // ------------------------------------------------------------------ data
@@ -599,24 +613,25 @@ async function poll(full) {
     }
     followTick(); drawChans(); drawTimeline();
   } catch (e) {
-    $('log').innerHTML = `<li class="none muted">No ${SVC === 'safety' ? 'public-safety' : 'UHF'} session yet: ${esc(e.message)}</li>`;
+    $('log').innerHTML = `<li class="none muted">No ${{safety: 'public-safety', uhf: 'UHF', marine: 'marine'}[SVC]} session yet: ${esc(e.message)}</li>`;
   }
 }
-$('session').addEventListener('change', () => { S.picked = $('session').selectedIndex > 0; I.sel = null; I.list = []; P.list = []; if (INCIDENTS) drawIncident(); loadSession($('session').value).then(() => (INCIDENTS ? pollIncidents() : pollPlaces())); });
-loadSession().catch(() => poll(true)).finally(() => { setInterval(poll, 2000); const f = INCIDENTS ? pollIncidents : pollPlaces; f(); setInterval(f, 8000); });
+$('session').addEventListener('change', () => { S.picked = $('session').selectedIndex > 0; I.sel = null; I.list = []; P.list = []; if (INCIDENTS) drawIncident(); if (MARINE) ships.clear(); loadSession($('session').value).then(pollMap); });
+loadSession().catch(() => poll(true)).finally(() => { setInterval(poll, 2000); pollMap(); setInterval(pollMap, MARINE ? 4000 : 8000); });
 
 // ------------------------------------------------------------------ the spectrum (bandscope.js)
 // The names are the voice session's channels: those on the air, and those heard in the last five minutes.
-const BAND = SVC === 'uhf' ? [450e6, 470e6] : RADIO === 'rx888' ? [38.5e6, 46.7e6] : [150.8e6, 162e6], STEP = SVC === 'uhf' ? 6250 : 2500, NAME_S = 300;
+const BAND = SVC === 'uhf' ? [450e6, 470e6] : MARINE ? [156e6, 162.6e6] : RADIO === 'rx888' ? [38.5e6, 46.7e6] : [150.8e6, 162e6], STEP = SVC === 'uhf' ? 6250 : MARINE ? 25e3 : 2500, NAME_S = 300;
 const onScreen = () => $('scope').clientWidth > 0 && !document.hidden;
 // FM broadcast stations folded into the low band by the RX888's sampling (voice_session.py's FM_LEAKS): not recorded, and named as such
 const leaks = () => S.status.leaks || [], leakAt = (f) => leaks().find((x) => Math.abs(x.hz - f) <= S.status.leak_hz);
-function pick(f) { const x = leakAt(f); if (x) note(`${(x.hz / 1e6).toFixed(1)} MHz is ${x.call}, ${x.fm_mhz} FM, leaking into the receiver. Hear it on the Broadcast tab.`); else listenTo(f); }
+const AIS = [161.9625e6, 162.0375e6];                      // ships' positions, as data
+function pick(f) { if (MARINE && f >= AIS[0] && f <= AIS[1]) { note('AIS is data: the ships it reports are on the map.'); return; } const x = leakAt(f); if (x) note(`${(x.hz / 1e6).toFixed(1)} MHz is ${x.call}, ${x.fm_mhz} FM, leaking into the receiver. Hear it on the Broadcast tab.`); else listenTo(f); }
 function chanNames() {
-  const now = Date.now() / 1000, keyed = S.live ? S.status.keyed || {} : {}, t0 = S.status.keyed_t0 || {}, last = new Map(), cur = audio.on ? freqOf(audio.ssrc) : null;
+  const now = Date.now() / 1000, keyed = S.live ? S.status.keyed || {} : {}, t0 = S.status.keyed_t0 || {}, last = new Map(), wx = S.live ? wxHeard() : {}, cur = audio.on ? freqOf(audio.ssrc) : null;
   for (const r of S.live ? S.raw : []) if (now - r.t1 < NAME_S) last.set(String(Math.round(r.freq_hz)), r);
-  return [...new Set([...Object.keys(keyed), ...last.keys(), ...(cur ? [cur] : [])])].filter((f) => f === cur || !leakAt(+f) && !(S.status.t - t0[f] > 60 && speechShare(f) < SPEECH_MIN))       // on for a minute without words: a data carrier
-    .map((f) => { const r = last.get(f), on = keyed[f] != null; return {f: +f, text: psShort(+f) + (r && r.kind === 'digital' ? ' D' : ''), on, play: f === cur, db: on ? keyed[f] : r ? r.peak_db : 10, age: on || !r ? 0 : Math.max(0, (now - r.t1) / NAME_S)}; });
+  return [...new Set([...Object.keys(keyed), ...last.keys(), ...Object.keys(wx), ...(cur ? [cur] : [])])].filter((f) => f === cur || !leakAt(+f) && !(S.status.t - t0[f] > 60 && speechShare(f) < SPEECH_MIN))       // on for a minute without words: a data carrier
+    .map((f) => { const r = last.get(f), on = keyed[f] != null || wx[f] != null; return {f: +f, text: psShort(+f) + (r && r.kind === 'digital' ? ' D' : ''), on, play: f === cur, db: on ? keyed[f] ?? wx[f] : r ? r.peak_db : 10, age: on || !r ? 0 : Math.max(0, (now - r.t1) / NAME_S)}; });
 }
 const RX = RADIO === 'rx888' ? 'RX888' : 'B210', here = () => (where.live || []).includes(SVC);
 let where = null, coming = 0;                              // where the receiver is (sdrapp/ownership.py); coming: until when it may be on its way
@@ -630,7 +645,7 @@ function awayText() {
   return `${RX} is ${tab ? `on ${tab}` : 'elsewhere'}. Click to tune here.`;
 }
 const scope = BandScope({radio: RADIO, lo: BAND[0], hi: BAND[1], step: STEP, snap: true, minSpan: 100e3, shown: onScreen, names: chanNames, away: awayText, onPick: pick,
-  marks: () => leaks().map((x) => ({lo: x.hz - S.status.leak_hz, hi: x.hz + S.status.leak_hz, text: `${x.call} FM`})),
+  marks: () => (MARINE ? [{lo: AIS[0], hi: AIS[1], text: 'AIS'}] : leaks().map((x) => ({lo: x.hz - S.status.leak_hz, hi: x.hz + S.status.leak_hz, text: `${x.call} FM`}))),
   passband: () => { const f = audio.on && freqOf(audio.ssrc); return f ? [+f - 6250, +f + 6250] : null; },
   onBring: async () => { if (Date.now() < coming || (where && where.busy)) return; coming = Date.now() + 15000; const no = await receiverFocus.claim(); if (no) { coming = 0; note(no); } look(); }});
 $('zin').addEventListener('click', () => scope.zoom(0.5)); $('zout').addEventListener('click', () => scope.zoom(2)); $('zall').addEventListener('click', scope.all);
@@ -641,7 +656,7 @@ $('theme').append(specTheme.button());
 window.rxControl = (a) => {
   const cur = +(freqOf(audio.ssrc) || 0), go = (f) => { f = Math.min(BAND[1], Math.max(BAND[0], Math.round(f / STEP) * STEP)); listenTo(f, STEP / 2); return chName(f); };
   switch (a) {
-    case 'tune_up': case 'tune_down': case 'tune_up_fast': case 'tune_down_fast': return cur ? go(cur + (/fast/.test(a) ? 10 : 1) * (/up/.test(a) ? 1 : -1) * 2 * STEP) : 'Nothing tuned yet: click a channel';
+    case 'tune_up': case 'tune_down': case 'tune_up_fast': case 'tune_down_fast': return cur ? go(cur + (/fast/.test(a) ? 10 : 1) * (/up/.test(a) ? 1 : -1) * (MARINE ? 1 : 2) * STEP) : 'Nothing tuned yet: click a channel';
     case 'chan_next': case 'chan_prev': { const l = chanNames().map((n) => n.f).sort((x, y) => x - y); if (!l.length) return 'No channel heard yet'; return go(a === 'chan_next' ? l.find((x) => x > cur + 1e3) || l[0] : l.filter((x) => x < cur - 1e3).at(-1) || l.at(-1)); }
     case 'zoom_in': scope.zoom(0.8); return 'Zoom in'; case 'zoom_out': scope.zoom(1.25); return 'Zoom out';
     case 'vol_up': case 'vol_down': $('vol').value = +$('vol').value + (a === 'vol_up' ? 0.05 : -0.05); $('vol').dispatchEvent(new Event('input')); return `Volume ${Math.round($('vol').value * 100)}%`;
