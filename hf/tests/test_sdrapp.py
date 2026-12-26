@@ -646,18 +646,48 @@ def test_sidebands_of_a_strong_fm_signal_are_ignored(monkeypatch):
     s.keyed_since, s.last_keyed, s.peak = {}, {}, {}
     s.history = __import__("collections").defaultdict(__import__("collections").deque)
     s.lo, s.hi = 39e6, 46.6e6
-    s.grid = np.arange(41.05e6, 41.15e6 + 1, 2.5e3)
+    s.grid = np.arange(42.45e6, 42.55e6 + 1, 2.5e3)
     s.bin_of = {f: i for i, f in enumerate(s.grid)}
     opened = []
     monkeypatch.setattr(s, "ensure_channel", lambda f: (opened.append(f), s.channels.setdefault(f, {})))
     monkeypatch.setattr(s, "finish", lambda *a: None)
     db = np.full(len(s.grid), -100.0)
     idx = lambda f: int(np.argmin(np.abs(s.grid - f)))
-    db[idx(41.1e6)] = -70                                   # the signal, +30 dB
-    db[idx(41.08e6)] = db[idx(41.12e6)] = -84              # its sidebands, +16 dB
+    db[idx(42.5e6)] = -70                                   # the signal, +30 dB
+    db[idx(42.48e6)] = db[idx(42.52e6)] = -84              # its sidebands, +16 dB
     for i in range(3):
         s.step(1000 + i / 10, db)
-    assert opened == [41.1e6]
+    assert opened == [42.5e6]
+
+
+@pytest.mark.parametrize("centre,opens", [(41.1e6, []), (41.1025e6, []), (39.9e6, []), (41.2e6, [41.2e6]), (42.5e6, [42.5e6])])
+def test_fm_stations_folded_into_the_low_band_open_no_channel(monkeypatch, centre, opens):
+    """129.6 MHz minus an FM station's frequency: skipped with its sidebands, while other places still open."""
+    s = vs.Session.__new__(vs.Session)
+    s.windows = [vs.Window("lowband", "hf", 42.6e6, vs.SAFETY)]
+    s.w, s.preload, s.spurs, s.pending, s.channels = 0, [], set(), {}, {}
+    s.keyed_since, s.last_keyed, s.peak = {}, {}, {}
+    s.history = __import__("collections").defaultdict(__import__("collections").deque)
+    s.lo, s.hi = 39e6, 46.6e6
+    s.grid = np.arange(centre - 50e3, centre + 50e3 + 1, 2.5e3)
+    s.bin_of = {f: i for i, f in enumerate(s.grid)}
+    opened = []
+    monkeypatch.setattr(s, "ensure_channel", lambda f: (opened.append(f), s.channels.setdefault(f, {})))
+    monkeypatch.setattr(s, "finish", lambda *a: None)
+    db = np.full(len(s.grid), -100.0)
+    idx = lambda f: int(np.argmin(np.abs(s.grid - f)))
+    db[idx(centre)] = -70
+    db[idx(centre - 20e3)] = db[idx(centre + 20e3)] = -84
+    for i in range(4):
+        s.step(1000 + i / 10, db)
+    assert opened == opens
+
+
+def test_fm_leaks_are_the_stations_on_the_broadcast_list():
+    from sdrapp.broadcast import FM
+    calls = {mhz: call.split("-")[0] for mhz, call, *_ in FM}
+    assert [x["hz"] for x in vs.FM_LEAKS] == [38500000, 39500000, 39900000, 41100000]
+    assert all(calls[x["fm_mhz"]] == x["call"] for x in vs.FM_LEAKS)
 
 
 def test_focus_holds_the_rotation_on_one_kind_of_window(monkeypatch):
@@ -2259,7 +2289,7 @@ def test_summary_reads_clear_transcribed_calls_in_order_and_splits_long_spans(mo
     assert summary.transcript_lines(threads, since=150) == lines[1:]
     assert [len(p) for p in summary.chunks(["x" * 40] * 10, size=100)] == [2, 2, 2, 2, 2]
     asked = []
-    monkeypatch.setattr(summary, "chat", lambda prompt, max_tokens=2000: asked.append(prompt) or f"notes {len(asked)}")
+    monkeypatch.setattr(summary, "chat", lambda prompt, max_tokens=2000, system=None: asked.append(prompt) or f"notes {len(asked)}")
     monkeypatch.setattr(summary, "CHUNK_CHARS", 30)
     out = summary.summarize(lines, 60)
     assert len(asked) == 3 and "part 1 of 2" in asked[0] and "notes 1" in asked[2] and out == "notes 3"
@@ -2287,7 +2317,7 @@ def test_summary_api_runs_in_the_background_and_keeps_the_result(tmp_path, monke
         {"t": time.time() - 30, "tg": 1501, "src": 7, "secs": 2.0, "clip": "a.wav", "enc": False, "text": "Engine 78, copy."}])
     monkeypatch.setattr(summary, "MODEL_LOCK", tmp_path / "lock")      # not the one a running monitor uses
     monkeypatch.setattr(summary, "ensure_model", lambda say=None: None)
-    monkeypatch.setattr(summary, "chat", lambda prompt, max_tokens=2000: "## Overview\nQuiet.")
+    monkeypatch.setattr(summary, "chat", lambda prompt, max_tokens=2000, system=None: "## Overview\nQuiet.")
     monkeypatch.setattr(summary, "pin", lambda report, geo, say=None: [{"n": 1, "what": "Medical", "lat": 37.3, "lon": -121.9}])
     c = TestClient(server.app, client=("127.0.0.1", 50000))
     assert c.post("/api/p25/summary?minutes=30").status_code == 200
@@ -2332,7 +2362,22 @@ def test_safety_summary_leaves_private_details_out(monkeypatch):
     assert "## Channels" in asked[0][0] and "## Channels" in asked[-1][0] and "Talkgroup" not in asked[0][0] + asked[-1][0]
 
 
-def test_safety_summary_reaches_back_into_earlier_sessions(tmp_path, monkeypatch):
+def test_uhf_summary_lines_name_the_talkgroup(monkeypatch):
+    from sdrapp import summary
+    lines = summary.safety_lines([
+        {"t0": 1, "freq_hz": 453.3e6, "text": "Gate two is open.", "kind": "voice"},
+        {"t0": 2, "freq_hz": 452.35e6, "text": "Bus nine is late.", "kind": "voice", "mode": "DMR", "tg": 12},
+        {"t0": 3, "freq_hz": 452.35e6, "text": "not ours to read", "kind": "voice", "mode": "DMR", "tg": 12, "enc": True}])
+    assert [x.split(" ", 1)[1] for x in lines] == ["453.3000: Gate two is open.", "452.3500 TG 12: Bus nine is late."]
+    asked = []
+    monkeypatch.setattr(summary, "chat", lambda prompt, max_tokens=2000, system=None: asked.append((prompt, system)) or "notes")
+    monkeypatch.setattr(summary, "CHUNK_CHARS", 30)
+    summary.summarize(lines, 60, kind="uhf")
+    assert len(asked) == 3 and all(system == summary.UHF_SYSTEM for _, system in asked) and "## Events" in asked[-1][0]
+
+
+@pytest.mark.parametrize("svc", ["safety", "uhf"])
+def test_voice_summary_reaches_back_into_earlier_sessions(tmp_path, monkeypatch, svc):
     import json
     from fastapi.testclient import TestClient
     from sdrapp import server, summary
@@ -2343,18 +2388,18 @@ def test_safety_summary_reaches_back_into_earlier_sessions(tmp_path, monkeypatch
             {"t0": now - ago, "t1": now - ago + 2, "freq_hz": 42.5e6, "kind": "voice", "wav": f"{ago}.wav", "text": text}) + "\n" for ago, text in calls))
     session("20260101-000000", (7000, "before the restart"), (90000, "yesterday's call"))
     session("20260102-000000", (60, "after the restart"))
-    monkeypatch.setattr(server, "SAFETY_DIR", tmp_path)
+    monkeypatch.setattr(server, f"{svc.upper()}_DIR", tmp_path)
     monkeypatch.setattr(server, "_SUMMARY", None)
     monkeypatch.setattr(summary, "MODEL_LOCK", tmp_path / "lock")
     monkeypatch.setattr(summary, "ensure_model", lambda say=None: None)
-    monkeypatch.setattr(summary, "pin", lambda *a, **k: pytest.fail("no map for public safety"))
-    seen = []
-    monkeypatch.setattr(summary, "chat", lambda prompt, max_tokens=2000, system=None: seen.append(prompt) or "## Overview\nQuiet.")
+    monkeypatch.setattr(summary, "pin", lambda *a, **k: pytest.fail("only P25 has a map"))
+    seen, systems = [], []
+    monkeypatch.setattr(summary, "chat", lambda prompt, max_tokens=2000, system=None: seen.append(prompt) or systems.append(system) or "## Overview\nQuiet.")
     c = TestClient(server.app, client=("127.0.0.1", 50000))
     def run(q):
-        assert c.post("/api/safety/summary?" + q).status_code == 200
+        assert c.post(f"/api/{svc}/summary?" + q).status_code == 200
         for _ in range(100):
-            st = c.get("/api/safety/summary?" + q).json()
+            st = c.get(f"/api/{svc}/summary?" + q).json()
             if not st["busy"]:
                 return st
             time.sleep(0.02)
@@ -2363,8 +2408,8 @@ def test_safety_summary_reaches_back_into_earlier_sessions(tmp_path, monkeypatch
     assert "before the restart" in seen[0] and "after the restart" in seen[0] and "yesterday" not in seen[0]
     assert run("minutes=0")["last"]["calls"] == 1                                    # this session only
     assert run("minutes=60&session=20260101-000000")["last"]["calls"] == 1          # an older one: up to its own end
-    assert "before the restart" in seen[2]
-    assert c.post("/api/safety/summary?minutes=-5").status_code == 400
+    assert "before the restart" in seen[2] and set(systems) == {summary.PROMPTS[svc][3]}
+    assert c.post(f"/api/{svc}/summary?minutes=-5").status_code == 400
 
 
 def test_summaries_of_both_backends_take_turns(tmp_path, monkeypatch):

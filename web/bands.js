@@ -5,7 +5,7 @@
 // Checked in Dec 2026 against the FCC's rules (47 CFR 2.106 and parts 15, 22, 24, 27, 73, 80, 87, 90, 95-97, 101) and
 // NOAA's notices. The verdicts are opinions about this receiver, not from any of those.
 // Each range: its band plan (US), for labels, and what each band could give. verdict: go | check | legal | no.
-// range: what a card covers (MHz); on: where it is, if that isn't one piece.
+// range: what a card covers (MHz); on: where it is, if that isn't one piece. wifi: drawn in Wi-Fi's own colour.
 const PRIVATE = 'Private: decoding the content is illegal (ECPA, 18 U.S.C. 2511).';
 const RANGES = {
   hf: {lo: 0.1, hi: 64, name: 'HF',
@@ -145,7 +145,7 @@ const RANGES = {
       [2390, 2400, '13 cm amateur'], [2400, 2483.5, 'Wi-Fi, Bluetooth, microwave ovens'], [2483.5, 2496, 'Satellite phones (Globalstar)'],
       [2496, 2690, 'Mobile phones: 2.5 GHz 5G'], [2690, 2700, 'Radio astronomy']],
     opps: [
-      {id: 'wifi24', title: '2.4 GHz Wi-Fi and Bluetooth', freq: '2400–2483.5 MHz', verdict: 'go', label: 'Useful at home',
+      {id: 'wifi24', wifi: true, title: '2.4 GHz Wi-Fi and Bluetooth', freq: '2400–2483.5 MHz', verdict: 'go', label: 'Useful at home',
        range: [2400, 2483.5], shows: 'Which part of the band is quiet (channel 1 is 2412, 6 is 2437, 11 is 2462 MHz).',
        needs: 'A 6-second look; compare the peaks.', caveats: 'Networks\' content is private.', effort: ''},
       {id: 'pcs', title: 'Mobile phone towers (PCS)', freq: '1930–2000 MHz', verdict: 'legal', label: 'Activity only',
@@ -170,8 +170,8 @@ const RANGES = {
       [5470, 5725, 'Wi-Fi channels 100–144 / weather radar'], [5725, 5850, 'Wi-Fi channels 149–165, drones'],
       [5850, 5895, 'Wi-Fi channels 169–177'], [5895, 5925, 'Vehicle safety radio'], [5925, 6000, 'Microwave links, 6 GHz Wi-Fi']],
     opps: [
-      {id: 'wifi5', title: '5 GHz Wi-Fi', freq: '5150–5895 MHz', verdict: 'go', label: 'Useful at home',
-       range: [5150, 5895], shows: 'Which channels are in use nearby.',
+      {id: 'wifi5', wifi: true, title: '5 GHz Wi-Fi', freq: '5150–5895 MHz', verdict: 'go', label: 'Useful at home',
+       on: [[5150, 5350], [5470, 5895]], shows: 'Which channels are in use nearby.',
        needs: 'A 6-second look; compare the peaks.', caveats: 'Networks\' content is private.', effort: ''},
       {id: 'radar', title: 'Airport and weather radar', freq: '2700–3000 MHz', verdict: 'check', label: 'Try a 6 s look',
        range: [2700, 3000], shows: 'A pulse each time a beam sweeps past, about every 5 s.',
@@ -250,6 +250,10 @@ const UHF_OPPS = [
    measured: ['TV on channels 12, 19, 20, 28, 29, 30 and 35; mobile at 617 and 734–756 MHz.'],
    shows: '—', needs: '—', caveats: 'TV plays on the TV tab; mobile phones are private.', effort: ''},
 ];
+
+// Wi-Fi channels (US), [MHz of the middle, number, main]. main: the 20 MHz ones that don't overlap; the rest of 2.4 GHz does.
+const WIFI_CH = [...Array.from({length: 11}, (_, i) => [2412 + 5 * i, i + 1, i % 5 === 0]),
+  ...[[36, 64], [100, 144], [149, 177]].flatMap(([a, b]) => Array.from({length: (b - a) / 4 + 1}, (_, i) => [5000 + 5 * (a + 4 * i), a + 4 * i, true]))];
 
 // ------------------------------------------------------------------ what a survey found
 const SURVEY_SIG_DB = 8;                                 // a cell whose peak stands this far above the floor: a signal

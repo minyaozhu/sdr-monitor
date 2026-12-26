@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Bay Public Safety, Live: voice_session.py's public-safety transmissions as a live transcript, a
-// per-channel timeline, live audio (follow whoever is talking) and incidents on a map, each with its timeline.
+// Public safety and UHF voice, laid out as the Airband tab: the band live as one spectrum (bandscope.js), a map (incidents, or the
+// places UHF calls name), voice_session.py's transmissions as a transcript, and a timeline that plays back.
 'use strict';
 
 // Refill a <select> only when its options change, and never while it is open (focused): the pages redraw
@@ -33,14 +33,14 @@ const chName = (f) => `${mhz(f)}${psLabel(f) ? ' ' + psLabel(f) : ''}`;
 
 // The same page serves public safety (safety.html) and UHF business radio (uhfvoice.html): <html data-service>.
 const SVC = document.documentElement.dataset.service || 'safety';
+const ASK = SVC === 'uhf' ? '?radio=b210' : '';      // safety.html's own fetch says which radio
 const INCIDENTS = SVC === 'safety';             // incidents: police and CHP codes and highway places
-const S = {session: null, raw: [], recs: [], after: -1, status: {}, live: false, sel: null};
+const S = {session: null, raw: [], recs: [], after: -1, status: {}, live: false, sel: null, open: null, follow: true, cursor: null};
 const clips = clipPlayer({
   url: (r) => `/api/${SVC}/clip/${S.session}/${r.clip}`,
   next: (r) => S.recs.find((x) => x.t0 > r.t0 && visible(x) && !(x.mode === 'DMR' && x.kind === 'digital')) || null,      // play on: the next one in time
   onStart: () => listenOff(),
   list: '#log, #incTl',
-  onState: (r) => { $('clip').textContent = r && S.sel && r.i === S.sel.i ? 'Stop' : 'Play clip'; },
 });
 
 // text with radio codes marked and explained on hover
@@ -62,18 +62,23 @@ function visible(r) {
 }
 function drawLog() {
   const items = S.recs.filter(visible).slice(-400).reverse();
-  $('log').innerHTML = items.map((r) => `<li data-i="${r.i}" class="${S.sel === r ? 'sel' : ''}">${r.mode === 'DMR' && r.kind === 'digital' ? '<span></span>' : clips.button(r)}
-      <span class="t">${hms(r.t0)}</span>
-      <span class="tx">${r.kind === 'digital' ? '<span class="dig">' + digitalNote(r) + '</span>' : r.text ? marked(r.text) : '<span class="ns">no speech recognised</span>'}</span>
-      <span class="ch">${esc(chName(r.freq_hz) + dmrName(r))} · ${secs(r)} s</span></li>`).join('')
-    || '<li><span class="t">—</span><span class="tx ns">Nothing yet.</span></li>';
+  setHTML($('log'), items.map((r) => `<li data-i="${r.i}" class="${S.sel === r ? 'sel' : ''}">${r.mode === 'DMR' && r.kind === 'digital' ? '<span></span>' : clips.button(r)}<span class="num muted">${hms(r.t0)}</span>
+    <span class="num muted">${esc(psShort(r.freq_hz))}</span><span class="said${r.kind !== 'digital' && r.text ? '' : ' muted'}">${r.kind === 'digital' ? digitalNote(r) : r.text ? marked(r.text) : '(no words)'}</span>${S.open === r.i ? more(r) : ''}</li>`).join('')
+    || '<li class="none muted">Nothing yet.</li>');
+}
+// A clicked line opens: the channel, the other reading, what its codes mean, and its incident
+function more(r) {
+  const act = INCIDENTS && psActivity(r.text, r.text_atc), codes = [...new Map([...psCodes(r.text), ...psCodes(r.text_atc)].map((c) => [c[1], c])).values()], inc = I.byI.get(r.i);
+  return `<div class="more"><span>${esc(chName(r.freq_hz))} · ${secs(r)} s · +${r.peak_db} dB${r.tg != null ? ` · DMR talkgroup ${r.tg}, radio ${r.src}, slot ${r.slot}` : ''}</span>${act ? `<span>${esc(act)}</span>` : ''}
+    ${r.text_atc && r.text_atc !== r.text ? `<span>With police words hinted: “${marked(r.text_atc)}”</span>` : ''}${codes.length ? `<span>${codes.map(([, k, m]) => esc(`${k} = ${m}`)).join(', ')}</span>` : ''}
+    ${inc ? `<button type="button" class="toInc" data-id="${esc(inc.id)}">${esc(inc.label)}${inc.place ? ' at ' + esc(inc.place.label) : ''}</button>` : ''}</div>`;
 }
 $('log').addEventListener('click', (e) => {
-  const li = e.target.closest('li[data-i]');
-  if (!li) return;
-  const r = S.recs.find((x) => x.i === +li.dataset.i);
+  const li = e.target.closest('li[data-i]'), r = li && S.recs.find((x) => x.i === +li.dataset.i); if (!r) return;
   if (e.target.closest('.clipplay')) { clips.toggle(r); if (S.sel !== r) select(r, false); return; }
-  select(r, true);
+  const go = e.target.closest('.toInc'); if (go) { selectIncident(go.dataset.id, true); return; }
+  if (e.target.closest('.more') || String(getSelection())) return;       // reading or copying it
+  S.open = S.open === r.i ? null : r.i; select(r, true); drawLog();
 });
 $('playOn').addEventListener('change', (e) => { clips.playOn = e.target.checked; });
 for (const id of ['fCh', 'fDigital', 'fEmpty']) $(id).addEventListener('change', () => { $(id).blur(); drawLog(); });
@@ -81,30 +86,19 @@ $('fFind').addEventListener('input', drawLog);
 
 function select(r, pan) {
   S.sel = r;
-  $('dTime').textContent = hms(r.t0);
-  const act = psActivity(r.text, r.text_atc);
-  $('dCh').textContent = (act ? act + ' · ' : '') + chName(r.freq_hz);
-  $('dRaw').innerHTML = r.kind === 'digital' ? (r.mode === 'DMR' ? digitalNote(r) + '.' : 'Digital transmission (P25/DMR/NXDN): logged, not decoded.')
-    : r.text ? `“${marked(r.text)}”` : '(no speech recognised)';
-  $('dAtc').innerHTML = r.text_atc && r.text_atc !== r.text ? `with police vocabulary hint: “${marked(r.text_atc)}”` : '';
-  const codes = [...new Map([...psCodes(r.text), ...psCodes(r.text_atc)].map((c) => [c[1], c])).values()];
-  $('dMeta').textContent = `${secs(r)} s · ${r.tg != null ? `DMR talkgroup ${r.tg}, radio ${r.src}, slot ${r.slot} · ` : ''}+${r.peak_db} dB over the floor`
-    + (codes.length ? ' · ' + codes.map(([, k, m]) => `${k} = ${m}`).join(', ') : '');
+  if (!(S.follow && S.live)) S.cursor = r.t0 + 0.5;
   const inc = I.byI.get(r.i);
-  if (inc) {
-    $('dMeta').textContent += ` · incident: ${inc.label}${inc.place ? ' at ' + inc.place.label : ''}`;
-    if (I.sel !== inc.id) selectIncident(inc.id, pan);
-  }
+  if (inc && I.sel !== inc.id) selectIncident(inc.id, pan);
   if (!INCIDENTS) drawPlaces(pan);
-  $('clip').disabled = r.mode === 'DMR' && r.kind === 'digital';      // no recording kept
-  $('clip').textContent = clips.playing && clips.playing.i === r.i ? 'Stop' : 'Play clip';
-  document.querySelectorAll('#log li, #incTl li').forEach((li) => li.classList.toggle('sel', +li.dataset.i === r.i));
+  for (const li of document.querySelectorAll('#log li, #incTl li')) li.classList.toggle('sel', +li.dataset.i === r.i);
+  for (const g of tl.querySelectorAll('.ev')) g.classList.toggle('sel', +g.dataset.i === r.i);
+  const L = $('log'), li = L.querySelector(`li[data-i="${r.i}"]`);          // the list only: the page stays where it is
+  if (li) { const a = li.getBoundingClientRect(), b = L.getBoundingClientRect(); if (a.top < b.top || a.bottom > b.bottom) L.scrollTop += a.top - b.top - b.height / 3; }
+  moveCursor();
 }
-$('clip').addEventListener('click', () => { if (S.sel) clips.toggle(S.sel); });
 
 // Reset stats: the page shows only what came after the reset (S.raw keeps everything fetched, S.recs is shown)
 const afterReset = (raw) => (window.statsReset ? raw.filter((r) => statsReset.keep(r.t0)) : raw);
-const counted = () => S.recs;
 function drawCounts() {
   $('nTx').textContent = S.recs.length;
   $('nCh').textContent = new Set(S.recs.map((r) => Math.round(r.freq_hz))).size;
@@ -112,55 +106,76 @@ function drawCounts() {
 if (window.statsReset) statsReset.onChange(() => {
   S.recs = afterReset(S.raw);
   if (S.sel && !S.recs.includes(S.sel)) S.sel = null;
-  drawCounts(); drawCodes(); drawLog(); drawChans(); drawTimeline();
+  drawCounts(); drawLog(); drawChans(); drawTimeline();
   if (INCIDENTS) drawIncidents(); else drawPlaces();
 });
-function drawCodes() {
-  const seen = new Map();
-  for (const r of counted()) for (const [, k, m] of [...psCodes(r.text), ...psCodes(r.text_atc)]) seen.set(k, [m, (seen.get(k)?.[1] || 0) + 1]);
-  $('codes').innerHTML = [...seen.entries()].sort((a, b) => b[1][1] - a[1][1]).slice(0, 14)
-    .map(([k, [m, n]]) => `<li><b>${esc(k)}</b>${esc(m)} <span style="color:var(--muted)">×${n}</span></li>`).join('')
-    || '<li style="color:var(--muted)">none yet</li>';
-}
 
 // ------------------------------------------------------------------ timeline (lanes = channels)
-const tl = $('timeline'), axis = $('tlAxis');
-const TL_ROWS = 20;                         // channels shown at once; the rest by scrolling
+const tl = $('timeline'), axis = $('tlAxis'), LEFT = 210, RIGHT = 20, LANE = 30, TOP = 26;
+function range() {
+  const now = Date.now() / 1000, last = S.recs[S.recs.length - 1], t1 = S.live || !last ? now : last.t1 + 30;
+  return [Math.max(last ? Math.min(S.recs[0].t0 - 30, t1 - 600) : t1 - 600, t1 - 3 * 3600), t1];
+}
+let TL = null;                              // {x(t), W, H} as last drawn
 function drawTimeline() {
-  const W = 1000, LEFT = 210, RIGHT = 20, LANE = 30, TOP = 26;
-  const freqs = [...new Set(S.recs.map((r) => Math.round(r.freq_hz)))].sort((a, b) => a - b);
-  const t1 = Date.now() / 1000, t0 = S.recs.length ? Math.max(Math.min(S.recs[0].t0 - 30, t1 - 600), t1 - 3 * 3600) : t1 - 600;
-  const H = TOP + Math.max(1, freqs.length) * LANE + 10;
-  axis.setAttribute('viewBox', `0 0 ${W} ${TOP}`);          // the time scale stays put above the scrolling rows
-  tl.setAttribute('viewBox', `0 ${TOP} ${W} ${H - TOP}`);
+  if (S.follow || S.cursor == null) S.cursor = range()[1];
+  const [t0, t1] = range(), W = Math.max(760, $('tlBox').clientWidth), recs = S.recs.filter((r) => r.t1 >= t0);
+  const freqs = [...new Set(recs.map((r) => Math.round(r.freq_hz)))].sort((a, b) => a - b), lane = new Map(freqs.map((f, i) => [f, i])), H = TOP + Math.max(1, freqs.length) * LANE + 10;
+  axis.setAttribute('viewBox', `0 0 ${W} ${TOP}`); axis.style.height = `${TOP}px`;      // the time scale stays put above the scrolling rows
+  tl.setAttribute('viewBox', `0 ${TOP} ${W} ${H - TOP}`); tl.style.height = `${H - TOP}px`;
   axis.innerHTML = tl.innerHTML = '';
-  const px = axis.getBoundingClientRect().width / W;
-  $('tlBox').style.maxHeight = px && freqs.length > TL_ROWS ? `${Math.round((TOP + TL_ROWS * LANE) * px) + 4}px` : '';
-  const x = (s) => LEFT + (s - t0) / (t1 - t0) * (W - LEFT - RIGHT);
-  const stepMin = [1, 2, 5, 10, 15, 30, 60].find((m) => (t1 - t0) / 60 / m <= 14) || 60;
+  const x = (s) => LEFT + (s - t0) / (t1 - t0) * (W - LEFT - RIGHT), stepMin = [1, 2, 5, 10, 15, 30, 60].find((m) => (t1 - t0) / 60 / m <= 14) || 60;
   for (let s = Math.ceil(t0 / 60 / stepMin) * stepMin * 60; s <= t1; s += stepMin * 60) {
     el('line', {x1: x(s), x2: x(s), y1: TOP - 6, y2: H - 6, stroke: 'var(--line)', 'stroke-width': 1}, tl);
     el('text', {x: x(s), y: 14, class: 'tick', 'text-anchor': 'middle'}, axis).textContent = hms(s).slice(0, 5);
   }
   freqs.forEach((f, li) => {
-    const y = TOP + li * LANE + LANE / 2;
+    const y = TOP + li * LANE + LANE / 2, sub = PS_CHANNELS[psKey(f)] || '';
     el('line', {x1: LEFT, x2: W - RIGHT, y1: y, y2: y, stroke: 'var(--line)', 'stroke-width': 1, 'stroke-dasharray': '2 3'}, tl);
-    el('text', {x: 12, y: y - 2, class: 'lane'}, tl).textContent = mhz(f);
-    el('text', {x: 12, y: y + 12, class: 'lanesub'}, tl).textContent = (psLabel(f) || '').slice(0, 30);
+    el('text', {x: 12, y: sub ? y - 1 : y + 4, class: 'lane'}, tl).textContent = mhz(f);
+    if (sub) el('text', {x: 12, y: y + 11, class: 'lanesub'}, tl).textContent = sub;
   });
-  for (const r of S.recs) {
-    if (r.t1 < t0) continue;
-    const li = freqs.indexOf(Math.round(r.freq_hz));
-    const c = r.kind === 'digital' ? '--c-alt' : r.text ? '--c-app' : '--c-other';
-    const g = el('g', {class: 'ev' + (S.sel === r ? ' sel' : '')}, tl);
-    el('rect', {x: x(r.t0), y: TOP + li * LANE + 7, width: Math.max(3, x(r.t1) - x(r.t0)), height: LANE - 14, rx: 2, fill: `var(${c})`}, g);
-    el('title', {}, g).textContent = `${hms(r.t0)} ${mhz(r.freq_hz)}  ${r.kind === 'digital' ? '(digital)' : r.text || '(no speech)'}`;
-    g.addEventListener('click', () => select(r));
+  for (const r of recs) {
+    const c = r.kind === 'digital' ? '--c-alt' : r.text ? '--c-app' : '--c-other', a = Math.max(x(r.t0), LEFT);
+    const g = el('g', {class: 'ev' + (S.sel === r ? ' sel' : ''), 'data-i': r.i}, tl);
+    el('rect', {x: a, y: TOP + lane.get(Math.round(r.freq_hz)) * LANE + 7, width: Math.max(3, x(r.t1) - a), height: LANE - 14, rx: 2, fill: `var(${c})`}, g);
+    el('title', {}, g).textContent = `${hms(r.t0)} ${mhz(r.freq_hz)}  ${r.kind === 'digital' ? '(digital)' : r.text || '(no words)'}`;
   }
+  el('rect', {id: 'tlLater', y: TOP, height: H - TOP, fill: 'var(--bar)', opacity: 0.72, 'pointer-events': 'none'}, tl);
+  el('line', {id: 'tlNow', y1: TOP, y2: H - 6, stroke: 'var(--magenta)', 'stroke-width': 2}, tl);
+  TL = {x, W, t0, t1}; moveCursor();
 }
+tl.addEventListener('click', (e) => { const g = e.target.closest('.ev'), r = g && S.recs.find((x) => x.i === +g.dataset.i); if (r) select(r, true); });
+function moveCursor() {                     // what comes after it is dimmed, and not on the map yet
+  if (!TL) return;
+  const at = Math.min(TL.t1, Math.max(TL.t0, S.cursor)), x = TL.x(at);
+  $('tlNow').setAttribute('x1', x); $('tlNow').setAttribute('x2', x); $('tlLater').setAttribute('x', x); $('tlLater').setAttribute('width', Math.max(0, TL.W - RIGHT - x));
+  if (document.activeElement !== $('scrub') || S.follow) $('scrub').value = S.follow ? 1000 : Math.round((at - TL.t0) / (TL.t1 - TL.t0) * 1000);
+  $('clock').textContent = hms(S.cursor) + (S.follow && S.live ? ' · live' : '');
+  if (INCIDENTS) drawIncidents(); else drawPlaces();
+}
+const lastAt = (t) => { let hit = null; for (const r of S.recs) { if (r.t0 > t) break; if (visible(r)) hit = r; } return hit; };
+function goTo(t) { S.cursor = t; const r = lastAt(t); if (r && r !== S.sel) { select(r, false); S.cursor = t; } moveCursor(); }
+$('scrub').addEventListener('input', () => { const [a, b] = range(); S.follow = +$('scrub').value >= 1000; goTo(a + $('scrub').value / 1000 * (b - a)); });
+let playing = null;
+$('play').addEventListener('click', () => {
+  if (playing) { clearInterval(playing); playing = null; $('play').textContent = 'Play'; return; }
+  const [a, b] = range();
+  if (S.follow || S.cursor >= b - 1) S.cursor = a;
+  S.follow = false; $('play').textContent = 'Pause';
+  playing = setInterval(() => {                        // the whole range in a minute
+    const [p, q] = range(), t = S.cursor + (q - p) / 600;
+    if (t >= q) { clearInterval(playing); playing = null; S.follow = true; $('play').textContent = 'Play'; }
+    goTo(Math.min(t, q));
+  }, 100);
+});
+new ResizeObserver(drawTimeline).observe($('tlBox'));
 
 // ------------------------------------------------------------------ listen (follow activity)
-const audio = {ctx: null, gain: null, ws: null, next: 0, ssrc: null, on: false, lastKey: 0};
+const audio = {ctx: null, gain: null, ws: null, next: 0, ssrc: null, on: false, lastKey: 0, den: null, rate: 0};
+const keep = {get(k, d) { try { return localStorage.getItem(`${SVC}.${k}`) ?? d; } catch (e) { return d; } }, set(k, v) { try { localStorage.setItem(`${SVC}.${k}`, v); } catch (e) { /* private window */ } }};
+$('nr').value = keep.get('denoise', '18'); $('vol').value = keep.get('vol', 1);
+$('nr').addEventListener('change', () => { keep.set('denoise', $('nr').value); for (const d of [audio.den, calls.den]) if (d) d.floor = +$('nr').value; });
 const HANG_MS = 4000;
 // Follow activity, tuned for FM dispatch: stay on the channel being heard through the pauses of a
 // conversation (HANG_MS after it goes quiet, so a unit's reply comes through on it), and only move to a
@@ -175,10 +190,12 @@ function trackKeys() {
 }
 const keyedLongEnough = (f) => f in keyedSince && Date.now() - keyedSince[f] >= MIN_KEY_MS;
 
-const freqOf = (ssrc) => Object.entries(S.status.channels || {}).find(([, s]) => s === ssrc)?.[0];
+// a frequency clicked where the voice session has no channel: one of this page's own
+const own = {freq: null, ssrc: null, job: 0};
+const freqOf = (ssrc) => ssrc != null && ssrc === own.ssrc ? String(own.freq) : Object.entries(S.status.channels || {}).find(([, s]) => s === ssrc)?.[0];
 // How often a channel carries speech, from its recent transcripts on this page: the low band has strong
-// channels that key up all day with data, tones or carrier and no words (41.1 MHz here, ~80 % without
-// speech), and following the strongest keyed signal kept landing on them instead of dispatch.
+// channels that key up all day with data, tones or carrier and no words (~80 % without speech),
+// and following the strongest keyed signal kept landing on them instead of dispatch.
 const SPEECH_MIN = 0.34;                    // share of recent transmissions with words, to be worth following
 const SAME_HZ = 5e3;                        // a key-up this close to a channel is that channel (grid neighbour)
 const NEAR_HZ = 12.5e3;                     // its speech record includes neighbours this close: a wide data
@@ -198,7 +215,7 @@ function speechShare(f) {
 // DMR can't be played as it arrives (an FM receiver hears a buzz, and whether a call is encrypted is only known
 // once it has been read): each call in the clear plays when it has been decoded, a few seconds after it ends.
 const isDmr = (f) => (S.status.dmr || []).includes(f);
-const calls = {queue: [], src: null, rec: null};
+const calls = {queue: [], src: null, rec: null, den: null, rate: 0};
 // An analog call with words that wasn't heard live plays the same way. A channel is only followed once it is known to
 // carry speech, so the first call on each (all of them, just after a restart) would otherwise never be heard.
 const heard = [];                           // {hz, from, to}: what was playing live, and when (to: null, still)
@@ -236,6 +253,10 @@ async function playCalls() {
     if (!got.ok) throw new Error(got.statusText);
     const buf = await audio.ctx.decodeAudioData(await got.arrayBuffer());
     if (calls.rec !== r || !audio.on) return;
+    if (r.mode !== 'DMR') {                                    // DMR comes decoded: no hiss to take off
+      if (!calls.den || calls.rate !== buf.sampleRate) { calls.den = new Denoiser(buf.sampleRate); calls.rate = buf.sampleRate; }
+      calls.den.floor = +$('nr').value; buf.copyToChannel(calls.den.run(buf.getChannelData(0)), 0);
+    }
     calls.src = audio.ctx.createBufferSource();
     calls.src.buffer = buf; calls.src.connect(audio.gain); calls.src.onended = done; calls.src.start();
     drawChans();
@@ -250,6 +271,7 @@ const keyedNear = (f, keyed) => Object.keys(keyed).some((k) => Math.abs(+k - +f)
 function wantedSsrc() {
   const ch = S.status.channels || {};
   const mode = $('chan').value;
+  if (mode === 'own') return own.ssrc;
   if (mode !== 'follow') return isDmr(mode) ? null : ch[mode];
   const keyed = S.status.keyed || {}, cur = freqOf(audio.ssrc);
   // someone else, on the air long enough and on a channel that usually carries words: the most talkative first
@@ -292,6 +314,9 @@ function connect(ssrc, since) {
     if (!pcm.length) return;
     const buf = audio.ctx.createBuffer(1, pcm.length, rate), out = buf.getChannelData(0);
     for (let i = 0; i < pcm.length; i++) out[i] = pcm[i] / 32768;
+    // One denoiser for all channels, as on Airband. A closed squelch is no noise to learn from
+    if (!audio.den || audio.rate !== rate) { audio.den = new Denoiser(rate); audio.rate = rate; audio.den.floor = +$('nr').value; }
+    if (pcm.some((v) => v)) buf.copyToChannel(audio.den.run(out), 0);
     const src = audio.ctx.createBufferSource();
     src.buffer = buf; src.connect(audio.gain);
     const now = audio.ctx.currentTime;
@@ -299,7 +324,7 @@ function connect(ssrc, since) {
     if (audio.next < now + 0.05 || audio.next > now + 8.0) audio.next = now + 0.2;
     src.start(audio.next); audio.next += buf.duration;
   };
-  ws.onclose = () => { if (audio.ws === ws && audio.on) setTimeout(() => audio.on && connect(wantedSsrc()), 1000); };
+  ws.onclose = (e) => { if (audio.ws !== ws || !audio.on) return; if (e.code === 4404 && ssrc === own.ssrc) { own.ssrc = null; setTimeout(() => { if (audio.on && $('chan').value === 'own') listenTo(own.freq); }, 1000); return; } setTimeout(() => audio.on && connect(wantedSsrc()), 1000); };
   audio.ws = ws;
 }
 function listenOff() {                    // another page started playing
@@ -321,8 +346,8 @@ $('listen').addEventListener('click', () => {
   $('listen').classList.toggle('on', audio.on);
   drawChans();
 });
-$('vol').addEventListener('input', () => { if (audio.gain) audio.gain.gain.value = +$('vol').value; });
-$('chan').addEventListener('change', () => { $('chan').blur(); stopCalls(); if (audio.on) connect(wantedSsrc()); drawChans(); });
+$('vol').addEventListener('input', () => { keep.set('vol', $('vol').value); if (audio.gain) audio.gain.gain.value = +$('vol').value; });
+$('chan').addEventListener('change', () => { $('chan').blur(); dropOwn(); stopCalls(); if (audio.on) connect(wantedSsrc()); drawChans(); });
 function followTick() {
   trackKeys();
   if (!audio.on) return;
@@ -342,38 +367,36 @@ setInterval(async () => {
 }, 300);
 
 function drawChans() {
-  const ch = S.status.channels || {}, keyed = S.status.keyed || {};
-  const counts = {};
-  for (const r of S.recs) counts[Math.round(r.freq_hz)] = (counts[Math.round(r.freq_hz)] || 0) + 1;
-  const freqs = Object.keys(ch).sort();
-  setOptions($('chan'), '<option value="follow">Follow activity</option>' + freqs.map((f) => `<option value="${f}">${esc(chName(+f))}</option>`).join(''));
+  const ch = S.status.channels || {}, keyed = S.status.keyed || {}, counts = {};
+  for (const r of S.recs) { const f = Math.round(r.freq_hz); counts[f] = (counts[f] || 0) + 1; }
+  const name = (f) => esc(chName(+f));
+  setOptions($('chan'), `<option value="follow">Follow activity</option>${own.freq ? `<option value="own">${name(own.freq)}</option>` : ''}` + Object.keys(ch).sort((a, b) => a - b).map((f) => `<option value="${f}">${name(f)}${counts[f] ? ` · ${counts[f]}` : ''}</option>`).join(''));
   if (!$('chan').value) $('chan').value = 'follow';
   const cur = freqOf(audio.ssrc);
-  $('now').textContent = !audio.on ? '' : calls.rec ? `playing ${mhz(calls.rec.freq_hz)}${dmrName(calls.rec)} · ${hms(calls.rec.t0)}`
-    : isDmr($('chan').value) ? 'DMR: each unencrypted call plays when it ends' : cur ? `playing ${mhz(+cur)}${keyed[cur] != null ? ' · on air' : ''}`
-    : $('chan').value === 'follow' ? (SVC === 'uhf' ? 'waiting for speech (DMR calls, and the first on a channel, play when they end)' : 'waiting for speech (the first call on a channel plays when it ends; digital ones are skipped)') : '';
-  chanRows(freqs.map((f) => `<li data-f="${f}" tabindex="0" class="${keyed[f] != null ? 'on' : ''} ${(ch[f] === audio.ssrc || $('chan').value === f) && audio.on ? 'sel' : ''}"
-      title="${esc(`${mhz(+f)} ${psLabel(+f) || ''}`)} · ${counts[f] || 0} transmissions${keyed[f] != null ? ' · on the air now' : ''}"><i></i><b>${mhz(+f)}</b><span>${esc(psLabel(+f) || '')}</span>${counts[f] || 0}</li>`),
-    freqs.filter((f) => keyed[f] != null).length, S.status.listening === false ? `not listening to ${SVC === 'safety' ? 'public safety' : 'UHF'} right now` : 'no channels yet');
+  $('now').textContent = !audio.on ? '' : calls.rec ? `${psShort(calls.rec.freq_hz)}${dmrName(calls.rec)} · ${hms(calls.rec.t0)}`
+    : isDmr($('chan').value) ? 'DMR: calls play when they end' : cur ? `${psShort(+cur)}${keyed[cur] != null ? ' · on the air' : ''}` : $('chan').value === 'follow' ? 'Waiting for speech' : '';
+  $('now').title = audio.on && $('chan').value === 'follow' ? 'The first call on a channel, and unencrypted DMR, plays when it ends. Channels without words are skipped' : '';
 }
-// The channels as two lists side by side; written only when something changed, so a click or a scroll isn't lost
-function chanRows(rows, onAir, none) {
-  const html = rows.join('') || `<li class="none">${none}</li>`, ul = $('chans');
-  $('chanHead').innerHTML = rows.length ? `<span>${rows.length} channel${rows.length > 1 ? 's' : ''} · click one to listen</span>${onAir ? `<b>${onAir} on the air</b>` : ''}` : '';
-  if (ul.dataset.html === html) return;
-  const at = document.activeElement?.closest?.('#chans li')?.dataset.f;
-  ul.style.setProperty('--rows', Math.max(1, Math.ceil(rows.length / 2)));
-  ul.innerHTML = html; ul.dataset.html = html;
-  if (at) ul.querySelector(`li[data-f="${at}"]`)?.focus({preventScroll: true});
-}
-$('chans').addEventListener('keydown', (e) => { if ((e.key === 'Enter' || e.key === ' ') && e.target.dataset.f) { e.preventDefault(); e.target.click(); } });
-$('chans').addEventListener('click', (e) => {
-  const li = e.target.closest('li[data-f]'); if (!li) return;
-  $('chan').value = li.dataset.f;
-  stopCalls();
-  if (!audio.on) $('listen').click(); else connect(wantedSsrc());
+function dropOwn() { own.job++; if (own.ssrc) fetch(`/api/channels/${own.ssrc}`, {method: 'DELETE', keepalive: true}).catch(() => {}); own.ssrc = null; }
+addEventListener('pagehide', dropOwn);
+let noteTimer = null;
+function note(text) { $('note').textContent = text; clearTimeout(noteTimer); noteTimer = setTimeout(() => { $('note').textContent = ''; }, 8000); }
+// A click on the spectrum: the voice session's channel there, else one of our own (it never moves the tuner)
+async function listenTo(f, near = SAME_HZ) {
+  f = Math.round(f); const had = Object.keys(S.status.channels || {}).filter((k) => Math.abs(+k - f) <= near).sort((a, b) => Math.abs(a - f) - Math.abs(b - f))[0]; dropOwn(); stopCalls();
+  own.freq = had ? null : f; $('chan').blur(); drawChans(); $('chan').value = had || 'own';
+  if (!had) {
+    const job = own.job;
+    if (!audio.on) $('listen').click();                   // sound may start only within the click
+    try {
+      const r = await fetch('/api/channels' + ASK, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({freq_hz: f, mode: 'nfm', band: RADIO === 'rx888' ? 'hf' : 'vhf', label: SVC, keep_tuner: true, squelch_db: [3, 1]})});
+      const d = await r.json(); if (!r.ok) throw new Error(d.detail || r.statusText);
+      if (job !== own.job) { fetch(`/api/channels/${d.ssrc}`, {method: 'DELETE'}).catch(() => {}); return; }      // a later click
+      own.ssrc = d.ssrc; if (audio.on) connect(own.ssrc);
+    } catch (e) { note('Could not tune: ' + e.message); }
+  } else if (!audio.on) $('listen').click(); else connect(wantedSsrc());
   drawChans();
-});
+}
 
 // ------------------------------------------------------------------ incidents (sdrapp/incidents.py)
 // Transmissions grouped into incidents: a type from the radio codes and words, a place (the highway junction the
@@ -381,10 +404,11 @@ $('chans').addEventListener('click', (e) => {
 // incidents are bright and labelled; closed ones (cleared, cancelled, or quiet for 90 minutes) are faded.
 // opening view: this page's own (the Bay) when the receiver is there, else its locator (window.regionView, /api/region.js)
 const VIEW0 = (window.regionView ? regionView(37.42, -121.98, 9.5) : {lat: 37.42, lon: -121.98, zoom: 9.5});
-const map = L.map('map', {zoomSnap: 0.25}).setView([VIEW0.lat, VIEW0.lon], VIEW0.zoom);
+const map = L.map('map', {zoomSnap: 0.25, zoomDelta: 0.5, scrollWheelZoom: false}).setView([VIEW0.lat, VIEW0.lon], VIEW0.zoom);
 L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {maxZoom: 17,
   attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'}).addTo(map);
-for (const ms of [200, 800, 2000]) setTimeout(() => map.invalidateSize(), ms);
+// As the spectrum: after a click on the map the wheel zooms it; else it scrolls the page
+document.addEventListener('pointerdown', (e) => { const on = !!e.target.closest('#map'); map.scrollWheelZoom[on ? 'enable' : 'disable'](); $('map').classList.toggle('wheel', on); }, true);
 new ResizeObserver(() => map.invalidateSize()).observe($('map'));
 const incLayer = L.layerGroup().addTo(map);
 
@@ -414,16 +438,21 @@ async function pollIncidents() {
   } catch (e) { $('mapStatus').textContent = 'incidents: ' + e.message; }
 }
 
+// The incidents of the span picked, as they stood at the timeline's cursor
 function shown() {
-  const h = $('incWin').value;
-  const ref = S.live ? Date.now() / 1000 : Math.max(0, ...I.list.map((x) => x.t1));
-  return I.list.filter((x) => (h === 'all' || x.t1 >= ref - +h * 3600 || x.id === I.sel)
-    && (!window.statsReset || statsReset.keep(x.t1)));           // Reset stats: incidents still going after it
+  const h = $('incWin').value, now = S.follow, ref = now ? (S.live ? Date.now() / 1000 : Math.max(0, ...I.list.map((x) => x.t1))) : S.cursor;
+  return I.list.filter((x) => (now || x.t0 <= ref) && (h === 'all' || x.t1 >= ref - +h * 3600 || x.id === I.sel)
+    && (!window.statsReset || statsReset.keep(x.t1))).map((x) => {           // Reset stats: incidents still going after it
+    if (now || !x.track.length) return x;
+    const track = x.track.filter((p) => p.t <= ref), p = track[track.length - 1];
+    return {...x, track, place: p && x.place ? {...x.place, lat: p.lat, lon: p.lon, label: p.label} : null};
+  }).map((x) => (now || ref > x.t1 ? x : {...x, state: 'open'}));
 }
 
 function drawIncidents() {
-  const xs = shown();
-  incLayer.clearLayers();
+  const xs = shown(), key = JSON.stringify([I.sel, I.junctions, I.list.length, xs.map((x) => [x.id, x.state, x.n, x.t1, x.place && [x.place.lat, x.place.lon], x.track.length])]);
+  if (key === I.drawn) return;                      // nothing moved: a tooltip being read stays
+  I.drawn = key; incLayer.clearLayers();
   for (const x of [...xs].sort((a, b) => (a.state === 'open') - (b.state === 'open') || a.t1 - b.t1)) {
     if (!x.place) continue;
     const col = catColor(x.cat), open = x.state === 'open', sel = x.id === I.sel;
@@ -445,19 +474,16 @@ function drawIncidents() {
     }
   }
   const nOpen = xs.filter((x) => x.state === 'open').length, nMap = xs.filter((x) => x.place).length;
-  $('mapStatus').textContent = I.junctions ? `${xs.length} incidents · ${nOpen} open · ${nMap} on the map`
+  $('mapStatus').textContent = I.junctions ? `${nOpen} open · ${nMap} of ${xs.length} on the map`
     : 'no junction table: run python -m sdrapp.junctions --pbf <extract>';
   const cats = [...new Set(I.list.map((x) => x.cat))];
   $('incLegend').innerHTML = Object.entries(CAT).filter(([k]) => cats.includes(k))
     .map(([, [c, n]]) => `<span><i style="background:${c}"></i>${esc(n)}</span>`).join('');
   const rows = [...xs].sort((a, b) => b.t1 - a.t1).slice(0, 80);
-  setHTML($('incs'), rows.map((x) => `<li data-id="${esc(x.id)}" class="${x.id === I.sel ? 'sel' : ''} ${x.state}">
-      <span class="t">${hm(x.t0)}</span>
-      <span class="a"><i style="background:${catColor(x.cat)}"></i>${esc(x.label)}</span>
-      <span class="s">${x.state === 'open' ? 'open' : esc(CLOSED[x.closed_by] || 'closed')}</span>
-      <span class="w">${esc(x.place ? x.place.label : 'no location heard')} · ${x.n} tx${x.units.length ? ' · ' + x.units.length + ' unit' + (x.units.length > 1 ? 's' : '') : ''}</span></li>`).join('')
-    || '<li><span class="t">—</span><span class="w">No incidents recognised in this window yet.</span></li>');
-  $('incCount').textContent = xs.length ? `· ${xs.length}` : '';
+  setHTML($('incs'), rows.map((x) => `<li data-id="${esc(x.id)}" class="${x.state}"><span class="num muted">${hm(x.t0)}</span><span class="a"><i class="dot" style="background:${catColor(x.cat)}"></i>${esc(x.label)}</span>
+      <span class="muted">${x.state === 'open' ? 'open' : esc(CLOSED[x.closed_by] || 'closed')}</span><span class="w muted">${esc(x.place ? x.place.label : 'no place heard')} · ${x.n} call${x.n > 1 ? 's' : ''}${x.units.length ? ' · ' + x.units.length + ' unit' + (x.units.length > 1 ? 's' : '') : ''}</span></li>`).join('')
+    || '<li class="muted" style="display:block;cursor:default">No incidents in this span.</li>');
+  $('incCount').textContent = xs.length || '';
 }
 // UHF: no incidents (its calls carry no police codes), just the places they name (/api/uhf/places), one pin each
 const P = {list: []};
@@ -473,12 +499,14 @@ function drawPlaces(pan) {
   const pins = new Map();
   for (const p of P.list) {
     const r = byClip.get(p.clip);
-    if (!r) continue;
+    if (!r || r.t0 > S.cursor) continue;
     const k = `${p.lat.toFixed(3)},${p.lon.toFixed(3)}`;
     if (!pins.has(k)) pins.set(k, {p, recs: []});
     if (!pins.get(k).recs.includes(r)) pins.get(k).recs.push(r);
   }
-  incLayer.clearLayers();
+  const key = JSON.stringify([S.sel && S.sel.i, [...pins].map(([k, v]) => [k, v.recs.length])]);
+  if (key === P.drawn && !pan) return;
+  P.drawn = key; incLayer.clearLayers();
   for (const {p, recs} of pins.values()) {
     const sel = recs.includes(S.sel), last = recs[recs.length - 1], ll = [p.lat, p.lon];
     L.circle(ll, {radius: p.radius_km * 1000, color: '#2E5FA8', weight: 1, opacity: 0.6, fillOpacity: 0.08, interactive: false}).addTo(incLayer);
@@ -505,27 +533,19 @@ function selectIncident(id, pan) {
 
 function drawIncident() {
   const x = I.byId.get(I.sel);
-  $('incBox').hidden = !x;
+  $('incBox').hidden = !x; $('incList').hidden = !!x;
   if (!x) return;
-  const col = catColor(x.cat);
-  $('incHead').innerHTML = `<span class="dtime">${hm(x.t0)}–${hm(x.t1)}</span>
-    <span class="dflight" style="color:${col}">${esc(x.label)}</span>
-    <span class="chip" style="color:${x.state === 'open' ? col : 'var(--muted)'}">${x.state === 'open' ? 'open' : 'closed · ' + esc(CLOSED[x.closed_by] || '')}</span>`;
-  const other = x.kinds.filter((k) => k !== x.label);
-  $('incMeta').textContent = [x.place ? x.place.label + (x.place.kind === 'city' ? ' (town only)' : ` (± ${x.place.radius_km} km)`) : 'no location heard',
-    x.units.length ? 'units ' + x.units.join(', ') : '', x.freqs.map((f) => chName(f)).join(', '),
-    other.length ? 'also: ' + other.join(', ') : ''].filter(Boolean).join(' · ');
-  const steps = x.status.filter((s) => STATUS[s]).map((s) => STATUS[s]);
-  $('incSteps').innerHTML = ['heard', ...steps].map((s) => `<span>${esc(s)}</span>`).join('<i>›</i>');
+  $('incHead').innerHTML = `<b style="color:${catColor(x.cat)}">${esc(x.label)}</b><span class="muted num">${hm(x.t0)}–${hm(x.t1)} · ${x.state === 'open' ? 'open' : esc(CLOSED[x.closed_by] || 'closed')}</span>`;
+  const other = x.kinds.filter((k) => k !== x.label), steps = x.status.filter((s) => STATUS[s]).map((s) => STATUS[s]);
+  $('incMeta').textContent = [x.place ? x.place.label + (x.place.kind === 'city' ? ' (town only)' : ` (± ${x.place.radius_km} km)`) : 'no place heard',
+    x.units.length ? 'units ' + x.units.join(', ') : '', x.freqs.map(psShort).join(', '), other.length ? 'also: ' + other.join(', ') : '', steps.join(' › ')].filter(Boolean).join(' · ');
   setHTML($('incTl'), x.entries.map((e) => {
     const r = S.recs.find((y) => y.i === e.i);
-    return `<li data-i="${e.i}" class="${S.sel && S.sel.i === e.i ? 'sel' : ''}">${r ? clips.button(r) : '<span></span>'}
-      <span class="t">${hms(e.t0)}</span>
-      <span class="tx">${e.unit ? `<b>${esc(e.unit)}</b> ` : ''}${esc(e.text)}</span>
-      <span class="ch">${[...e.status.filter((s) => STATUS[s]).map((s) => `<em>${STATUS[s]}</em>`), ...e.kinds.map(esc),
-        e.place ? '📍 ' + esc(e.place) : ''].filter(Boolean).join(' · ')}</span></li>`;
+    return `<li data-i="${e.i}" class="${S.sel && S.sel.i === e.i ? 'sel' : ''}">${r ? clips.button(r) : '<span></span>'}<span class="num muted">${hms(e.t0)}</span>
+      <span class="said">${e.unit ? `<b>${esc(e.unit)}</b> ` : ''}${esc(e.text)}</span><span class="w muted">${[...e.status.filter((s) => STATUS[s]).map((s) => STATUS[s]), ...e.kinds.map(esc), e.place ? 'at ' + esc(e.place) : ''].filter(Boolean).join(' · ')}</span></li>`;
   }).join(''));
 }
+if (INCIDENTS) {
 $('incs').addEventListener('click', (e) => { const li = e.target.closest('li[data-id]'); if (li) selectIncident(li.dataset.id, true); });
 $('incTl').addEventListener('click', (e) => {
   const li = e.target.closest('li[data-i]');
@@ -535,24 +555,24 @@ $('incTl').addEventListener('click', (e) => {
   select(r, false);
 });
 $('incClose').addEventListener('click', () => { I.sel = null; drawIncidents(); drawIncident(); });
-if (INCIDENTS) $('incWin').addEventListener('change', () => { $('incWin').blur(); drawIncidents(); });
+$('incWin').addEventListener('change', () => { $('incWin').blur(); drawIncidents(); });
+}
 
-const sumPanel = SVC === 'safety' && $('sumGo') ? summaryPanel({url: '/api/safety/summary', session: () => S.session,
-  hint: 'Writes up incidents, units and places from the transcripts.'}) : null;
+const sumPanel = summaryPanel({url: `/api/${SVC}/summary`, session: () => S.session,
+  hint: INCIDENTS ? 'Writes up incidents, units and places from the transcripts.' : 'Writes up what happened and what each channel is used for, from the transcripts.'});
 
 // ------------------------------------------------------------------ data
 async function loadSession(name) {
   const info = await api(`/api/${SVC}` + (name ? `?session=${name}` : ''));
-  S.session = info.session; S.raw = []; S.recs = []; S.after = -1; S.sel = null;
+  S.session = info.session; S.raw = []; S.recs = []; S.after = -1; S.sel = S.open = null; S.follow = true; S.cursor = null;
   $('session').innerHTML = info.sessions.map((s) => `<option ${s === info.session ? 'selected' : ''}>${s}</option>`).join('');
   await poll(true);
-  if (sumPanel) sumPanel.show();
+  sumPanel.show();
 }
-// ------------------------------------------------------------------ Public safety's band switch: low band / VHF-high
-// Two radios, both recording: this only picks what is shown. (UHF is one window.)
+// Public safety's band switch. Two radios, both recording: this only picks what is shown. (UHF is one window.)
 if (SVC === 'safety') {
-  $('winSeg').innerHTML = [['rx888', 'Low band', 'RX888 · 39–46 MHz'], ['b210', 'VHF-high', 'B210 · 151–162 MHz']].map(([r, label, sub]) =>
-    `<button type="button" data-radio="${r}" class="${RADIO === r ? 'on' : ''}" aria-pressed="${RADIO === r}">${label}<small>${sub}</small></button>`).join('');
+  $('winSeg').innerHTML = [['rx888', 'Low band', 'RX888, 39–46 MHz'], ['b210', 'VHF-high', 'B210, 151–162 MHz']].map(([r, label, sub]) =>
+    `<button type="button" data-radio="${r}" class="${RADIO === r ? 'on' : ''}" aria-pressed="${RADIO === r}" title="${sub}">${label}</button>`).join('');
   $('winSeg').addEventListener('click', (e) => {
     const r = e.target.closest('button[data-radio]'); if (!r) return;
     try { localStorage.setItem('safety.radio', r.dataset.radio); } catch (err) { /* private window */ }
@@ -564,7 +584,6 @@ async function poll(full) {
   try {
     const info = await api(`/api/${SVC}?session=${S.session}`);
     S.status = info.status || {}; S.live = info.live;
-    if (SVC === 'safety' && RADIO === 'rx888' && S.status.windows) S.status.windows = S.status.windows.filter((w) => w.band === 'hf');
     // the voice session restarted: its new session is the live one (unless an old one was picked to read)
     if (!S.live && !S.picked && (await api(`/api/${SVC}`)).session !== S.session) return loadSession();
     const add = await api(`/api/${SVC}/transmissions?session=${S.session}&after=${S.after}`);
@@ -575,20 +594,58 @@ async function poll(full) {
       drawCounts();
       const freqs = [...new Set(S.recs.map((r) => Math.round(r.freq_hz)))].sort((a, b) => a - b);
       setOptions($('fCh'), '<option value="">all channels</option>' + freqs.map((f) => `<option value="${f}">${esc(chName(f))}</option>`).join(''));
-      drawLog(); drawCodes();
+      drawLog();
       if (!full) queueCalls(add);
     }
     followTick(); drawChans(); drawTimeline();
   } catch (e) {
-    $('log').innerHTML = `<li><span class="t">—</span><span class="tx ns">No ${SVC === 'safety' ? 'public-safety' : 'UHF'} session yet (${esc(e.message)}). Start voice_session.py with a ${SVC} window.</span></li>`;
+    $('log').innerHTML = `<li class="none muted">No ${SVC === 'safety' ? 'public-safety' : 'UHF'} session yet: ${esc(e.message)}</li>`;
   }
 }
-if (!INCIDENTS) $('incCount').parentElement.hidden = $('incs').hidden = true;      // UHF: places on the map, no incidents
-$('session').addEventListener('change', () => { S.picked = $('session').selectedIndex > 0; I.sel = null; I.list = []; P.list = []; drawIncident(); loadSession($('session').value).then(() => (INCIDENTS ? pollIncidents() : pollPlaces())); });
+$('session').addEventListener('change', () => { S.picked = $('session').selectedIndex > 0; I.sel = null; I.list = []; P.list = []; if (INCIDENTS) drawIncident(); loadSession($('session').value).then(() => (INCIDENTS ? pollIncidents() : pollPlaces())); });
 loadSession().catch(() => poll(true)).finally(() => { setInterval(poll, 2000); const f = INCIDENTS ? pollIncidents : pollPlaces; f(); setInterval(f, 8000); });
 
-// the spectrum tile (minispec.js): this page's window, the channels on the air, the one listened to shaded
-window.miniSpecRange = () => {
-  const f = audio.on && Object.entries(S.status.channels || {}).find(([, s]) => s === audio.ssrc)?.[0];
-  return miniSpec.voice(S.status, SVC, f ? [{f: +f, play: true, width: 12500, label: $('chan').value === 'follow' ? 'following' : 'listening'}] : []);
+// ------------------------------------------------------------------ the spectrum (bandscope.js)
+// The names are the voice session's channels: those on the air, and those heard in the last five minutes.
+const BAND = SVC === 'uhf' ? [450e6, 470e6] : RADIO === 'rx888' ? [38.5e6, 46.7e6] : [150.8e6, 162e6], STEP = SVC === 'uhf' ? 6250 : 2500, NAME_S = 300;
+const onScreen = () => $('scope').clientWidth > 0 && !document.hidden;
+// FM broadcast stations folded into the low band by the RX888's sampling (voice_session.py's FM_LEAKS): not recorded, and named as such
+const leaks = () => S.status.leaks || [], leakAt = (f) => leaks().find((x) => Math.abs(x.hz - f) <= S.status.leak_hz);
+function pick(f) { const x = leakAt(f); if (x) note(`${(x.hz / 1e6).toFixed(1)} MHz is ${x.call}, ${x.fm_mhz} FM, leaking into the receiver. Hear it on the Broadcast tab.`); else listenTo(f); }
+function chanNames() {
+  const now = Date.now() / 1000, keyed = S.live ? S.status.keyed || {} : {}, t0 = S.status.keyed_t0 || {}, last = new Map(), cur = audio.on ? freqOf(audio.ssrc) : null;
+  for (const r of S.live ? S.raw : []) if (now - r.t1 < NAME_S) last.set(String(Math.round(r.freq_hz)), r);
+  return [...new Set([...Object.keys(keyed), ...last.keys(), ...(cur ? [cur] : [])])].filter((f) => f === cur || !leakAt(+f) && !(S.status.t - t0[f] > 60 && speechShare(f) < SPEECH_MIN))       // on for a minute without words: a data carrier
+    .map((f) => { const r = last.get(f), on = keyed[f] != null; return {f: +f, text: psShort(+f) + (r && r.kind === 'digital' ? ' D' : ''), on, play: f === cur, db: on ? keyed[f] : r ? r.peak_db : 10, age: on || !r ? 0 : Math.max(0, (now - r.t1) / NAME_S)}; });
+}
+const RX = RADIO === 'rx888' ? 'RX888' : 'B210', here = () => (where.live || []).includes(SVC);
+let where = null, coming = 0;                              // where the receiver is (sdrapp/ownership.py); coming: until when it may be on its way
+async function look() { if (!onScreen()) return; try { where = await api('/api/voice/focus' + ASK); } catch (e) { /* restarting */ } if (where && here()) coming = 0; }
+setInterval(look, 2000); look(); addEventListener('receiver', look);
+function awayText() {
+  if (!where || here()) return '';
+  if (Date.now() < coming) return `Tuning the ${RX}…`;
+  if (where.busy) return `${RX} is busy: ${where.busy}`;
+  const tab = where.owner && where.owner !== receiverFocus.me ? (where.label || '').replace(/^the | tab$/g, '') : '';
+  return `${RX} is ${tab ? `on ${tab}` : 'elsewhere'}. Click to tune here.`;
+}
+const scope = BandScope({radio: RADIO, lo: BAND[0], hi: BAND[1], step: STEP, snap: true, minSpan: 100e3, shown: onScreen, names: chanNames, away: awayText, onPick: pick,
+  marks: () => leaks().map((x) => ({lo: x.hz - S.status.leak_hz, hi: x.hz + S.status.leak_hz, text: `${x.call} FM`})),
+  passband: () => { const f = audio.on && freqOf(audio.ssrc); return f ? [+f - 6250, +f + 6250] : null; },
+  onBring: async () => { if (Date.now() < coming || (where && where.busy)) return; coming = Date.now() + 15000; const no = await receiverFocus.claim(); if (no) { coming = 0; note(no); } look(); }});
+$('zin').addEventListener('click', () => scope.zoom(0.5)); $('zout').addEventListener('click', () => scope.zoom(2)); $('zall').addEventListener('click', scope.all);
+$('speed').addEventListener('change', () => { scope.every = +$('speed').value; });
+$('theme').append(specTheme.button());
+
+// One action from a key or the dial (controller.js in the tab shell), and a line for its display
+window.rxControl = (a) => {
+  const cur = +(freqOf(audio.ssrc) || 0), go = (f) => { f = Math.min(BAND[1], Math.max(BAND[0], Math.round(f / STEP) * STEP)); listenTo(f, STEP / 2); return chName(f); };
+  switch (a) {
+    case 'tune_up': case 'tune_down': case 'tune_up_fast': case 'tune_down_fast': return cur ? go(cur + (/fast/.test(a) ? 10 : 1) * (/up/.test(a) ? 1 : -1) * 2 * STEP) : 'Nothing tuned yet: click a channel';
+    case 'chan_next': case 'chan_prev': { const l = chanNames().map((n) => n.f).sort((x, y) => x - y); if (!l.length) return 'No channel heard yet'; return go(a === 'chan_next' ? l.find((x) => x > cur + 1e3) || l[0] : l.filter((x) => x < cur - 1e3).at(-1) || l.at(-1)); }
+    case 'zoom_in': scope.zoom(0.8); return 'Zoom in'; case 'zoom_out': scope.zoom(1.25); return 'Zoom out';
+    case 'vol_up': case 'vol_down': $('vol').value = +$('vol').value + (a === 'vol_up' ? 0.05 : -0.05); $('vol').dispatchEvent(new Event('input')); return `Volume ${Math.round($('vol').value * 100)}%`;
+    case 'listen': $('listen').click(); return audio.on ? 'Listening' : 'Stopped';
+  }
+  return null;
 };

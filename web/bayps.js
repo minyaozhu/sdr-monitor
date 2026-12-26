@@ -15,9 +15,13 @@ const PS_BANDS = [
   [450e6, 470e6, 'UHF'],
 ];
 
+const PS_SHORT = {'42500000': 'CHP San Jose', '42280000': 'CHP mobiles'};      // on the spectrum
+const psKey = (hz) => Object.keys(PS_CHANNELS).find((k) => Math.abs(+k - hz) <= 3000);      // heard one step off (42.5025) it is the same channel
+const psShort = (hz) => PS_SHORT[psKey(hz)] || String(+(hz / 1e6).toFixed(4));
+
 function psLabel(hz) {
-  const k = String(Math.round(hz / 100) * 100);
-  if (PS_CHANNELS[k]) return PS_CHANNELS[k];
+  const k = psKey(hz);
+  if (k) return PS_CHANNELS[k];
   const b = PS_BANDS.find(([lo, hi]) => hz >= lo && hz <= hi);
   return b ? (hz < 50e6 ? 'low band' : hz < 162e6 ? 'VHF-high' : 'UHF') : '';
 }

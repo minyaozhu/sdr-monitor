@@ -122,6 +122,21 @@ AIR = Profile("air", "am", REGION.air_grid_hz, _AIR_SPAN, _AIR_SPAN, 10.0, 0.0, 
 SAFETY = Profile("safety", "nfm", 2.5e3, 5, 10, 10.0, 6e3,
                  ((30.0e6, 50.0e6), (150.8e6, 162.0e6), (450.0e6, 470.0e6)), SAFETY_PROMPT, "PS", True,
                  min_frames=3, sideband_hz=25e3)
+# The RX888 samples at 129.6 MS/s to reach the low band, so a strong FM broadcast station at f folds back to
+# 129.6 MHz - f. These four land in the low band, wide and wordless: more than half of all its recordings (Dec 2026).
+# 41.1 MHz is proven (KQED's own RDS station code there); the other three show the 19 kHz stereo pilot, weakly.
+# Nothing is recorded within LEAK_HZ of them, a real call there included.
+RX888_RATE = 129.6e6
+FM_LEAKS = tuple({"hz": round(RX888_RATE - mhz * 1e6), "fm_mhz": mhz, "call": call} for mhz, call in
+                 ((91.1, "KCSM"), (90.1, "KZSU"), (89.7, "KFJC"), (88.5, "KQED")))
+LEAK_HZ = 10e3
+
+
+def is_leak(f: float) -> bool:
+    """Is this place in the low band an FM broadcast station folded in (FM_LEAKS)?"""
+    return any(abs(f - x["hz"]) <= LEAK_HZ for x in FM_LEAKS)
+
+
 MARINE_PROMPT = ("Marine VHF radio, San Francisco Bay. Coast Guard Sector San Francisco, San Francisco Traffic, "
                  "Vessel Traffic Service, channel one six, channel two two alpha, securite, pan pan, mayday, "
                  "tug, ferry, container ship, pilot boat, Golden Gate, Bay Bridge, Alcatraz, Oakland harbor, "
@@ -1230,6 +1245,8 @@ class Session:
                   "keyed": {f"{f:.0f}": round(self.peak.get(f, 0), 1) for f in self.keyed_since if f in mine},
                   "keyed_t0": {f"{f:.0f}": round(t0, 2) for f, t0 in self.keyed_since.items() if f in mine},
                   "spurs": [f"{f:.0f}" for f in sorted(self.spurs)], "end": self.end}
+            if service == "safety" and any(w.band == "hf" for w in self.windows):
+                st["leaks"], st["leak_hz"] = FM_LEAKS, LEAK_HZ
             if service == "aprs":
                 st["aprs"] = {"running": bool(self.aprs.running), "error": self.aprs.error,
                               "packets": self.aprs.stations.packets, "stations": len(self.aprs.stations.s)}
@@ -1335,6 +1352,8 @@ class Session:
                 sb = int(prof.sideband_hz / prof.grid)
                 if levels[max(0, k - sb):k + sb + 1].max() - level >= prof.sideband_db:
                     continue
+            if self.win.band == "hf" and is_leak(g):      # only now: its edges were judged against it above
+                continue
             f = self.canonical(g)
             if f not in self.spurs:
                 hits[f] = max(hits.get(f, -99.0), level)

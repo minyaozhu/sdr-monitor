@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""On-demand situation summary of a P25 or public-safety session's conversations, written by a local model.
+"""On-demand situation summary of a P25, public-safety or UHF session's conversations, written by a local model.
 
 The model runs in LM Studio on this computer (its OpenAI-style server on 127.0.0.1:1234), so the transcripts never
 leave it. The server is started and the model loaded when a summary is asked for (lms server start / lms load,
@@ -121,13 +121,56 @@ SAFETY_NOTES = NOTES.replace("per talkgroup", "per channel").replace("Facts only
 name the same place, unit or vehicle. Facts only.")
 SAFETY_FROM_NOTES = FROM_NOTES.replace("## Talkgroups", "## Channels")
 
+UHF_SYSTEM = """You write summaries of what was said on business and local-government two-way radio at 450-470 MHz in the San \
+Francisco Bay Area: security, maintenance, schools and school buses, transit, hospitals, hotels, warehouses, construction, \
+utilities, and some local agencies. Each line is one transmission: time, frequency in MHz, the DMR talkgroup (TG) if there is \
+one, and the words. Who uses a frequency is not known: say what the words suggest, and "unclear" when they don't. The \
+words come from automatic speech recognition of noisy audio and contain many errors: misheard numbers, names and places. A \
+sentence that makes no sense is noise: skip it rather than interpret it. Most of this is routine; do not make it sound \
+like an emergency. Be factual: only state what the transcripts support and never invent details. Report a crime, an injury or a \
+fire only if the words clearly say so. Leave out anything that identifies private people: names, phone numbers, license \
+plates, dates of birth, home addresses, students, patients and guests, and what a person looks like; [plate], [number], \
+[name] and [address] mark what was already taken out. Unit numbers, businesses, buildings and streets are fine. Think \
+briefly, then write."""
+
+UHF_REPORT = """Write the summary for these transmissions ({span}). Use this layout, in plain Markdown:
+
+## Overview
+Two to four sentences: how busy it was, who seems to be talking, and what stood out.
+
+## Events
+One bullet per event worth knowing, most important first: **what** (alarm, medical call, security matter, breakdown, delay...), \
+where, which units, what happened in order (with times), and how it ended (resolved / ongoing / unclear). Put two lines in \
+one event only if they are on the same frequency and name the same place, unit or matter. When unsure, keep them \
+apart. If nothing stood out, write "Nothing out of the ordinary."
+
+## Routine traffic
+Short bullets, grouped by kind of work (security rounds, maintenance, buses, deliveries), with rough counts.
+
+## Channels
+One line per frequency that carried real conversation: what it seems to be used for.
+
+Transmissions:
+{lines}"""
+
+UHF_FROM_NOTES = """Here are notes on consecutive parts of {span}, in order. Combine them into one summary (an event that \
+spans parts is one event). Use this layout, in plain Markdown: ## Overview (two to four sentences), ## Events (one bullet \
+each, most important first: what, where, units, what happened with times, how it ended), ## Routine traffic, ## Channels \
+(one line each).
+
+{notes}"""
+
+# kind -> the report, a part's notes, the parts together, and what the model is told first
+PROMPTS = {"p25": (REPORT, NOTES, FROM_NOTES, SYSTEM), "safety": (SAFETY_REPORT, SAFETY_NOTES, SAFETY_FROM_NOTES, SAFETY_SYSTEM),
+           "uhf": (UHF_REPORT, SAFETY_NOTES, UHF_FROM_NOTES, UHF_SYSTEM)}
+
 # what Whisper writes for noise
 NOISE = {"the end", "we'll be right back", "i love you", "thanks for watching", "thank you for watching"}
 
 
 def safety_lines(recs: List[dict], since: float = 0.0) -> List[str]:
-    """Public-safety transmissions with words, private details taken out first (a records check is left out whole):
-    "HH:MM:SS 42.5000 CHP San Jose: words"."""
+    """Public-safety and UHF transmissions with words, private details taken out first (a records check is left out whole):
+    "HH:MM:SS 42.5000 CHP San Jose: words", or "HH:MM:SS 452.3500 TG 12: words" for DMR."""
     from .incidents import group_of, redact
     names = {"chp-sj": " CHP San Jose", "chp-east": " CHP East Bay", "chp-rwc": " CHP Redwood City"}
     out = []
@@ -139,7 +182,8 @@ def safety_lines(recs: List[dict], since: float = 0.0) -> List[str]:
         text = redact(text)
         if text.startswith("(records check"):
             continue
-        out.append(f'{time.strftime("%H:%M:%S", time.localtime(r["t0"]))} {r["freq_hz"] / 1e6:.4f}{names.get(group_of(r["freq_hz"]), "")}: {text}')
+        tg = f' TG {r["tg"]}' if r.get("tg") is not None else ""
+        out.append(f'{time.strftime("%H:%M:%S", time.localtime(r["t0"]))} {r["freq_hz"] / 1e6:.4f}{names.get(group_of(r["freq_hz"]), "")}{tg}: {text}')
     return out
 
 
@@ -265,8 +309,8 @@ def span_text(minutes: int, lines: List[str]) -> str:
 
 def summarize(lines: List[str], minutes: int, say=lambda s: None, kind: str = "p25") -> str:
     span = span_text(minutes, lines)
-    report, part_notes, combine, how = ((SAFETY_REPORT, SAFETY_NOTES, SAFETY_FROM_NOTES, {"system": SAFETY_SYSTEM}) if kind == "safety"
-                                         else (REPORT, NOTES, FROM_NOTES, {}))
+    report, part_notes, combine, system = PROMPTS[kind]
+    how = {"system": system}
     parts = chunks(lines)
     if len(parts) == 1:
         say(f"reading {len(lines)} transmissions…")

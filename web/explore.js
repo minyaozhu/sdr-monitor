@@ -188,6 +188,24 @@ function drawServices(g, w, X, t) {
     if (name) { g.fillStyle = t.text; g.fillText(name, (x + x2) / 2, 13); }
   }
 }
+// Wi-Fi's channel numbers, under the services: a line as wide as each 20 MHz channel; those between 1, 6 and 11 only where there's room
+function drawWifi(g, w, X, t) {
+  const [lo, hi] = st.view, ink = t.name === 'light' ? '#6a3fe0' : '#b79cff', put = [];
+  g.textAlign = 'center'; g.lineJoin = 'round';
+  const text = (s, x, c) => { g.strokeStyle = t.bg; g.lineWidth = 3; g.strokeText(s, x, TOP + 13); g.fillStyle = c; g.fillText(s, x, TOP + 13); };
+  for (const [f, n, main] of WIFI_CH) {
+    const a = (f - 10) * 1e6, b = (f + 10) * 1e6; if (!main || b <= lo || a >= hi) continue;
+    const x = Math.max(0, X(a) + 2), x2 = Math.min(w, X(b) - 2); if (x2 <= x) continue;
+    g.fillStyle = ink; g.fillRect(x, TOP + 18, x2 - x, 3);
+    const s = `Ch ${n}`, half = g.measureText(s).width / 2 + 3; if (x2 - x < 2 * half) continue;
+    const at = clamp(X(f * 1e6), x + half, x2 - half); text(s, at, ink); put.push([at, half]);      // partly out of view: on the part that shows
+  }
+  if (5e6 / (hi - lo) * w >= 22) for (const [f, n, main] of WIFI_CH) {
+    const x = X(f * 1e6); if (main || x < 10 || x > w - 10 || put.some(([at, half]) => Math.abs(at - x) < half + 10)) continue;
+    text(n, x, t.muted);
+  }
+  g.lineWidth = 1;
+}
 // Channels with a fixed use (US), MHz
 const KNOWN = [[2.5, 'WWV'], [5, 'WWV'], [10, 'WWV'], [15, 'WWV'], [20, 'WWV'], [25, 'WWV'], [121.5, 'Air emergency'],
   [156.3, 'Marine 6'], [156.45, 'Marine 9'], [156.6, 'Marine 12'], [156.65, 'Marine 13'], [156.7, 'Marine 14'], [156.8, 'Marine 16'], [157.1, 'Marine 22A'],
@@ -332,7 +350,7 @@ function drawSpec() {
   }
   passband(g, w, h - B);
   if (avg) drawMarks(g, w, h, X, Y, t); else spots = [];
-  drawServices(g, w, X, t);
+  drawServices(g, w, X, t); drawWifi(g, w, X, t);
 }
 
 // ------------------------------------------------------------------ the map
@@ -397,6 +415,7 @@ function drawMap() {
 // Pointing at the map: what could be heard there, the range's listening opportunities (bands.js)
 let tipFor = null, tipAt = null;                         // the card shown first; the pointer's place on the page
 const oppOn = (o) => o.on || (o.range ? [o.range] : []);
+const look = (o) => (o.wifi ? 'wifi' : o.verdict);          // its colour
 const oppWidth = (o) => oppOn(o).reduce((w, [a, b]) => w + b - a, 0);
 function oppFound(o) {                                   // what the last survey had there
   const parts = oppOn(o), s0 = stepMhz(), lo = R().lo;
@@ -406,7 +425,7 @@ function oppFound(o) {                                   // what the last survey
   const top = l.reduce((x, s) => (s.max > x.max ? s : x));
   return `${l.length} signal${l.length === 1 ? '' : 's'}; strongest +${Math.round(top.max)} dB at ${mhz(top.mhz * 1e6)} MHz`;
 }
-const oppCard = (o) => `<article><div class="top"><h3>${esc(o.title)}</h3><span><i class="${o.verdict}"></i>${esc(o.label)}</span></div>
+const oppCard = (o) => `<article><div class="top"><h3>${esc(o.title)}</h3><span><i class="${look(o)}"></i>${esc(o.label)}</span></div>
   <div class="muted">${oppFreq(o)}</div>${oppMore(o)}</article>`;
 const oppFreq = (o) => esc(o.freq) + (o.effort ? ' · ' + esc(o.effort) : '');
 const oppMore = (o) => `<dl>
@@ -418,7 +437,8 @@ const oppMore = (o) => `<dl>
 function drawOpps() {                                    // the bar over the map: the narrowest on top, as the tooltip picks
   const r = R(), pc = (v) => (v - r.lo) / (r.hi - r.lo) * 100;
   $('opps').innerHTML = [...r.opps].sort((a, b) => oppWidth(b) - oppWidth(a)).flatMap((o) => oppOn(o).map(([a, b]) => [Math.max(a, r.lo), Math.min(b, r.hi), o]))
-    .filter(([a, b]) => b > a).map(([a, b, o]) => `<i class="${o.verdict}" data-id="${o.id}" style="left:${pc(a)}%;width:${pc(b) - pc(a)}%"></i>`).join('');
+    .filter(([a, b]) => b > a).map(([a, b, o]) => `<i class="${look(o)}" data-id="${o.id}" style="left:${pc(a)}%;width:${pc(b) - pc(a)}%">${o.wifi ? 'Wi-Fi' : ''}</i>`).join('');
+  $('wifiKey').hidden = !r.opps.some((o) => o.wifi);
   litOpp();
 }
 function litOpp() { const o = tipFor || st.opp; for (const i of $('opps').children) i.classList.toggle('lit', !!o && i.dataset.id === o.id); }
@@ -431,7 +451,7 @@ function showTip() {
   tipFor = l[0] || null;                                 // the most particular one in full, wider ones by name
   el.innerHTML = `<div class="head"><b>${l.length ? 'Listening opportunities' : 'No listening opportunity listed here'}</b><span class="num">${f.toFixed(hf() ? 2 : 1)} MHz</span></div>
     <div class="muted">${esc(bandOf(f))}</div>${l.length ? oppCard(l[0]) : ''}
-    ${l.slice(1).map((o) => `<article><div class="top"><span>${esc(o.title)}</span><span><i class="${o.verdict}"></i>${esc(o.label)}</span></div></article>`).join('')}`;
+    ${l.slice(1).map((o) => `<article><div class="top"><span>${esc(o.title)}</span><span><i class="${look(o)}"></i>${esc(o.label)}</span></div></article>`).join('')}`;
   el.hidden = false;
   el.style.left = clamp(tipAt - el.offsetWidth / 2, 8, Math.max(8, innerWidth - el.offsetWidth - 8)) + 'px';
   el.style.top = box.bottom + 8 + 'px';
@@ -454,7 +474,7 @@ function drawOppList() {
   $('oppNote').textContent = R().note || '';
   $('oppList').innerHTML = R().opps.map((o) => {
     const open = o === st.opp, on = oppOn(o), to = on.length ? null : elsewhere(o);
-    return `<div class="opp${open ? ' open' : ''}" data-id="${o.id}"><button aria-expanded="${open}"><b>${esc(o.title)}</b><span>${oppFreq(o)}</span><span><i class="${o.verdict}"></i>${esc(o.label)}</span></button>
+    return `<div class="opp${open ? ' open' : ''}" data-id="${o.id}"><button aria-expanded="${open}"><b>${esc(o.title)}</b><span>${oppFreq(o)}</span><span><i class="${look(o)}"></i>${esc(o.label)}</span></button>
       <div class="more"${open ? '' : ' hidden'}><div class="show">${on.map((p, i) => `<button data-part="${i}">Show ${mhzBand(p)}</button>`).join('')}${to ? `<button data-to="${to}">Show it in ${esc(MAPS[to].name)}</button>` : ''}</div>${oppMore(o)}</div></div>`;
   }).join('');
 }

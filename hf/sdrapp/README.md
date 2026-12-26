@@ -96,7 +96,7 @@ places are the Bay's. 8.33 kHz channels are shown by frequency (118.0083), not b
 | **SSB voice** | The amateur voice bands side by side in one live spectrum and waterfall, with a list of who is talking, listening, and a transcript translated into English. See [SSB voice](#ssb-voice). |
 | **Recovery** | A supervisor restarts radiod when it stops answering (USB unplug, crash) and re-creates every channel with the same SSRC; open pages reconnect and re-create their channel. |
 
-Every tab other than Listen has a **spectrum tile** in its top right corner (`web/minispec.js`), always on that tab's own range: airband 118–137 MHz, the voice windows a tab uses, the decoded bands for FT8 / FT4 / WSPR / CW / SSTV, SSB's section (Amateur 160–10 m) when nothing plays. HF ranges are live from the RX888; a range the B210 isn't on keeps its last picture, dimmed, and says where the B210 is; a click brings it. Public safety's tile shows the band picked with its BAND buttons.
+Every tab other than Listen has a **spectrum tile** in its top right corner (`web/minispec.js`), always on that tab's own range (Explore, Broadcast, SSB, Airband, Public safety and UHF voice have a full-size one instead): the voice windows a tab uses, the decoded bands for FT8 / FT4 / WSPR / CW / SSTV, SSB's section (Amateur 160–10 m) when nothing plays. HF ranges are live from the RX888; a range the B210 isn't on keeps its last picture, dimmed, and says where the B210 is; a click brings it.
 
 ## The B210 and radiod
 
@@ -275,14 +275,27 @@ page moves to it by itself (its live audio follows), unless an older session was
 
 ## Public safety
 
-**Band.** *Low band* (RX888) and *VHF-high* (B210) under the header pick which recordings the page shows. Both are recorded
+**The page** is laid out as the Airband tab (`safety.js`, `safety.css`, shared with UHF voice): the band live on the left (`web/bandscope.js`),
+the incident map on the right, then the transcript beside the incidents, the situation summary, and a timeline by channel. *Play*
+runs the timeline through in a minute, with the map as it stood at each moment. Names on the spectrum are the channels on the air
+(green) or heard in the last five minutes; *D* is digital. A click on one listens to it; a click elsewhere goes to the nearest peak and
+opens an FM channel of the page's own. A clicked transcript line opens its codes, the hinted reading and its incident. *Denoise* works
+as on Airband.
+
+**Band.** *Low band* (RX888) and *VHF-high* (B210) above the map pick which recordings the page shows. Both are recorded
 at the same time as far as the radios allow: the low band always, VHF-high whenever the B210's
 tuner covers it.
 
+**FM stations in the low band.** The RX888 samples at 129.6 MHz, so strong FM broadcast stations fold back to 129.6 MHz
+minus their frequency: KQED (88.5) appears at 41.1 MHz, and most likely KFJC (89.7) at 39.9, KZSU (90.1) at 39.5 and KCSM (91.1)
+at 38.5. They filled more than half of the low band's recordings with wordless noise, so nothing within 10 kHz of these four is
+recorded (a real call there would be missed too), and the spectrum names them in grey. The list is `FM_LEAKS` in
+`hf/voice_session.py`; it is for the Bay Area. An FM broadcast filter on the antenna would remove the cause.
+
 *Follow activity* on this page is tuned for FM dispatch. It follows channels that **carry speech**: each channel's
 share of recent transmissions with words, from the page's own transcripts, counting neighbours within 12.5 kHz (a
-wide data signal shows up on several grid points). The low band has strong channels that key up all day with
-data, tones or carrier and no words (41.1 MHz here, ~85 % wordless): picking the strongest keyed signal kept
+wide data signal shows up on several grid points). Some strong channels key up all day with
+data, tones or carrier and no words: picking the strongest keyed signal kept
 landing on them. A channel needs a third of its recent transmissions with words to be followed (new channels
 earn their place after a couple of transmissions), the most talkative goes first, a key-up within 5 kHz of the
 channel playing counts as that channel, and a channel that usually has words (≥ 0.7) cuts in on one that rarely
@@ -554,7 +567,8 @@ found at least 14 busy channels here (451.39–454.34 and 461.82–464.72 MHz, b
 T-band (470–512 MHz; 483.31 and 490.21 MHz came and went) isn't covered yet. Recordings go to
 `data/vhf/uhf/<stamp>` and are deleted after 7 days. `/api/uhf`, `/api/uhf/transmissions`,
 `/api/uhf/clip/{session}/{name}`. Page `uhfvoice.html` is the Public safety page's script (`safety.js`)
-with `<html data-service="uhf">`: same transcript, timeline and live listening, no incidents map.
+with `<html data-service="uhf">`: same spectrum, transcript, timeline and live listening; its map has the places calls name, and there are no incidents. The summary button is there too, with instructions for business radio
+(`GET/POST /api/uhf/summary?minutes=`), worked out as Public safety's.
 
 ## Maritime
 
@@ -583,8 +597,8 @@ in a quiet moment (or a minute later regardless), or stays while the page holds 
   frames in which the channel was in view, not just its own samples: a channel not yet open is only sampled
   while keyed, so a blip and an ordinary call a minute later used to read as 100 %. At 128 channels a new
   one closes the idle channel heard longest ago, rather than being refused for the rest of the session. A carrier that comes and goes without voice
-  (a local stuck transmitter) is left out with the **Ignore … MHz** button under the selected transmission
-  (the ignored ones are listed below it; × hears one again). sdrapp keeps the list in
+  (a local stuck transmitter) is left out with the **Ignore … MHz** button in an opened transcript line
+  (the ignored ones are listed beside the *Transcript* heading; × hears one again). sdrapp keeps the list in
   `data/vhf/voice_ignore.json` (`GET`/`POST /api/voice/ignore {"freq_hz", "ignore"}`) and the session picks a
   change up within a second: the channel is closed and a transmission in progress dropped. `--ignore MHz,...`
   ignores frequencies from the command line (not undone by the button). Each channel that keys up gets an sdrapp channel
@@ -601,12 +615,14 @@ in a quiet moment (or a minute later regardless), or stays while the page holds 
 **The page** (`/airband.html`, after the Malahit toolkit's
 [Quiet Bridge Arrivals](https://minyaozhu.github.io/malahit-airband-monitor/)):
 
-- A Bay Area map (Leaflet + OpenStreetMap) with 12 airports and their tower/ground/ATIS frequencies
+- The left half is the airband live, 118–137 MHz, as one spectrum and waterfall (`web/bandscope.js`, fed by `/ws/zoom`, so it is sharp
+  at any zoom). The names are the channels on the air (green) or heard in the last five minutes: bigger when stronger, dimmer with
+  age. A click on one listens to it; a click elsewhere opens an AM channel of the page's own there. When the B210 is elsewhere it
+  says where, and a click brings it. Steady carriers are left out unless they are on a listed frequency (an ATIS).
+- The right half is a Bay Area map (Leaflet + OpenStreetMap) with 12 airports and their tower/ground/ATIS frequencies
   (`web/bayair.js`, from AirNav / the FAA Chart Supplement). An airport lights up with the latest words while one
-  of its frequencies is on the air; NorCal sectors show as chips under the map.
-- **Spectrum tile**: the whole airband, 118–137 MHz, live while the B210 is on it; otherwise the last picture, with how old
-  it is. **Zoom in** shows the channel being listened to, close up. ★ saves the current view as
-  the default for that browser, ⌂ returns to it.
+  of its frequencies is on the air. ★ saves the current view as the default for that browser, ⌂ returns to it. **Planes + tracks** shows or hides the
+  aircraft; with no source of them it turns the online feed on. The wheel zooms the map only after a click on it.
 - Flights are picked out of the transcripts (airline + number, joining split numbers like "United 15, 75";
   or the number ending a read-back) and phases from key words. A flight talking to a tower sits at that
   airport; one with NorCal Approach sits along the SFO Quiet Bridge arrival path at the furthest stage it has
@@ -618,11 +634,14 @@ in a quiet moment (or a minute later regardless), or stays while the page holds 
   open (`sdrapp/adsb.py`; adsb.fi allows 1 request/s for personal, non-commercial use, with attribution).
   Scrubbing the timeline moves the planes to where they were then. A flight named in a transcript is matched
   to its ADS-B call sign ("American 2105" → AAL2105; a bare "…5616" only if exactly one airline flight ends in
-  it), ringed and labelled, and the transmission's detail shows where it really was when it talked.
+  it), ringed and labelled, and the opened transcript line shows where it really was when it talked.
 - **Listen**: *Follow activity* (default) stays on a channel while it is active and jumps to whoever is on
   the air once it has been quiet for 0.8 s; or *Loudest*, or one frequency.
-- Timeline with one lane per flight, scrub/Play, and the transcript log with a play button on every line
-  (*play on* carries on through the next transmissions); click a call to read it (both readings). Earlier sessions are in the *Session* menu.
+  *Denoise* (strong unless changed) works on the live sound only (`web/denoise.js`); one denoiser runs on across channels, so that
+  joining a call halfway doesn't take the voice for noise: on 60 recorded calls it took 2 dB off the first words instead of 3, and 14 off the quiet.
+- Below both, the transcript, with a play button on every line (*Play on* carries on through the next transmissions). A click on a
+  line opens its other reading, the kind of call and **Ignore**. Earlier sessions are in the *Session* menu.
+- At the bottom, the timeline: one lane per flight, saying where it is, with scrub and Play.
 
 API: `GET /api/adsb?since=` (aircraft and track points newer than `since`), `GET /api/airband?session=` (status, sessions), `GET /api/airband/transmissions?session=&after=`,
 `GET /api/airband/clip/{session}/{wav}`.

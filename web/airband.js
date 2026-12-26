@@ -82,7 +82,6 @@ const clips = clipPlayer({
   url: (r) => `/api/airband/clip/${S.session}/${r.clip}`,
   next: (r) => S.recs.find((x) => x.t0 > r.t0) || null,                  // play on: the next one in time
   onStart: () => listenOff(),
-  onState: (r) => { $('clip').textContent = r && S.sel && r.i === S.sel.i ? 'Stop' : 'Play clip'; },
 });
 
 function derive() {
@@ -121,8 +120,8 @@ if (window.statsReset) statsReset.onChange(() => {
 
 // ------------------------------------------------------------------ timeline
 const tl = $('timeline'), axis = $('tlAxis');
-const TL_ROWS = 20, LIST_ROWS = 10;        // shown at once; the rest by scrolling
-const LEFT = 150, RIGHT = 20, LANE = 32, TOP = 26, W = 1000;
+const cutTo = (x, n) => (x.length > n ? x.slice(0, n - 1) + '…' : x);
+const LEFT = 230, RIGHT = 20, LANE = 30, TOP = 24;
 function range() {
   const now = Date.now() / 1000;
   const t1 = S.live ? now : (S.recs.length ? S.recs[S.recs.length - 1].t1 + 30 : now);
@@ -131,12 +130,11 @@ function range() {
 }
 function drawTimeline() {
   const [T0, T1] = range();
-  const H = TOP + Math.max(1, S.flights.length) * LANE + 10;
+  const W = Math.max(760, $('tlBox').clientWidth), H = TOP + Math.max(1, S.flights.length) * LANE + 10;
   axis.setAttribute('viewBox', `0 0 ${W} ${TOP}`);          // the time scale stays put above the scrolling rows
   tl.setAttribute('viewBox', `0 ${TOP} ${W} ${H - TOP}`);
   axis.innerHTML = tl.innerHTML = '';
-  const px = axis.getBoundingClientRect().width / W;
-  $('tlBox').style.maxHeight = px && S.flights.length > TL_ROWS ? `${Math.round((TOP + TL_ROWS * LANE) * px) + 4}px` : '';
+  axis.style.height = `${TOP}px`; tl.style.height = `${H - TOP}px`;
   const x = (s) => LEFT + (s - T0) / (T1 - T0) * (W - LEFT - RIGHT);
   const stepMin = [1, 2, 5, 10, 15, 30, 60].find((m) => (T1 - T0) / 60 / m <= 14) || 60;
   for (let s = Math.ceil(T0 / 60 / stepMin) * stepMin * 60; s <= T1; s += stepMin * 60) {
@@ -146,8 +144,8 @@ function drawTimeline() {
   S.flights.forEach((f, li) => {
     const y = TOP + li * LANE + LANE / 2;
     el('line', {x1: LEFT, x2: W - RIGHT, y1: y, y2: y, stroke: 'var(--line)', 'stroke-width': 1, 'stroke-dasharray': '2 3'}, tl);
-    el('text', {x: 12, y: y - 2, class: 'lane'}, tl).textContent = f.name;
-    el('text', {x: 12, y: y + 12, class: 'lanesub'}, tl).textContent = `${f.n} calls · ${f.freqs.size > 2 ? f.freqs.size + ' channels' : [...f.freqs].map(mhz).join(' ')}`;
+    el('text', {x: 12, y: y - 1, class: 'lane'}, tl).textContent = f.name;
+    el('text', {x: 12, y: y + 11, class: 'lanesub'}, tl).textContent = cutTo(`${f.n} call${f.n > 1 ? 's' : ''} · ${f.id !== '?' && f.where ? f.where : f.freqs.size > 2 ? f.freqs.size + ' channels' : [...f.freqs].map(mhz).join(' ')}`, 38);
   });
   for (const r of S.recs) {
     const li = S.fIndex.get(r.f);
@@ -168,7 +166,7 @@ function drawTimeline() {
 // the air, with the latest words), flights at the airport whose tower/ground they're talking to, or
 // along the SFO Quiet Bridge arrival flow when they're with NorCal Approach.
 // zoomSnap 0.25: finer zoom steps, so a saved view can be just right
-const map = L.map('map', {zoomControl: true, attributionControl: true, zoomSnap: 0.25, zoomDelta: 0.5}).setView([37.62, -122.16], 9);   // homeView() below puts it in place
+const map = L.map('map', {zoomControl: true, scrollWheelZoom: false, attributionControl: true, zoomSnap: 0.25, zoomDelta: 0.5}).setView([37.62, -122.16], 9);   // homeView() below puts it in place
 // Leaflet measures its box when created; fonts and the panel layout settle later, so measure again
 // Default view: whatever was saved with ★ (kept in this browser), else DEFAULT_VIEW
 const VIEW_KEY = 'airband.mapView';
@@ -211,6 +209,8 @@ new ResizeObserver(() => map.invalidateSize()).observe($('map'));
 L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {      // darkened by CSS in dark mode
   maxZoom: 15, attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
 }).addTo(map);
+// As the spectrum: after a click on the map the wheel zooms it; else it scrolls the page
+document.addEventListener('pointerdown', (e) => { const on = !!e.target.closest('#map'); map.scrollWheelZoom[on ? 'enable' : 'disable'](); $('map').classList.toggle('wheel', on); }, true);
 const cssv = (n) => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
 // SFO Quiet Bridge Visual 28R, roughly: up from the south-east, along the San Mateo Bridge, to SFO
 const STAGE = [[37.30, -121.86], [37.42, -121.97], [37.52, -122.03], [37.61, -122.08], [37.585, -122.20], [37.60, -122.28]];
@@ -249,17 +249,9 @@ function drawMap() {
       else A.say.setContent(html);
     } else if (A.say) { A.say.remove(); A.say = null; }
   }
-  // approach/departure sectors (not tied to one airport)
-  const secOn = {};
-  for (const r of recent) { const i = freqInfo(r.freq_hz); if (i && i.sector) secOn[`${i.sector} ${mhz(r.freq_hz)}`] = true; }
-  if (S.follow && S.live) for (const f of Object.keys(S.status.keyed || {})) { const i = freqInfo(+f); if (i && i.sector) secOn[`${i.sector} ${mhz(+f)}`] = true; }
-  const heardSec = [...new Set(S.recs.map((r) => { const i = freqInfo(r.freq_hz); return i && i.sector ? `${i.sector} ${mhz(r.freq_hz)}` : null; }).filter(Boolean))].sort();
-  $('sectors').innerHTML = heardSec.map((s) => `<span class="${secOn[s] ? 'on' : ''}">${s}${secOn[s] ? ' · ON AIR' : ''}</span>`).join('');
 
   // flights
   const occupied = {};
-  const list = $('flightList');
-  list.innerHTML = '';
   const seen = new Set();
   for (const f of S.flights) {
     if (f.id === '?') continue;
@@ -273,11 +265,7 @@ function drawMap() {
     if (real) {                                                // real position from ADS-B: no guessing
       if (p) { p.remove(); delete pl[f.id]; }
       const st = acAt(real, t);
-      const li = document.createElement('li');
-      li.innerHTML = `<span><b>${esc(f.name)}</b> <span style="color:var(--magenta)">ADS-B</span></span><span>${st ? esc(acLine(real, st)) : 'no position'} · ${hms(lastAny.t0)}</span>`;
-      li.style.cursor = 'pointer';
-      li.addEventListener('click', () => select(lastAny));
-      list.appendChild(li);
+      f.where = st ? acLine(real, st) : '';
       continue;
     }
     let pos, where;
@@ -299,14 +287,9 @@ function drawMap() {
       pl[f.id] = L.marker(pos, {icon: planeIcon(f.name, sel), zIndexOffset: 500}).addTo(map)
         .on('click', () => { const r = S.recs.filter((x) => x.f === f.id && x.t0 <= S.cursor).pop(); if (r) select(r); });
     } else { p.setLatLng(pos); p.setIcon(planeIcon(f.name, sel)); }
-    const li = document.createElement('li');
-    li.innerHTML = `<span><b>${esc(f.name)}</b></span><span>${esc(where)} · ${hms(lastAny.t0)}</span>`;
-    li.style.cursor = 'pointer';
-    li.addEventListener('click', () => select(lastAny));
-    list.appendChild(li);
+    f.where = where;
   }
   for (const id in pl) if (!seen.has(id)) { pl[id].remove(); delete pl[id]; }
-  if (!list.children.length) list.innerHTML = '<li><span>No flights identified yet</span><span></span></li>';
 }
 
 // ------------------------------------------------------------------ aircraft (ADS-B, adsb.fi)
@@ -348,7 +331,7 @@ async function pollAdsb() {
     }
     for (const [hx, e] of AC.planes) if (!here.has(hx)) { e.marker && e.marker.remove(); e.line && e.line.remove(); AC.planes.delete(hx); }
     AC.since = d.now - 30;          // a little overlap: a position can arrive a few seconds late
-    drawAircraft();
+    drawAircraft(); drawPlanesBtn();
     $('acPark').textContent = AC.local && AC.local.live ? 'Back to airband voice' : 'Track aircraft at 1090 MHz';
   } catch (e) { AC.error = e.message; }
   const here = [...AC.planes.values()].filter((e) => heardHere(e.a)).length;
@@ -404,7 +387,7 @@ function adsbFor(fid) {
 }
 
 function drawAircraft() {
-  if (!AC.show) { acLayer.clearLayers(); trailLayer.clearLayers(); AC.planes.forEach((e) => { e.marker = e.line = null; }); return; }
+  if (!AC.show) { acLayer.clearLayers(); trailLayer.clearLayers(); AC.planes.forEach((e) => { e.marker = e.line = null; e.key = ''; }); return; }
   const t = S.cursor, z = map.getZoom();
   const matched = new Map();             // hex -> transcript flight
   for (const f of S.flights) { const e = adsbFor(f.id); if (e) matched.set(e.a.hex, f); }
@@ -441,18 +424,32 @@ function drawAircraft() {
     } else if (e.line) { e.line.remove(); e.line = null; }
   }
 }
-$('acShow').addEventListener('change', () => { AC.show = $('acShow').checked; drawAircraft(); });
-$('acTrails').addEventListener('change', () => { AC.trails = $('acTrails').checked; drawAircraft(); });
-$('acFeed').addEventListener('change', async () => {
-  const on = $('acFeed').checked;
+// The button on the map: the planes and their tracks together. Where none can show (the online feed is off and the B210 isn't
+// at 1090 MHz) it turns the feed on
+let planesBtn = null;
+const planesOn = () => AC.show && (AC.feed !== false || !!(AC.local && AC.local.live) || AC.planes.size > 0);
+function drawPlanesBtn() { if (planesBtn) { planesBtn.setAttribute('aria-pressed', String(planesOn())); planesBtn.title = planesOn() ? 'Hide the planes and their tracks' : 'Show the planes and their tracks'; } }
+async function togglePlanes() {
+  const on = !planesOn(); AC.show = AC.trails = on;
+  try { localStorage.setItem('airband.planes', on ? '1' : '0'); } catch (e) { /* private window */ }
+  drawAircraft(); drawPlanesBtn();
+  if (on && !planesOn()) { $('acFeed').checked = true; await setFeed(true); }
+}
+try { AC.show = AC.trails = localStorage.getItem('airband.planes') !== '0'; } catch (e) { /* private window */ }
+new (L.Control.extend({options: {position: 'topright'}, onAdd() {
+  planesBtn = L.DomUtil.create('button', 'planes'); planesBtn.type = 'button'; planesBtn.textContent = '✈ Planes + tracks';
+  L.DomEvent.disableClickPropagation(planesBtn); L.DomEvent.on(planesBtn, 'click', togglePlanes); drawPlanesBtn(); return planesBtn;
+}}))().addTo(map);
+async function setFeed(on) {
   try {
-    await fetch('/api/adsb/feed', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({on})});
+    const r = await fetch('/api/adsb/feed', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({on})}); if (!r.ok) throw new Error(r.statusText);
     AC.since = 0;                          // fetch every trail again: the other source's aircraft come and go
     for (const e of AC.planes.values()) { e.marker && e.marker.remove(); e.line && e.line.remove(); }
     AC.planes.clear();
     await pollAdsb();
-  } catch (e) { $('acFeed').checked = !on; }
-});
+  } catch (e) { $('acFeed').checked = !on; $('acStatus').textContent = 'could not switch the feed: ' + e.message; }
+}
+$('acFeed').addEventListener('change', () => setFeed($('acFeed').checked));
 // the latest hop: "6 s at 1090 MHz every 15 s, channels busy 12%" (the hops adapt to how busy voice is)
 function hopText(l) {
   if (l.live) return `decoding 1090 MHz, ${l.per_min} messages a minute`;
@@ -487,36 +484,30 @@ pollAdsb(); setInterval(pollAdsb, 5000);
 function select(r, moveTime) {
   S.sel = r;
   if (moveTime && !(S.follow && S.live)) S.cursor = r.t0 + 0.5;
-  $('dTime').textContent = hms(r.t0);
-  $('dFlight').textContent = r.cs ? r.cs.name : 'Unattributed';
-  $('dPhase').textContent = PH[r.ph].label; $('dPhase').style.color = `var(${PH[r.ph].c})`;
-  $('dRaw').textContent = r.text ? `“${r.text}”` : '(no speech recognised)';
-  $('dAtc').textContent = r.text_atc && r.text_atc !== r.text ? `with ATC hint: “${r.text_atc}”` : '';
-  $('dMeta').textContent = `${mhz(r.freq_hz)} MHz${freqInfo(r.freq_hz) ? ' (' + freqInfo(r.freq_hz).label + ')' : ''} · ${(r.t1 - r.t0).toFixed(1)} s · +${r.peak_db} dB over the floor`;
-  const real = r.f ? adsbFor(r.f) : null, st = real ? acAt(real, r.t0) : null;
-  if (st) $('dMeta').textContent += `\nADS-B (${real.a.only_here ? 'this receiver' : 'adsb.fi'}): ${acLine(real, st)}${real.a.heard_here ? '; ' + heardLine(real.a) : ''}`;
-  $('dMeta').style.whiteSpace = 'pre-line';
-  $('clip').disabled = false;
-  $('clip').textContent = clips.playing && clips.playing.i === r.i ? 'Stop' : 'Play clip';
-  if (IGN) drawIgnored();
   document.querySelectorAll('#log li').forEach((li) => li.classList.toggle('sel', +li.dataset.i === r.i));
   render();
 }
+// A clicked line opens: what kind of call, the other reading, where the aircraft was, and Ignore for its frequency
+function more(r) {
+  const real = r.f ? adsbFor(r.f) : null, st = real ? acAt(real, r.t0) : null, on = IGN.hz.has(ignKey(r.freq_hz)), c = `var(${PH[r.ph].c})`;
+  return `<div class="more"><span style="color:${c}">${PH[r.ph].label}</span><span>${esc(r.cs ? r.cs.name : 'Flight not named')} · ${(r.t1 - r.t0).toFixed(1)} s · +${r.peak_db} dB</span>
+    ${r.text_atc && r.text_atc !== r.text ? `<span>With air-traffic hints: “${esc(r.text_atc)}”</span>` : ''}${st ? `<span>ADS-B (${real.a.only_here ? 'this receiver' : 'adsb.fi'}): ${esc(acLine(real, st))}${real.a.heard_here ? '; ' + esc(heardLine(real.a)) : ''}</span>` : ''}
+    <button type="button" class="ign" data-hz="${r.freq_hz}" title="Stop recording and transcribing this frequency, e.g. a carrier with no voice">${on ? 'Hear' : 'Ignore'} ${mhz(r.freq_hz)} MHz${on ? ' again' : ''}</button></div>`;
+}
 function drawLog() {
   const items = S.recs.slice(-300).reverse();
-  $('log').innerHTML = items.map((r) => `<li data-i="${r.i}" class="${S.sel === r ? 'sel' : ''}">${clips.button(r)}<span class="t">${hms(r.t0)}</span>
-    <span class="f">${mhz(r.freq_hz)} ${esc(freqInfo(r.freq_hz)?.label.split(' ').slice(0, 2).join(' ') || '')}</span><span>${r.text ? esc(r.text) : '<span class="t">(no speech)</span>'}</span></li>`).join('')
-    || '<li><span></span><span class="t">—</span><span></span><span class="t">Nothing yet.</span></li>';
+  $('log').innerHTML = items.map((r) => `<li data-i="${r.i}" class="${S.sel === r ? 'sel' : ''}">${clips.button(r)}<span class="num muted">${hms(r.t0)}</span>
+    <span class="num muted">${mhz(r.freq_hz)} ${esc(freqInfo(r.freq_hz)?.label.split(' ').slice(0, 2).join(' ') || '')}</span><span class="said${r.text ? '' : ' muted'}">${r.text ? esc(r.text) : '(no words)'}</span>${S.open === r.i ? more(r) : ''}</li>`).join('')
+    || '<li class="none muted">Nothing yet.</li>';
 }
 $('log').addEventListener('click', (e) => {
-  const li = e.target.closest('li[data-i]');
-  if (!li) return;
-  const r = S.recs.find((x) => x.i === +li.dataset.i);
+  const li = e.target.closest('li[data-i]'), r = li && S.recs.find((x) => x.i === +li.dataset.i); if (!r) return;
   if (e.target.closest('.clipplay')) { clips.toggle(r); if (S.sel !== r) select(r, true); return; }
-  select(r, true);
+  if (e.target.closest('.ign')) { askIgnore(r); return; }
+  if (e.target.closest('.more') || String(getSelection())) return;       // reading or copying it
+  S.open = S.open === r.i ? null : r.i; select(r, true); drawLog();
 });
 $('playOn').addEventListener('change', (e) => { clips.playOn = e.target.checked; });
-$('clip').addEventListener('click', () => { if (S.sel) clips.toggle(S.sel); });
 
 // ------------------------------------------------------------------ ignored frequencies (voice_session.py skips them)
 var IGN = {hz: new Set()};          // var: select() may run before this line
@@ -524,39 +515,35 @@ const ignKey = (hz) => Math.round(hz);
 function drawIgnored() {
   const list = [...IGN.hz].sort((a, b) => a - b);
   $('ignored').innerHTML = list.length
-    ? 'Ignored: ' + list.map((h) => `<button type="button" class="clipbtn unign" data-hz="${h}" title="Hear ${mhz(h)} MHz again">${mhz(h)} MHz ×</button>`).join(' ')
+    ? 'Ignored: ' + list.map((h) => `<button type="button" class="unign" data-hz="${h}" title="Hear ${mhz(h)} MHz again">${mhz(h)} MHz ×</button>`).join(' ')
     : '';
-  const r = S.sel, on = r && IGN.hz.has(ignKey(r.freq_hz));
-  $('ignoreF').disabled = !r;
-  $('ignoreF').textContent = r ? (on ? `Hear ${mhz(r.freq_hz)} MHz again` : `Ignore ${mhz(r.freq_hz)} MHz`) : 'Ignore this frequency';
 }
 async function setIgnored(hz, ignore) {
   const r = await fetch('/api/voice/ignore', {method: 'POST', headers: {'Content-Type': 'application/json'},
                                               body: JSON.stringify({freq_hz: hz, ignore})});
   if (!r.ok) { alert(`Couldn't change it: ${r.statusText}`); return; }
-  IGN.hz = new Set((await r.json()).hz.map(ignKey)); drawIgnored();
+  IGN.hz = new Set((await r.json()).hz.map(ignKey)); drawIgnored(); drawLog();
 }
 async function pollIgnored() {
   try { IGN.hz = new Set((await api('/api/voice/ignore')).hz.map(ignKey)); drawIgnored(); } catch (e) { /* sdrapp restarting */ }
 }
-$('ignoreF').addEventListener('click', () => {
-  const r = S.sel; if (!r) return;
+function askIgnore(r) {
   const on = IGN.hz.has(ignKey(r.freq_hz));
   if (!on && !confirm(`Ignore ${mhz(r.freq_hz)} MHz? Nothing on it will be recorded or transcribed until you turn it back on.`)) return;
   setIgnored(r.freq_hz, !on);
-});
+}
 $('ignored').addEventListener('click', (e) => { const b = e.target.closest('.unign'); if (b) setIgnored(+b.dataset.hz, false); });
 pollIgnored(); setInterval(pollIgnored, 15000);
 
 function render() {
   if (S.follow && S.live) S.cursor = Date.now() / 1000;
-  drawTimeline(); drawMap(); drawAircraft();
-  const li = $('flightList').children;
-  $('flightList').style.maxHeight = li.length > LIST_ROWS ? `${li[LIST_ROWS].offsetTop - li[0].offsetTop}px` : '';
+  drawMap(); drawTimeline(); drawAircraft();
 }
 
 // ------------------------------------------------------------------ channels + live audio
-const audio = {ctx: null, gain: null, ws: null, next: 0, ssrc: null, on: false, lastKey: 0};
+const audio = {ctx: null, gain: null, ws: null, next: 0, ssrc: null, on: false, lastKey: 0, den: null, rate: 0};
+try { $('nr').value = localStorage.getItem('airband.denoise') ?? '18'; } catch (e) { /* private window */ }
+$('nr').addEventListener('change', () => { try { localStorage.setItem('airband.denoise', $('nr').value); } catch (e) { /* private window */ } if (audio.den) audio.den.floor = +$('nr').value; });
 function loudest() {
   const t = Date.now() / 1000 - 30 * 60;
   const by = {};
@@ -571,7 +558,9 @@ function loudest() {
 // Follow: stay on the channel being heard while it's active; once it has been quiet for SILENT_MS,
 // jump to whichever channel is on the air (the strongest, if several). Nobody on the air: stay put.
 const SILENT_MS = 800;
-const freqOf = (ssrc) => Object.entries(S.status.channels || {}).find(([, s]) => s === ssrc)?.[0];
+// a frequency clicked where the voice session has no channel: one of this page's own
+const own = {freq: null, ssrc: null, job: 0};
+const freqOf = (ssrc) => ssrc != null && ssrc === own.ssrc ? String(own.freq) : Object.entries(S.status.channels || {}).find(([, s]) => s === ssrc)?.[0];
 function wantedSsrc() {
   const ch = S.status.channels || {};
   const mode = $('chan').value;
@@ -585,7 +574,7 @@ function wantedSsrc() {
     if (on.length) { audio.lastKey = Date.now(); return ch[on[0][0]]; }
     return audio.ssrc || (loudest() ? ch[loudest()] : Object.values(ch)[0]);
   }
-  return ch[mode];
+  return mode === 'own' ? own.ssrc : ch[mode];
 }
 function followTick() {
   if (!audio.on || $('chan').value !== 'follow') return;
@@ -617,13 +606,16 @@ function connect(ssrc) {
     const out = buf.getChannelData(0);
     let mean = 0; for (let i = 0; i < pcm.length; i++) mean += pcm[i]; mean /= pcm.length;   // AM: drop the carrier's DC
     for (let i = 0; i < pcm.length; i++) out[i] = (pcm[i] - mean) / 32768;
+    // One denoiser for all channels: it knows the noise already when Follow joins a call halfway, and doesn't take the voice for it
+    if (!audio.den || audio.rate !== rate) { audio.den = new Denoiser(rate); audio.rate = rate; audio.den.floor = +$('nr').value; }
+    buf.copyToChannel(audio.den.run(out), 0);
     const src = audio.ctx.createBufferSource();
     src.buffer = buf; src.connect(audio.gain);
     const now = audio.ctx.currentTime;
     if (audio.next < now + 0.05 || audio.next > now + 1.0) audio.next = now + 0.2;
     src.start(audio.next); audio.next += buf.duration;
   };
-  ws.onclose = () => { if (audio.ws === ws && audio.on) setTimeout(() => audio.on && connect(wantedSsrc()), 1000); };
+  ws.onclose = (e) => { if (audio.ws !== ws || !audio.on) return; if (e.code === 4404 && ssrc === own.ssrc) { own.ssrc = null; setTimeout(() => { if (audio.on && $('chan').value === 'own') listenTo(own.freq); }, 1000); return; } setTimeout(() => audio.on && connect(wantedSsrc()), 1000); };
   audio.ws = ws;
 }
 function listenOff() {                    // another page started playing
@@ -644,8 +636,9 @@ $('listen').addEventListener('click', () => {
   $('listen').textContent = audio.on ? 'Stop' : 'Listen';
   $('listen').classList.toggle('on', audio.on);
 });
-$('vol').addEventListener('input', () => { if (audio.gain) audio.gain.gain.value = +$('vol').value; });
-$('chan').addEventListener('change', () => { $('chan').blur(); if (audio.on) connect(wantedSsrc()); drawChans(); });
+$('vol').addEventListener('input', () => { try { localStorage.setItem('airband.vol', $('vol').value); } catch (e) { /* private window */ } if (audio.gain) audio.gain.gain.value = +$('vol').value; });
+$('chan').addEventListener('change', () => { $('chan').blur(); dropOwn(); if (audio.on) connect(wantedSsrc()); drawChans(); });
+try { $('vol').value = localStorage.getItem('airband.vol') ?? 1; } catch (e) { /* private window */ }
 
 function drawChans() {
   const ch = S.status.channels || {};
@@ -654,32 +647,32 @@ function drawChans() {
   for (const r of S.recs) counts[Math.round(r.freq_hz)] = (counts[Math.round(r.freq_hz)] || 0) + 1;
   const freqs = Object.keys(ch).sort();
   const lf = loudest();
-  setOptions($('chan'), `<option value="follow">Follow activity</option><option value="loudest">Loudest${lf ? ' · ' + mhz(lf) : ''}</option>`
-    + freqs.map((f) => `<option value="${f}">${mhz(+f)}${freqInfo(+f) ? ' ' + freqInfo(+f).label : ''}</option>`).join(''));
+  const cur = freqOf(audio.ssrc), name = (f) => `${mhz(+f)}${freqInfo(+f) ? ' ' + freqInfo(+f).label : ''}`;
+  setOptions($('chan'), `<option value="follow">Follow activity</option><option value="loudest">Loudest${lf ? ' · ' + mhz(lf) : ''}</option>${own.freq ? `<option value="own">${name(own.freq)}</option>` : ''}`
+    + freqs.map((f) => `<option value="${f}">${name(f)}${counts[f] ? ` · ${counts[f]}` : ''}</option>`).join(''));
   if (!$('chan').value) $('chan').value = 'follow';
-  const cur = freqOf(audio.ssrc);
-  $('now').textContent = audio.on && cur ? `playing ${mhz(+cur)}${keyed[cur] != null ? ' · on air' : ''}` : '';
-  chanRows(freqs.map((f) => `<li data-f="${f}" tabindex="0" class="${keyed[f] != null ? 'on' : ''} ${ch[f] === audio.ssrc && audio.on ? 'sel' : ''}"
-      title="${esc(`${mhz(+f)} ${freqInfo(+f) ? freqInfo(+f).label : ''}`)} · ${counts[f] || 0} transmissions${keyed[f] != null ? ' · on the air now' : ''}"><i></i><b>${mhz(+f)}</b><span>${esc(freqInfo(+f) ? freqInfo(+f).label : '')}</span>${counts[f] || 0}</li>`),
-    freqs.filter((f) => keyed[f] != null).length, 'no channels yet');
+  $('now').textContent = audio.on && cur ? `${name(cur)}${keyed[cur] != null ? ' · on the air' : ''}` : '';
 }
-// The channels as two lists side by side; written only when something changed, so a click or a scroll isn't lost
-function chanRows(rows, onAir, none) {
-  const html = rows.join('') || `<li class="none">${none}</li>`, ul = $('chans');
-  $('chanHead').innerHTML = rows.length ? `<span>${rows.length} channel${rows.length > 1 ? 's' : ''} · click one to listen</span>${onAir ? `<b>${onAir} on the air</b>` : ''}` : '';
-  if (ul.dataset.html === html) return;
-  const at = document.activeElement?.closest?.('#chans li')?.dataset.f;
-  ul.style.setProperty('--rows', Math.max(1, Math.ceil(rows.length / 2)));
-  ul.innerHTML = html; ul.dataset.html = html;
-  if (at) ul.querySelector(`li[data-f="${at}"]`)?.focus({preventScroll: true});
-}
-$('chans').addEventListener('keydown', (e) => { if ((e.key === 'Enter' || e.key === ' ') && e.target.dataset.f) { e.preventDefault(); e.target.click(); } });
-$('chans').addEventListener('click', (e) => {
-  const li = e.target.closest('li[data-f]'); if (!li) return;
-  $('chan').value = li.dataset.f;
-  if (!audio.on) $('listen').click(); else connect(wantedSsrc());
+function dropOwn() { own.job++; if (own.ssrc) fetch(`/api/channels/${own.ssrc}`, {method: 'DELETE', keepalive: true}).catch(() => {}); own.ssrc = null; }
+addEventListener('pagehide', dropOwn);
+let noteTimer = null;
+function note(text) { $('note').textContent = text; clearTimeout(noteTimer); noteTimer = setTimeout(() => { $('note').textContent = ''; }, 8000); }
+// A click on the spectrum: the voice session's channel there, else one of our own (it never moves the tuner)
+async function listenTo(f) {
+  f = Math.round(f); const had = Object.keys(S.status.channels || {}).find((k) => Math.abs(+k - f) < STEP / 2); dropOwn();
+  own.freq = had ? null : f; $('chan').blur(); drawChans(); $('chan').value = had || 'own';
+  if (!had) {
+    const job = own.job;
+    if (!audio.on) $('listen').click();                   // sound may start only within the click
+    try {
+      const r = await fetch('/api/channels?radio=b210', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({freq_hz: f, mode: 'am', band: 'vhf', label: 'airband', keep_tuner: true})});
+      const d = await r.json(); if (!r.ok) throw new Error(d.detail || r.statusText);
+      if (job !== own.job) { fetch(`/api/channels/${d.ssrc}`, {method: 'DELETE'}).catch(() => {}); return; }      // a later click
+      own.ssrc = d.ssrc; if (audio.on) connect(own.ssrc);
+    } catch (e) { note('Could not tune: ' + e.message); }
+  } else if (!audio.on) $('listen').click(); else connect(wantedSsrc());
   drawChans();
-});
+}
 
 // ------------------------------------------------------------------ data
 async function loadSession(name) {
@@ -739,19 +732,54 @@ for (const k of ['check', 'alt', 'vec', 'trf', 'app', 'hand', 'other']) {
   s.innerHTML = `<i style="background:var(${PH[k].c})"></i>${PH[k].label}`;
   lg.appendChild(s);
 }
-loadSession().then(() => setInterval(poll, 1500)).catch((e) => { $('dRaw').textContent = 'No airband session yet: ' + e.message; });
+loadSession().then(() => setInterval(poll, 1500)).catch((e) => { $('log').innerHTML = `<li class="none muted">No airband session yet: ${esc(e.message)}</li>`; });
 
-// the spectrum tile (minispec.js): the whole airband, 118-137 MHz. It is live while the receiver
-// is on it, else it keeps its last picture. Channels on the air are marked, the one listened to shaded; Zoom in shows it (or the current window) close up.
-const AIRBAND = [118e6, 137e6];
-window.miniSpecRange = () => {
-  const r = miniSpec.voice(S.status, 'air', audio.on && freqOf(audio.ssrc)
-    ? [{f: +freqOf(audio.ssrc), play: true, width: 25000, label: $('chan').value === 'follow' ? 'following' : 'listening'}] : []);
-  const st = S.status || {}, wins = (st.windows || []).filter((w) => w.service === 'air' && w.hi > w.lo);
-  const on = wins.find((w) => w.name === st.window);
-  const fmt = (f) => (f / 1e6).toFixed(1);
-  return {lo: AIRBAND[0], hi: AIRBAND[1], marks: r ? r.marks : [],
-          label: `Airband ${fmt(AIRBAND[0])}–${fmt(AIRBAND[1])} MHz`,
-          segs: wins.map((w) => ({lo: w.lo, hi: w.hi, label: w.name, on: w === on})),
-          zoom: (r && r.zoom) || (on && on.hi - on.lo < 0.95 * (AIRBAND[1] - AIRBAND[0]) ? {lo: on.lo, hi: on.hi, label: `${on.name} window · ${fmt(on.lo)}–${fmt(on.hi)} MHz`, marks: r ? r.marks : []} : null)};
+// ------------------------------------------------------------------ the spectrum (bandscope.js)
+// The names are the voice session's channels: those on the air, and those heard in the last five minutes.
+const AIRBAND = [118e6, 137e6], STEP = (window.REGION && REGION.air_grid_hz) || 25e3, NAME_S = 300;
+const visible = () => $('scope').clientWidth > 0 && !document.hidden;
+function shortName(f) {
+  const i = freqInfo(f), m = String(+(f / 1e6).toFixed(3)); if (!i) return m;
+  return i.sector ? `${{'NorCal Approach': 'App', 'NorCal Departure': 'Dep', 'Oakland Center': 'Center'}[i.sector] || i.sector.split(' ')[0]} ${m}` : i.label.split('/')[0].replace(/ \(.*/, '');
+}
+// Steady carriers (the receiver's own spurs) are no call: the voice session looks at them again every ten minutes, so this
+// page remembers them. One on a listed frequency may be an ATIS, and stays.
+const steady = new Set();
+function chanNames() {
+  for (const f of S.status.spurs || []) steady.add(String(f));
+  for (const [f, t] of Object.entries(S.status.keyed_t0 || {})) if (S.status.t - t > 60) steady.add(f);
+  const now = Date.now() / 1000, keyed = S.live ? S.status.keyed || {} : {}, last = new Map(), cur = audio.on ? freqOf(audio.ssrc) : null;
+  for (const r of S.live ? S.raw : []) if (now - r.t1 < NAME_S) last.set(String(Math.round(r.freq_hz)), r);
+  return [...new Set([...Object.keys(keyed), ...last.keys(), ...(cur ? [cur] : [])])].filter((f) => f === cur || !steady.has(f) || freqInfo(+f)).map((f) => { const r = last.get(f), on = keyed[f] != null; return {f: +f, text: shortName(+f), on, play: f === cur, db: on ? keyed[f] : r ? r.peak_db : 10, age: on || !r ? 0 : Math.max(0, (now - r.t1) / NAME_S)}; });
+}
+let where = null, coming = 0;                              // where the B210 is (sdrapp/ownership.py); coming: until when it may be on its way
+async function look() { if (!visible()) return; try { where = await api('/api/voice/focus?radio=b210'); } catch (e) { /* restarting */ } if (where && (where.live || []).includes('air')) coming = 0; }
+setInterval(look, 2000); look(); addEventListener('receiver', look);
+function awayText() {
+  if (!where || (where.live || []).includes('air')) return '';
+  if (Date.now() < coming) return 'Tuning the B210…';
+  if (where.busy) return `B210 is busy: ${where.busy}`;
+  if (AC.local && AC.local.live) return 'B210 is tracking aircraft at 1090 MHz. Click for the airband.';
+  const tab = where.owner && where.owner !== 'airband' ? (where.label || '').replace(/^the | tab$/g, '') : '';
+  return `B210 is ${tab ? `on ${tab}` : 'elsewhere'}. Click to tune here.`;
+}
+const scope = BandScope({lo: AIRBAND[0], hi: AIRBAND[1], step: STEP, minSpan: 200e3, shown: visible, names: chanNames, away: awayText, onPick: listenTo,
+  passband: () => { const f = audio.on && freqOf(audio.ssrc); return f ? [+f - 4500, +f + 4500] : null; },
+  onBring: async () => { if (Date.now() < coming || (where && where.busy)) return; coming = Date.now() + 15000; const no = await receiverFocus.claim(); if (no) { coming = 0; note(no); } look(); }});
+$('zin').addEventListener('click', () => scope.zoom(0.5)); $('zout').addEventListener('click', () => scope.zoom(2)); $('zall').addEventListener('click', scope.all);
+$('speed').addEventListener('change', () => { scope.every = +$('speed').value; });
+$('theme').append(specTheme.button());
+
+// One action from a key or the dial (controller.js in the tab shell), and a line for its display
+window.rxControl = (a) => {
+  const cur = +(freqOf(audio.ssrc) || 0), say = (f) => `${mhz(f)} ${freqInfo(f) ? freqInfo(f).label : ''}`.trim();
+  const go = (f) => { f = Math.min(AIRBAND[1], Math.max(AIRBAND[0], Math.round(f / STEP) * STEP)); listenTo(f); return say(f); };
+  switch (a) {
+    case 'tune_up': case 'tune_down': case 'tune_up_fast': case 'tune_down_fast': return cur ? go(cur + (/fast/.test(a) ? 10 : 1) * (/up/.test(a) ? 1 : -1) * STEP) : 'Nothing tuned yet: click a channel';
+    case 'chan_next': case 'chan_prev': { const l = chanNames().map((n) => n.f).sort((x, y) => x - y); if (!l.length) return 'No channel heard yet'; return go(a === 'chan_next' ? l.find((x) => x > cur + 1e3) || l[0] : l.filter((x) => x < cur - 1e3).at(-1) || l.at(-1)); }
+    case 'zoom_in': scope.zoom(0.8); return 'Zoom in'; case 'zoom_out': scope.zoom(1.25); return 'Zoom out';
+    case 'vol_up': case 'vol_down': $('vol').value = +$('vol').value + (a === 'vol_up' ? 0.05 : -0.05); $('vol').dispatchEvent(new Event('input')); return `Volume ${Math.round($('vol').value * 100)}%`;
+    case 'listen': $('listen').click(); return audio.on ? 'Listening' : 'Stopped';
+  }
+  return null;
 };

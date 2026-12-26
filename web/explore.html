@@ -28,7 +28,8 @@ canvas{display:block;width:100%;touch-action:none}
 #oppRow{display:flex;flex-wrap:wrap;gap:2px 14px;margin-top:8px;font-size:12.5px;color:var(--muted)} #oppRow i{display:inline-block;width:14px;height:9px;border-radius:2px;margin-right:5px}
 #mapHit{cursor:pointer;margin-top:4px} #opps{position:relative;height:13px;margin:0 1px 3px;border-radius:3px;overflow:hidden;background:color-mix(in srgb,var(--line) 45%,transparent)}
 #opps i{position:absolute;top:0;bottom:0;min-width:3px;box-shadow:inset 0 0 0 .5px var(--bg)} #opps i.lit{box-shadow:inset 0 0 0 2px var(--ink)}
-i.go{background:#2f9e5b} i.check{background:#e0a020} i.legal{background:repeating-linear-gradient(135deg,#c2416b 0 3px,#e58aa6 3px 5px)} i.no{background:#8b939c}
+i.go{background:#2f9e5b} i.check{background:#e0a020} i.legal{background:repeating-linear-gradient(135deg,#c2416b 0 3px,#e58aa6 3px 5px)} i.no{background:#8b939c} i.wifi{background:#7048e8}
+#opps i.wifi{overflow:hidden;color:#fff;font:700 10px/13px system-ui,sans-serif;text-align:center;white-space:nowrap}
 #map{height:96px;border:1px solid var(--spec-border);border-radius:6px;cursor:pointer}
 #tip{position:fixed;z-index:9;width:min(440px,calc(100vw - 16px));padding:10px 13px;background:var(--bar);border:1px solid var(--line);border-radius:8px;
   box-shadow:0 6px 24px rgb(0 0 0/.28);pointer-events:none;font-size:13px;display:grid;gap:7px} #tip[hidden]{display:none}
@@ -84,7 +85,7 @@ i.go{background:#2f9e5b} i.check{background:#e0a020} i.legal{background:repeatin
     <select id="surveySecs" aria-label="Seconds on each part" title="How long to look at each part: longer catches more occasional traffic"><option value="1">1 s look</option><option value="1.5">1.5 s look</option><option value="3">3 s look</option><option value="6">6 s look</option></select>
     <button id="survey">Survey</button>
   </div>
-  <div id="oppRow"><span>Listening opportunities:</span><span><i class="go"></i>good</span><span><i class="check"></i>worth a check</span><span><i class="legal"></i>private, level only</span><span><i class="no"></i>covered elsewhere, or little to hear</span><span class="push">Click the spectrum, then ← → to move along it</span></div>
+  <div id="oppRow"><span>Listening opportunities:</span><span><i class="go"></i>good</span><span><i class="check"></i>worth a check</span><span><i class="legal"></i>private, level only</span><span><i class="no"></i>covered elsewhere, or little to hear</span><span id="wifiKey" hidden><i class="wifi"></i>Wi-Fi, activity only</span><span class="push">Click the spectrum, then ← → to move along it</span></div>
   <div id="mapHit"><div id="opps" aria-hidden="true"></div>
   <canvas id="map" role="img" aria-label="The last survey of this range, what is live now, and the part shown below"></canvas></div>
 </section>
@@ -147,10 +148,10 @@ i.go{background:#2f9e5b} i.check{background:#e0a020} i.legal{background:repeatin
 <script src="spectheme.js?v=5"></script>
 <script src="/api/region.js"></script>
 <script src="tuning.js?v=1"></script>
-<script src="bands.js?v=6"></script>
+<script src="bands.js?v=7"></script>
 <script src="ndjson.js?v=2"></script>
 <script src="transcript.js?v=1"></script>
 <script src="tvplayer.js?v=1"></script>
-<script src="explore.js?v=30"></script>
+<script src="explore.js?v=31"></script>
 </body>
 </html>

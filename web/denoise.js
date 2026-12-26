@@ -53,6 +53,8 @@ class Denoiser {
     r.sort((a, b) => a - b);
     const now = Math.max(1e-6, r[Math.floor(r.length * 0.3)] / 0.357 || 1), step = 10 ** (4 / this.fps);         // it rises 40 dB/s at most: the AGC does 20
     this.level = Math.min(this.level * step, this.level * (now / this.level) ** 0.25);
+    // Only their product counts, and left alone the two drift apart until they overflow (minutes): put the level back into the shape
+    if (this.level > 2 || this.level < 0.5) { for (let k = 0; k < K; k++) shape[k] = Math.max(1e-12, shape[k] * this.level); this.level = 1; }
     const least = 10 ** (-this.floor / 20);
     for (let k = 0; k < K; k++) {
       const noise = shape[k] * this.level + 1e-9, post = Math.min(1e4, p[k] / noise);
