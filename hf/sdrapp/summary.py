@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""On-demand situation summary of a P25, public-safety or UHF session's conversations, written by a local model.
+"""On-demand situation summary of a P25, public-safety, UHF or airband session's conversations, written by a local model.
 
 The model runs in LM Studio on this computer (its OpenAI-style server on 127.0.0.1:1234), so the transcripts never
 leave it. The server is started and the model loaded when a summary is asked for (lms server start / lms load,
@@ -160,9 +160,62 @@ each, most important first: what, where, units, what happened with times, how it
 
 {notes}"""
 
+AIR_SYSTEM = """You write summaries of air traffic control radio (118-137 MHz AM) in the San Francisco Bay Area. Each line is one \
+transmission: time, frequency in MHz, who uses it (airport and position, or the radar controller) where that is known, and the \
+words. The words come from automatic speech recognition of noisy audio and contain many errors: misheard numbers, call signs and \
+places. A sentence that makes no sense is noise: skip it rather than interpret it. Nearly all of this is routine: clearances, \
+headings, altitudes, handoffs. Do not make it sound like an emergency. Report an emergency, a go-around, a diversion or a conflict \
+only if the words clearly say so. Be factual: only state what the transcripts support and never invent details. Give a call sign, \
+runway or altitude only when the words are clear, and leave out people's names and phone numbers. Think briefly, then write."""
+
+AIR_REPORT = """Write the summary for these transmissions ({span}). Use this layout, in plain Markdown:
+
+## Overview
+Two to four sentences: how busy it was, which airports or controllers were heard most, and what stood out.
+
+## Events
+One bullet per event worth knowing, most important first: **what** (emergency, go-around, diversion, runway change, delay, traffic \
+alert...), where, which flight, what happened (with times). Join two lines only if they name the same flight or are plainly \
+one exchange on one frequency. If nothing stood out, write "Nothing out of the ordinary."
+
+## Runways and weather
+The runways and approaches in use at each airport, and the wind, visibility, altimeter or turbulence, only where the words say so.
+
+## Channels
+One line per frequency that carried real conversation: who uses it and what it was mostly about.
+
+Transmissions:
+{lines}"""
+
+AIR_FROM_NOTES = """Here are notes on consecutive parts of {span}, in order. Combine them into one summary (an event that \
+spans parts is one event). Use this layout, in plain Markdown: ## Overview (two to four sentences), ## Events (one bullet \
+each, most important first: what, where, which flight, what happened with times), ## Runways and weather, ## Channels (one line each).
+
+{notes}"""
+
+# who uses an airband frequency, as web/bayair.js has it (a test compares the two)
+AIR_NAMES = {
+    "118.000": "SJC Clearance", "118.025": "SQL Ground", "118.100": "LVK Tower", "118.200": "SFO Clearance",
+    "118.300": "OAK Tower", "118.600": "PAO Tower", "118.700": "APC Tower", "118.850": "SFO ATIS",
+    "118.900": "HWD Tower", "119.000": "SQL Tower", "119.550": "NUQ Tower", "119.650": "LVK ATIS",
+    "119.700": "CCR Tower", "119.800": "RHV Tower", "119.900": "Travis Approach", "120.100": "NorCal Approach",
+    "120.200": "HWD Tower", "120.500": "SFO Tower", "120.900": "NorCal Departure", "121.100": "OAK Clearance",
+    "121.300": "NorCal Departure", "121.400": "HWD Ground", "121.600": "LVK Ground", "121.650": "RHV Ground",
+    "121.700": "SJC Ground", "121.750": "OAK Ground", "121.800": "SFO Ground", "121.850": "NUQ Ground",
+    "121.900": "OAK Ground (12/30)", "122.800": "HAF CTAF", "123.850": "NorCal Approach", "123.900": "CCR Tower",
+    "124.000": "SJC Tower", "124.050": "APC ATIS", "124.175": "NUQ ATIS", "124.250": "SFO Ground",
+    "124.400": "NorCal Approach", "124.700": "CCR ATIS", "124.900": "OAK Tower", "125.000": "PAO Ground",
+    "125.200": "RHV ATIS", "125.350": "NorCal Approach", "125.900": "SQL ATIS", "126.100": "RHV Tower (13L/31R)",
+    "126.475": "NorCal Approach", "126.700": "HWD ATIS", "126.950": "SJC ATIS", "127.000": "NorCal Approach",
+    "127.200": "OAK Tower (12/30)", "127.275": "HAF AWOS", "127.800": "Oakland Center", "128.050": "HWD Clearance",
+    "128.325": "NorCal Approach", "133.775": "OAK ATIS", "133.950": "NorCal Approach", "134.500": "NorCal Approach",
+    "135.100": "NorCal Approach", "135.200": "NorCal Approach", "135.275": "PAO ATIS", "135.650": "NorCal Approach",
+}
+
 # kind -> the report, a part's notes, the parts together, and what the model is told first
 PROMPTS = {"p25": (REPORT, NOTES, FROM_NOTES, SYSTEM), "safety": (SAFETY_REPORT, SAFETY_NOTES, SAFETY_FROM_NOTES, SAFETY_SYSTEM),
-           "uhf": (UHF_REPORT, SAFETY_NOTES, UHF_FROM_NOTES, UHF_SYSTEM)}
+           "uhf": (UHF_REPORT, SAFETY_NOTES, UHF_FROM_NOTES, UHF_SYSTEM),
+           "airband": (AIR_REPORT, SAFETY_NOTES, AIR_FROM_NOTES, AIR_SYSTEM)}
 
 # what Whisper writes for noise
 NOISE = {"the end", "we'll be right back", "i love you", "thanks for watching", "thank you for watching"}
@@ -185,6 +238,24 @@ def safety_lines(recs: List[dict], since: float = 0.0) -> List[str]:
         tg = f' TG {r["tg"]}' if r.get("tg") is not None else ""
         out.append(f'{time.strftime("%H:%M:%S", time.localtime(r["t0"]))} {r["freq_hz"] / 1e6:.4f}{names.get(group_of(r["freq_hz"]), "")}{tg}: {text}')
     return out
+
+
+def air_lines(recs: List[dict], since: float = 0.0) -> List[str]:
+    """Airband transmissions with words: "HH:MM:SS 120.500 SFO Tower: words". Of a weather broadcast (ATIS, AWOS), which repeats
+    itself all day, only the last."""
+    out, weather = [], {}
+    for r in sorted(recs, key=lambda r: r["t0"]):
+        text = (r.get("text") or "").strip()
+        if r["t0"] < since or len(re.findall(r"\w+", text)) < 2 or text == "(no speech)" or text.lower().rstrip(".!") in NOISE:
+            continue
+        mhz = f'{r["freq_hz"] / 1e6:.3f}'
+        name = AIR_NAMES.get(mhz, "")
+        line = (r["t0"], f'{time.strftime("%H:%M:%S", time.localtime(r["t0"]))} {mhz}{" " + name if name else ""}: {text}')
+        if name.endswith(("ATIS", "AWOS")):
+            weather[mhz] = line
+        else:
+            out.append(line)
+    return [x for _, x in sorted(out + list(weather.values()))]
 
 
 def transcript_lines(threads: list, since: float = 0.0) -> List[str]:

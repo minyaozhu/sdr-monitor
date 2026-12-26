@@ -675,11 +675,13 @@ async function listenTo(f) {
 }
 
 // ------------------------------------------------------------------ data
+const sumPanel = summaryPanel({url: '/api/airband/summary', session: () => S.session, hint: 'Writes up events, runways and weather from the transcripts.'});
 async function loadSession(name) {
   const info = await api('/api/airband' + (name ? `?session=${name}` : ''));
   S.session = info.session; S.raw = []; S.recs = []; S.after = -1; S.sel = null;
   for (const id in pl) { pl[id].remove(); delete pl[id]; }
   $('session').innerHTML = info.sessions.map((s) => `<option ${s === info.session ? 'selected' : ''}>${s}</option>`).join('');
+  sumPanel.show();
   await poll(true);
 }
 async function poll(full) {

@@ -943,6 +943,12 @@ async def uhf_summary_status(session: Optional[str] = None):
     return await _voice_summary(UHF_DIR, session)
 
 
+@app.get("/api/airband/summary")
+async def airband_summary_status(session: Optional[str] = None):
+    """As /api/p25/summary, for an airband session."""
+    return await _voice_summary(AIRBAND_DIR, session)
+
+
 async def _voice_summary(root: Path, session: Optional[str]):
     d = _session_dir(root, session)
     st = _summarizer().status(d)
@@ -951,21 +957,22 @@ async def _voice_summary(root: Path, session: Optional[str]):
     return st
 
 
-def _voice_lines(d: Path, minutes: int):
+def _voice_lines(d: Path, minutes: int, kind: str = "safety"):
     """What was said in the last `minutes` (0: the whole session). For the latest session that is up to now, and it goes
     back into earlier sessions (a restart starts a new one); for an older one, up to its last transmission."""
-    from .summary import safety_lines
+    from .summary import air_lines, safety_lines
+    to_lines = air_lines if kind == "airband" else safety_lines
     recs = sessions.transmissions(d)
     if not minutes:
-        return safety_lines(recs)
+        return to_lines(recs)
     if d != _session_dir(d.parent, None):
-        return safety_lines(recs, max((r["t0"] for r in recs), default=0) - minutes * 60)
+        return to_lines(recs, max((r["t0"] for r in recs), default=0) - minutes * 60)
     since = time.time() - minutes * 60
     for e in d.parent.glob("*"):
         log_file = e / "transmissions.jsonl"
         if e != d and log_file.exists() and log_file.stat().st_mtime >= since:
             recs = recs + sessions.transmissions(e)
-    return safety_lines(recs, since)
+    return to_lines(recs, since)
 
 
 @app.post("/api/safety/summary")
@@ -981,11 +988,17 @@ async def uhf_summary_start(session: Optional[str] = None, minutes: int = 60):
     return await _voice_summary_start(UHF_DIR, session, minutes, "uhf")
 
 
+@app.post("/api/airband/summary")
+async def airband_summary_start(session: Optional[str] = None, minutes: int = 60):
+    """As POST /api/safety/summary, for the airband, with instructions for air traffic control."""
+    return await _voice_summary_start(AIRBAND_DIR, session, minutes, "airband")
+
+
 async def _voice_summary_start(root: Path, session: Optional[str], minutes: int, kind: str):
     if minutes < 0 or minutes > 7 * 24 * 60:
         raise HTTPException(400, "minutes: 0 (whole session) to a week")
     d = _session_dir(root, session)
-    if not _summarizer().start_lines(d, await asyncio.to_thread(_voice_lines, d, minutes), minutes, kind):
+    if not _summarizer().start_lines(d, await asyncio.to_thread(_voice_lines, d, minutes, kind), minutes, kind):
         raise HTTPException(409, "a summary is already being written")
     return _summarizer().status(d)
 

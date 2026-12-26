@@ -636,6 +636,9 @@ in a quiet moment (or a minute later regardless), or stays while the page holds 
 - **Files.** `data/vhf/airband/<stamp>/`: one WAV per transmission, `transmissions.jsonl`
   (`transcripts.jsonl` after a re-transcription), `status.json` (live: channels, who is on the air, window).
 
+**Summary**: beside the transcript, as Public safety's, with instructions for air traffic control (`GET/POST /api/airband/summary?minutes=`).
+Flight numbers stay in; of an ATIS only the latest broadcast is read.
+
 **The page** (`/airband.html`, after the Malahit toolkit's
 [Quiet Bridge Arrivals](https://minyaozhu.github.io/malahit-airband-monitor/)):
 

@@ -2376,7 +2376,22 @@ def test_uhf_summary_lines_name_the_talkgroup(monkeypatch):
     assert len(asked) == 3 and all(system == summary.UHF_SYSTEM for _, system in asked) and "## Events" in asked[-1][0]
 
 
-@pytest.mark.parametrize("svc", ["safety", "uhf"])
+def test_airband_summary_lines_name_the_channel_and_keep_one_weather_broadcast():
+    import re
+    from sdrapp import summary
+    from sdrapp.config import ROOT
+    lines = summary.air_lines([
+        {"t0": 1, "freq_hz": 118.85e6, "text": "Information alpha, wind calm."}, {"t0": 2, "freq_hz": 120.5e6, "text": "United 1575, cleared to land 28 right."},
+        {"t0": 3, "freq_hz": 118.85e6, "text": "Information bravo, wind 280."}, {"t0": 4, "freq_hz": 131.0e6, "text": "Gate is open."},
+        {"t0": 5, "freq_hz": 120.5e6, "text": "..."}, {"t0": 6, "freq_hz": 120.5e6, "text": None}, {"t0": 7, "freq_hz": 120.5e6, "text": "Thank you."}])
+    assert [x[9:] for x in lines] == ["120.500 SFO Tower: United 1575, cleared to land 28 right.", "118.850 SFO ATIS: Information bravo, wind 280.",
+                                      "131.000: Gate is open.", "120.500 SFO Tower: Thank you."]
+    page = (ROOT.parent / "web" / "bayair.js").read_text()                  # the page's list has the same frequencies
+    listed = {f"{float(f):.3f}" for f in re.findall(r"'(1[1-3]\d\.\d+)'", page.split("// Frequency (Hz)")[0])}
+    assert listed == set(summary.AIR_NAMES)
+
+
+@pytest.mark.parametrize("svc", ["safety", "uhf", "airband"])
 def test_voice_summary_reaches_back_into_earlier_sessions(tmp_path, monkeypatch, svc):
     import json
     from fastapi.testclient import TestClient
