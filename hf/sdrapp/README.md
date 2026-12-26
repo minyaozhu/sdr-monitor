@@ -709,9 +709,13 @@ wide, so radiod hands the whole channel over as one 8 MS/s IQ channel from the B
         --> ffmpeg: H.264 + AAC as HLS (fMP4 segments) in data/vhf/tv/live (what the page plays, with hls.js)
         --> ffmpeg: the same as an MP4 in data/vhf/tv/recordings (while recording)
 
+- **The page.** The picture, and beside it the guide: every program known, by its on-screen number
+  (`names.json`, or the station's own list while it is watched), with the level the last search gave its channel; under 15 dB
+  it is dimmed. Stations never watched are listed by channel at the end. Below are the band strip and the recordings.
 - **Programs.** A channel carries several programs (26.1, 26.3...); sdrapp reads their numbers and names from the
-  station's PSIP virtual channel table (PID 0x1FFB) and the page shows one button each. The first one plays.
-  Switching restarts only the picture's encoder (~3 s).
+  station's PSIP virtual channel table (PID 0x1FFB). `names.json` doesn't hold the number the receiver knows a program by, so
+  a click in the guide starts the channel and picks the program once the station has listed it. Switching restarts only the
+  picture's encoder (~3 s).
 - **Tuning.** RF channels 2–36 (54–608 MHz; 37 and up went to the 600 MHz auction). `web/tvband.js` draws the
   whole band as a strip: channels in the B210's window live, the others as last seen; click one to watch it. The receiver locks on in 5–20 s.
 - **Finding stations.** *Find stations* looks at every channel's spectrum, the 7 or 8 in the B210's window at a time: an
@@ -721,12 +725,6 @@ wide, so radiod hands the whole channel over as one 8 MS/s IQ channel from the B
 - **Recording.** *Record* writes the program being watched as a fragmented MP4 (H.264 CRF 21, AAC 160 kb/s,
   deinterlaced), so a recording cut short still plays. About 45 MB a minute at 720p60. The recordings list plays,
   downloads and deletes them.
-- **Spectrum.** In the top right corner, like the other tabs' spectrum tiles (same size and ☀ / ☾ theme), the
-  channel's 8 MHz as `tv_iq` receives it: 1,024 bins (7.8 kHz), 32 FFTs
-  averaged, five times a second (`spec` lines on its stderr), with
-  a waterfall, the channel's edges and its pilot marked. The readout gives the in-band level, how far the pilot
-  stands above the data, and the ripple across the channel: a flat channel is within about ±2 dB, and
-  multipath shows as dips. It costs next to no CPU, and leaves the B210's shared spectrum view alone.
 - **The tuner.** Watching or searching gives the B210 to the TV tab (`voice_control.json`: focus `pause`, owner `tv`); Stop
   gives it back to the tab that had it. Another tab's click takes it. If the tuner already covers what that tab wants, the TV
   plays on; if it has to move, the TV stops first (`Radio.on_takeover` → `Tv.taken_over`) and its page says "stopped: another
@@ -737,7 +735,7 @@ wide, so radiod hands the whole channel over as one 8 MS/s IQ channel from the B
   errors until restarted). tv_iq fills a gap in the RTP timestamps (which count complex samples) with that many
   zero samples, and drains the socket into a 2 s buffer from a thread of its own: macOS caps a socket's buffer at
   8 MB (0.13 s of IQ), and GNU Radio, sharing the CPU, pauses longer than that now and then. It reports what was
-  lost; the page shows it as *IQ lost*.
+  lost; the page shows it as radio data lost.
 - **CPU** (measured with the RX888's own tuner, before the B210). About 4.5 of the Mac's cores while watching (demodulator 2.0, radiod 1.4, ffmpeg 0.6, kernel 0.4,
   tv_iq 0.3); no thread of the demodulator is busier than ~40% of a core, and tv_iq loses nothing, so it keeps
   up. Two savings were measured offline on a 12 s recording of channel 36 (clean, and with noise down to the
