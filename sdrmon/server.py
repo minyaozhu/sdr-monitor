@@ -194,6 +194,7 @@ async def ws_panels(request):
 
 SERVICES = "airband|safety|marine|aprs|uhf|p25"
 B210_CALLS = re.compile(rf"/(api|ws)/({SERVICES}|tv|survey|vhf|broadcast/fm|scan/(fm|air|2m|wx))(/|$)")
+EITHER = {"/api/region", "/api/region.js", "/api/broadcast/stations", "/api/broadcast/sw/now"}      # the same from both
 B210_PAGES = {"airband", "aprs", "marine", "p25", "uhfvoice", "tv", "safety"}
 
 
@@ -216,6 +217,8 @@ async def radio_for(request):
         return app[B if app[B].health else R]
     if B210_CALLS.match(path):
         return app[B]
+    if path in EITHER and not app[R].last.get("ok") and app[B].last.get("ok"):
+        return app[B]                                   # only the B210 is plugged in
     page = URL(request.headers.get("Referer", "")).path
     return app[B if Path(page).stem in B210_PAGES else R]
 
@@ -255,7 +258,8 @@ async def region(request):
     """Settings apply to both."""
     with contextlib.suppress(ConnectionError, Refused):
         await request.app[B].call("POST", "/api/region", await request.json())
-    return await proxy.http(request, request.app[R].http, request.app[R].offline, await request.read())
+    radio = await radio_for(request)
+    return await proxy.http(request, radio.http, radio.offline, await request.read())
 
 
 @routes.get("/")

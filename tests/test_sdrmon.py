@@ -12,9 +12,14 @@ from aiohttp.test_utils import TestClient, TestServer
 
 from sdrmon.login import Gate
 from sdrmon.radios import B210, RX888
-from sdrmon.server import make_app
+from sdrmon.server import B, R, make_app, radio_for
 
 ROOT = Path(__file__).resolve().parent.parent
+
+
+class FakeCall:
+    def __init__(self, app, path):
+        self.app, self.path, self.query, self.headers, self.method = app, path, {}, {}, "GET"
 
 
 class NoBackend:
@@ -180,6 +185,14 @@ class Routing(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(await ws.receive_bytes(), b"\x01\x02")
             await ws.receive()
             self.assertEqual(ws.close_code, 4404)
+
+    async def test_what_both_know_comes_from_the_one_plugged_in(self):
+        app = self.c.server.app
+        for hf, vhf, name in ((True, True, "rx888"), (False, True, "b210"), (False, False, "rx888")):
+            app[R].last, app[B].last = {"ok": hf}, {"ok": vhf}
+            for path in ("/api/broadcast/stations", "/api/region.js"):
+                self.assertIs(await radio_for(FakeCall(app, path)), app[R if name == "rx888" else B], (hf, vhf, path))
+            self.assertIs(await radio_for(FakeCall(app, "/api/ssb/channels")), app[R])
 
     async def test_a_call_arrives_unchanged_and_streams(self):
         await self.c.post("/api/echo/a%2Fb?x=1%202", data=b"{}", headers={"X-Test": "9.9.9.9"})

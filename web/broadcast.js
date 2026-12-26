@@ -49,7 +49,7 @@ function layBands() {
 }
 function setGroup(g) {                                   // what is being heard goes on
   st.group = g; keep.set('group', g); close();
-  st.sigs = []; st.scanned = 0; rows.length = 0; names = []; overBand = null; where = null;
+  st.sigs = []; st.scanned = 0; rows.length = 0; names = []; overBand = null; where = null; down = '';
   layBands(); drawGroups(); drawZooms(); drawRx(); drawList(); look(); if (st.view) draw(true);
 }
 function drawGroups() {
@@ -185,12 +185,17 @@ $('probe').addEventListener('click', async () => {       // listens to each stat
 });
 
 // ------------------------------------------------------------------ where the B210 is
-let where = null, coming = 0;                            // where: whose it is (sdrapp/ownership.py); coming: until when it may be on its way
+let where = null, coming = 0, down = '';                            // where: whose it is (sdrapp/ownership.py); coming: until when it may be on its way
 const covers = (f) => !!tuner && !!tuner.center_hz && Math.abs(f - tuner.center_hz) < tuner.span_hz / 2 - 0.15e6;
 const away = () => st.group === 'fm' && !!tuner && !!tuner.center_hz && (tuner.center_hz + tuner.span_hz / 2 < st.bands[0].lo || tuner.center_hz - tuner.span_hz / 2 > st.bands[0].hi);
-async function look() { if (st.group !== 'fm' || !shown()) return; try { where = await api('GET', '/api/voice/focus?radio=b210'); } catch (e) { /* restarting */ } }
+async function look() {
+  if (!shown()) return;
+  if (st.group !== 'fm') { try { await api('GET', '/api/health?radio=rx888'); down = ''; } catch (e) { down = /RX888/.test(e.message) ? e.message : ''; } return; }
+  try { where = await api('GET', '/api/voice/focus?radio=b210'); down = ''; } catch (e) { down = /B210|RX888/.test(e.message) ? e.message : ''; if (down) where = null; }
+}
 setInterval(look, 2000);
 function awayText() {
+  if (down) return down;
   if (Date.now() < coming) return 'Tuning the B210…';
   if (where && where.busy) return `B210 is busy: ${where.busy}`;
   const tab = where && where.owner && where.owner !== 'broadcast' ? (where.label || '').replace(/^the | tab$/g, '') : '';
@@ -534,7 +539,7 @@ function tick() {
   const now = Date.now(), live = st.bands.some((b) => b.now && now - b.at < 3000), gone = away();
   if (gone && st.bands[0].now) { st.bands[0].now = st.bands[0].raw = st.bands[0].lin = null; }
   $('over').hidden = live && !gone; if (live) coming = 0;
-  if (gone || !live) { const x = gone ? awayText() : 'Waiting for the receiver…'; if ($('over').textContent !== x) $('over').textContent = x; began = 0; if (gone && beats++ % 6 === 0) drawSpec(); return; }
+  if (gone || !live) { const x = gone ? awayText() : down || 'Waiting for the receiver…'; if ($('over').textContent !== x) $('over').textContent = x; began = 0; if (gone && beats++ % 6 === 0) drawSpec(); return; }
   if (!began) began = now;
   if (now - began >= SCAN_MS) startScan();
   if (beats % 6 === 0) placeNames();                     // the minute is up for some
@@ -546,7 +551,7 @@ $('speed').value = keep.get('speed', '1'); $('speed').addEventListener('change',
 $('theme').append(specTheme.button()); specTheme.onChange(() => { if (st.view) draw(true); });
 new ResizeObserver(() => { if (st.view) draw(true); }).observe($('fallBox'));
 (async function start() {
-  try { st.stations = await api('GET', '/api/broadcast/stations'); } catch (e) { $('over').textContent = 'Waiting for the monitor…'; setTimeout(start, 2000); return; }
+  try { st.stations = await api('GET', '/api/broadcast/stations'); } catch (e) { $('over').textContent = /RX888|B210/.test(e.message) ? e.message : 'Waiting for the monitor…'; setTimeout(start, 2000); return; }
   await Promise.all([loadSw(), api('GET', '/api/broadcast/fm/stereo').then((d) => { st.stereo = d; }, () => {})]);
   const g = keep.get('group', 'am'); setGroup(GROUPS[g] ? g : 'am'); setInterval(tick, 170);
 })();

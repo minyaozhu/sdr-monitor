@@ -13,7 +13,7 @@ function setOptions(sel, html) {
 }
 
 const $ = (id) => document.getElementById(id);
-const api = async (p) => { const r = await fetch(p); if (!r.ok) throw new Error(r.statusText); return r.json(); };
+const api = async (p) => { const r = await fetch(p); if (!r.ok) throw new Error((await r.json().catch(() => ({}))).detail || r.statusText); return r.json(); };
 const NS = 'http://www.w3.org/2000/svg';
 const el = (tag, attrs = {}, parent) => {
   const e = document.createElementNS(NS, tag);
@@ -732,7 +732,7 @@ for (const k of ['check', 'alt', 'vec', 'trf', 'app', 'hand', 'other']) {
   s.innerHTML = `<i style="background:var(${PH[k].c})"></i>${PH[k].label}`;
   lg.appendChild(s);
 }
-loadSession().then(() => setInterval(poll, 1500)).catch((e) => { $('log').innerHTML = `<li class="none muted">No airband session yet: ${esc(e.message)}</li>`; });
+loadSession().then(() => setInterval(poll, 1500)).catch((e) => { $('log').innerHTML = `<li class="none muted">No airband session yet: ${esc(down || e.message)}</li>`; });
 
 // ------------------------------------------------------------------ the spectrum (bandscope.js)
 // The names are the voice session's channels: those on the air, and those heard in the last five minutes.
@@ -752,11 +752,12 @@ function chanNames() {
   for (const r of S.live ? S.raw : []) if (now - r.t1 < NAME_S) last.set(String(Math.round(r.freq_hz)), r);
   return [...new Set([...Object.keys(keyed), ...last.keys(), ...(cur ? [cur] : [])])].filter((f) => f === cur || !steady.has(f) || freqInfo(+f)).map((f) => { const r = last.get(f), on = keyed[f] != null; return {f: +f, text: shortName(+f), on, play: f === cur, db: on ? keyed[f] : r ? r.peak_db : 10, age: on || !r ? 0 : Math.max(0, (now - r.t1) / NAME_S)}; });
 }
-let where = null, coming = 0;                              // where the B210 is (sdrapp/ownership.py); coming: until when it may be on its way
-async function look() { if (!visible()) return; try { where = await api('/api/voice/focus?radio=b210'); } catch (e) { /* restarting */ } if (where && (where.live || []).includes('air')) coming = 0; }
+let where = null, coming = 0, down = '';                              // where the B210 is (sdrapp/ownership.py); coming: until when it may be on its way
+async function look() { if (!visible()) return; try { where = await api('/api/voice/focus?radio=b210'); down = ''; } catch (e) { down = /B210|RX888/.test(e.message) ? e.message : ''; if (down) where = null; } if (where && (where.live || []).includes('air')) coming = 0; }
 setInterval(look, 2000); look(); addEventListener('receiver', look);
 function awayText() {
-  if (!where || (where.live || []).includes('air')) return '';
+  if (!where) return down;                                // the receiver is missing or starting
+  if ((where.live || []).includes('air')) return '';
   if (Date.now() < coming) return 'Tuning the B210…';
   if (where.busy) return `B210 is busy: ${where.busy}`;
   if (AC.local && AC.local.live) return 'B210 is tracking aircraft at 1090 MHz. Click for the airband.';

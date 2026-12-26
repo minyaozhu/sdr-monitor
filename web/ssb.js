@@ -559,6 +559,6 @@ $('speed').value = keep.get('speed', '1'); $('speed').addEventListener('change',
 $('theme').append(specTheme.button()); specTheme.onChange(() => draw(true));
 new ResizeObserver(() => { if (st.view) draw(true); }).observe($('fallBox'));
 (async function start() {
-  try { st.data = await api('GET', '/api/ssb/channels'); const g = keep.get('group', 'ham'); st.group = GROUPS[g] && inGroup(g).length ? g : 'ham'; layBands(); } catch (e) { $('over').textContent = 'Waiting for the monitor…'; setTimeout(start, 2000); return; }
+  try { st.data = await api('GET', '/api/ssb/channels'); const g = keep.get('group', 'ham'); st.group = GROUPS[g] && inGroup(g).length ? g : 'ham'; layBands(); } catch (e) { $('over').textContent = /RX888|B210/.test(e.message) ? e.message : 'Waiting for the monitor…'; setTimeout(start, 2000); return; }
   drawGroups(); drawZooms(); drawRx(); drawList(); setInterval(tick, 170);
 })();

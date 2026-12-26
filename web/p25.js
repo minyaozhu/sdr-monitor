@@ -5,7 +5,7 @@
 'use strict';
 
 const $ = (id) => document.getElementById(id);
-const api = async (p) => { const r = await fetch(p); if (!r.ok) throw new Error(r.statusText); return r.json(); };
+const api = async (p) => { const r = await fetch(p); if (!r.ok) throw new Error((await r.json().catch(() => ({}))).detail || r.statusText); return r.json(); };
 const NS = 'http://www.w3.org/2000/svg';
 const el = (tag, attrs = {}, parent) => { const e = document.createElementNS(NS, tag); for (const k in attrs) e.setAttribute(k, attrs[k]); if (parent) parent.appendChild(e); return e; };
 const esc = (x) => String(x ?? '').replace(/[&<>"]/g, (c) => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'})[c]);
@@ -358,7 +358,7 @@ async function poll() {
     const [trunk, threads] = await Promise.all([api('/api/p25/trunk' + q), api(`/api/p25/threads${q}&limit=${CALLS}`)]);
     if (name !== S.session) return;                      // another was picked meanwhile
     Object.assign(S, {live: info.live, status: info.status || {}, trunk, threads}); take();
-  } catch (e) { setHTML($('log'), `<li class="none muted">No P25 session yet: ${esc(e.message)}</li>`); }
+  } catch (e) { setHTML($('log'), `<li class="none muted">No P25 session yet: ${esc(down || e.message)}</li>`); }
 }
 function take() {
   S.recs = S.threads.flatMap((th) => { th.calls = th.calls.filter((c) => counted(c.t)); for (const c of th.calls) { c.i = c.clip; c.th = th; } return th.calls; }).sort((a, b) => a.t - b.t);
@@ -404,11 +404,12 @@ function pick(f) {
   else note(!n ? 'Voice is on the named channels: click one, or pick a talkgroup.' : n.tgs.length ? `TG ${n.tgs[0].tg} is encrypted: it can't be heard.` : 'The control channel carries data, no voice.');
 }
 const here = () => (where.live || []).includes('p25');
-let where = null, coming = 0;                              // where the B210 is (sdrapp/ownership.py); coming: until when it may be on its way
-async function look() { if (!onScreen()) return; try { where = await api('/api/voice/focus'); } catch (e) { /* restarting */ } if (where && here()) coming = 0; }
+let where = null, coming = 0, down = '';                              // where the B210 is (sdrapp/ownership.py); coming: until when it may be on its way
+async function look() { if (!onScreen()) return; try { where = await api('/api/voice/focus'); down = ''; } catch (e) { down = /B210|RX888/.test(e.message) ? e.message : ''; if (down) where = null; } if (where && here()) coming = 0; }
 setInterval(look, 2000); look(); addEventListener('receiver', look);
 function awayText() {
-  if (!where || here()) return '';
+  if (!where) return down;                                // the receiver is missing or starting
+  if (here()) return '';
   if (Date.now() < coming) return 'Tuning the B210…';
   if (where.busy) return `B210 is busy: ${where.busy}`;
   const tab = where.owner && where.owner !== receiverFocus.me ? (where.label || '').replace(/^the | tab$/g, '') : '';

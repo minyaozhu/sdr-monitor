@@ -184,7 +184,7 @@ async function refresh() {
       S.pics = pics.map((p) => ({...p, i: 'p' + p.id})); S.failed = failed; S.ids = ids; drawGallery();
       const fresh = S.pics.filter((p) => score[p.id] == null); for (let k = 0; k < fresh.length; k += 6) { await Promise.allSettled(fresh.slice(k, k + 6).map(load)); drawGallery(); }
     } else { drawHero(); drawTimeline(); }
-  } catch (e) { $('state').textContent = 'The monitor isn’t reachable'; }
+  } catch (e) { $('state').textContent = /RX888/.test(e.message) ? e.message : 'The monitor isn’t reachable'; }
 }
 $('theme').append(specTheme.button());
 let busy_ = false; const tick = async () => { if (busy_) return; busy_ = true; await refresh(); busy_ = false; };

@@ -13,7 +13,7 @@ function setOptions(sel, html) {
 }
 
 const $ = (id) => document.getElementById(id);
-const api = async (p) => { const r = await fetch(p); if (!r.ok) throw new Error(r.statusText); return r.json(); };
+const api = async (p) => { const r = await fetch(p); if (!r.ok) throw new Error((await r.json().catch(() => ({}))).detail || r.statusText); return r.json(); };
 const NS = 'http://www.w3.org/2000/svg';
 const el = (tag, attrs = {}, parent) => {
   const e = document.createElementNS(NS, tag);
@@ -613,7 +613,7 @@ async function poll(full) {
     }
     followTick(); drawChans(); drawTimeline();
   } catch (e) {
-    $('log').innerHTML = `<li class="none muted">No ${{safety: 'public-safety', uhf: 'UHF', marine: 'marine'}[SVC]} session yet: ${esc(e.message)}</li>`;
+    $('log').innerHTML = `<li class="none muted">No ${{safety: 'public-safety', uhf: 'UHF', marine: 'marine'}[SVC]} session yet: ${esc(down || e.message)}</li>`;
   }
 }
 $('session').addEventListener('change', () => { S.picked = $('session').selectedIndex > 0; I.sel = null; I.list = []; P.list = []; if (INCIDENTS) drawIncident(); if (MARINE) ships.clear(); loadSession($('session').value).then(pollMap); });
@@ -634,11 +634,12 @@ function chanNames() {
     .map((f) => { const r = last.get(f), on = keyed[f] != null || wx[f] != null; return {f: +f, text: psShort(+f) + (r && r.kind === 'digital' ? ' D' : ''), on, play: f === cur, db: on ? keyed[f] ?? wx[f] : r ? r.peak_db : 10, age: on || !r ? 0 : Math.max(0, (now - r.t1) / NAME_S)}; });
 }
 const RX = RADIO === 'rx888' ? 'RX888' : 'B210', here = () => (where.live || []).includes(SVC);
-let where = null, coming = 0;                              // where the receiver is (sdrapp/ownership.py); coming: until when it may be on its way
-async function look() { if (!onScreen()) return; try { where = await api('/api/voice/focus' + ASK); } catch (e) { /* restarting */ } if (where && here()) coming = 0; }
+let where = null, coming = 0, down = '';                              // where the receiver is (sdrapp/ownership.py); coming: until when it may be on its way
+async function look() { if (!onScreen()) return; try { where = await api('/api/voice/focus' + ASK); down = ''; } catch (e) { down = /B210|RX888/.test(e.message) ? e.message : ''; if (down) where = null; } if (where && here()) coming = 0; }
 setInterval(look, 2000); look(); addEventListener('receiver', look);
 function awayText() {
-  if (!where || here()) return '';
+  if (!where) return down;                                // the receiver is missing or starting
+  if (here()) return '';
   if (Date.now() < coming) return `Tuning the ${RX}…`;
   if (where.busy) return `${RX} is busy: ${where.busy}`;
   const tab = where.owner && where.owner !== receiverFocus.me ? (where.label || '').replace(/^the | tab$/g, '') : '';

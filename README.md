@@ -66,8 +66,8 @@ TV pictures, transcripts and incident places are hidden here on purpose.
 | **Disk** | About 3 GB for the program and its speech model, plus the Homebrew packages and your recordings |
 | **Optional** | [LM Studio](https://lmstudio.ai) for the summaries and translations. The summary model needs about 32 GB of memory |
 
-**Only one of the radios?** Each has its own backend, so the tabs of the radio you have should work while the other one is
-reported missing. This hasn't been tested yet; please [say how it goes](https://github.com/minyaozhu/sdr-monitor/issues).
+**Only one of the radios?** Each has its own backend, so the tabs of the radio you have work while the other one is
+reported missing. Both cases have been tested. A radio you plug in later starts by itself.
 
 | Tab | RX888 | B210 |
 |---|---|---|

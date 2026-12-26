@@ -129,7 +129,7 @@
   };
   $('stop').onclick = async () => {
     $('stop').disabled = true;
-    try { st = await api('/stop'); } catch (e) { say(e.message); }
+    try { st = await api('/stop', {}); } catch (e) { say(e.message); }
     detach(); render(); loadRecs();
   };
   $('rec').onclick = async () => {

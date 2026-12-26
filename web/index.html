@@ -150,7 +150,7 @@ async function health() {
   try {
     const d = await (await fetch('/both/api/info')).json(), {hf, vhf} = d.radios;      // both radios
     el.className = 'health ' + (hf.ok && vhf.ok ? 'ok' : 'bad');
-    el.lastChild.textContent = `RX888 ${hf.ok ? (hf.overloads ? hf.overloads + ' overloads' : 'ok') : 'off HF or offline'} · B210 ${vhf.ok ? (d.vhf.center_hz / 1e6).toFixed(1) + ' MHz' : 'offline'}`;
+    el.lastChild.textContent = `RX888 ${hf.ok ? (hf.overloads ? hf.overloads + ' overloads' : 'ok') : 'offline'} · B210 ${vhf.ok ? (d.vhf.center_hz / 1e6).toFixed(1) + ' MHz' : 'offline'}`;
     el.title = [hf.error && 'RX888: ' + hf.error, vhf.error && 'B210: ' + vhf.error].filter(Boolean).join('\n');
   } catch (e) { el.className = 'health bad'; el.lastChild.textContent = 'monitor not reachable'; }
 }
