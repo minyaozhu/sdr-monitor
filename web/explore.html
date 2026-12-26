@@ -26,7 +26,7 @@ h2{margin:0;font-size:15px}
 canvas{display:block;width:100%;touch-action:none}
 #mapBox{padding:10px 14px;border-bottom:1px solid var(--line)}
 #oppRow{display:flex;flex-wrap:wrap;gap:2px 14px;margin-top:8px;font-size:12.5px;color:var(--muted)} #oppRow i{display:inline-block;width:14px;height:9px;border-radius:2px;margin-right:5px}
-#mapHit{cursor:pointer;margin-top:4px} #opps{position:relative;height:13px;margin:0 1px 3px;border-radius:3px;overflow:hidden;background:color-mix(in srgb,var(--line) 45%,transparent)}
+#mapHit{cursor:pointer;margin-top:4px;position:relative} #map.aim{cursor:none} #mapAim{position:absolute;pointer-events:none} #mapAim[hidden]{display:none} #opps{position:relative;height:13px;margin:0 1px 3px;border-radius:3px;overflow:hidden;background:color-mix(in srgb,var(--line) 45%,transparent)}
 #opps i{position:absolute;top:0;bottom:0;min-width:3px;box-shadow:inset 0 0 0 .5px var(--bg)} #opps i.lit{box-shadow:inset 0 0 0 2px var(--ink)}
 i.go{background:#2f9e5b} i.check{background:#e0a020} i.legal{background:repeating-linear-gradient(135deg,#c2416b 0 3px,#e58aa6 3px 5px)} i.no{background:#8b939c} i.wifi{background:#7048e8}
 #opps i.wifi{overflow:hidden;color:#fff;font:700 10px/13px system-ui,sans-serif;text-align:center;white-space:nowrap}
@@ -87,9 +87,9 @@ i.go{background:#2f9e5b} i.check{background:#e0a020} i.legal{background:repeatin
     <select id="surveySecs" aria-label="Seconds on each part" title="How long to look at each part: longer catches more occasional traffic"><option value="1">1 s look</option><option value="1.5">1.5 s look</option><option value="3">3 s look</option><option value="6">6 s look</option></select>
     <button id="survey">Survey</button>
   </div>
-  <div id="oppRow"><span>Listening opportunities:</span><span><i class="go"></i>good</span><span><i class="check"></i>worth a check</span><span><i class="legal"></i>private, level only</span><span><i class="no"></i>covered elsewhere, or little to hear</span><span id="wifiKey" hidden><i class="wifi"></i>Wi-Fi, activity only</span><span class="push">Click the spectrum, then ← → to move along it</span></div>
+  <div id="oppRow"><span>Listening opportunities:</span><span><i class="go"></i>good</span><span><i class="check"></i>worth a check</span><span><i class="legal"></i>private, level only</span><span><i class="no"></i>covered elsewhere, or little to hear</span><span id="wifiKey" hidden><i class="wifi"></i>Wi-Fi, activity only</span><span class="push">Click high for a narrow view, low for a wide one; then ← → to move along</span></div>
   <div id="mapHit"><div id="opps" aria-hidden="true"></div>
-  <canvas id="map" role="img" aria-label="The last survey of this range, what is live now, and the part shown below"></canvas></div>
+  <canvas id="map" role="img" aria-label="The last survey of this range, what is live now, and the part shown below"></canvas><canvas id="mapAim" hidden aria-hidden="true"></canvas></div>
 </section>
 <div id="tip" role="tooltip" hidden></div>
 <div id="cols">
@@ -120,7 +120,7 @@ i.go{background:#2f9e5b} i.check{background:#e0a020} i.legal{background:repeatin
       <div id="fallBox"><canvas id="fall" role="img" aria-label="Waterfall"></canvas></div>
       <div id="over" hidden></div>
     </div>
-    <div class="row muted"><span>Click a name or the spectrum to tune, drag to pan. After a click or drag here, scroll to zoom, or sideways to pan</span><span class="push" id="note" role="status"></span></div>
+    <div class="row muted"><span>Click a name or the spectrum to tune, drag to pan; past the edge, the B210's tuner moves along. After a click or drag here, scroll to zoom, or sideways to pan</span><span class="push" id="note" role="status"></span></div>
   </section>
   <section id="right" aria-label="Receiver">
     <div style="display:grid;gap:6px">
@@ -164,6 +164,6 @@ i.go{background:#2f9e5b} i.check{background:#e0a020} i.legal{background:repeatin
 <script src="transcript.js?v=1"></script>
 <script src="tvplayer.js?v=1"></script>
 <script src="constellation.js?v=6"></script>
-<script src="explore.js?v=36"></script>
+<script src="explore.js?v=46"></script>
 </body>
 </html>

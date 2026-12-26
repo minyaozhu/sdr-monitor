@@ -20,7 +20,10 @@ same time. The [detailed guide](../hf/sdrapp/README.md) covers every tab, the se
   Its Denoise control works on the sound you hear only (`web/denoise.js`). In the transcript below,
   other languages are translated into English by a small model in LM Studio (`hf/sdrapp/translate.py`), on this computer.
 - The Explore tab puts the last survey of a range over a live view of any part of it: pick a signal to tune onto it, zoom from
-  everything live to 4 kHz, and listen. Looking around never moves the B210's tuner; tuning outside its window, or surveying, does.
+  everything live to 4 kHz, and listen. On VHF and up, moving along (drag, sideways scroll, ← →) takes the B210's
+  tuner with it: it jumps to a window further on before the view reaches the end of this one. A jump takes about 0.2 s. It never
+  does so while TV plays or a survey runs, and it keeps the station you hear in the window as long as both fit.
+  On the map at the top, the height of a click sets how much is shown: narrow at the top, wide at the bottom.
   Its view is one spectrum channel of its own (`hf/sdrapp/zoom.py`).
   Its Opportunities list and the bar over the map say what each band could give (`web/bands.js`); opening one zooms to its band, and
   moves the tuner if less than half of what could show is live. It surveys the whole range, the part shown or an opened

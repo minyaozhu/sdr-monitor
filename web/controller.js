@@ -97,9 +97,18 @@ function onKey(e) {
   runAction(action);
 }
 let wheelAcc = 0, wheelAt = 0;
-// Two fingers on a touchpad, not a wheel or dial: only there do Chrome and Safari give wheelDelta as exactly -3 x delta
-const touchpad = (e) => e.deltaMode === 0 && e.wheelDeltaX !== undefined && e.wheelDeltaX === -3 * e.deltaX && e.wheelDeltaY === -3 * e.deltaY;
+// Two fingers on a touchpad, not a wheel or dial: only there do Chrome and Safari give wheelDelta as -3 x delta, or near it (the
+// page's own zoom scales delta alone, and both are rounded). Anything sideways is fingers too, and so is the rest of that swipe.
+let fingersAt = -1e9;
+const like3 = (w, d) => Math.abs(w) >= 1.4 * Math.abs(d) - 3 && Math.abs(w) <= 6.5 * Math.abs(d) + 3;
+function touchpad(e) {
+  const now = performance.now(), yes = e.deltaMode === 0 && e.wheelDeltaX !== undefined
+    && (now - fingersAt < 500 || (e.deltaX && !e.shiftKey) || (like3(e.wheelDeltaX, e.deltaX) && like3(e.wheelDeltaY, e.deltaY)));
+  if (yes) fingersAt = now;
+  return yes;
+}
 function onWheel(e) {
+  if (!ctrl.learning && !/\+/.test(wheelCombo(e)) && e.target.closest && e.target.closest('.wheel')) return;      // a spectrum or map that was clicked has the wheel
   if (touchpad(e) && !/\+/.test(wheelCombo(e))) return;     // plain scrolling stays scrolling, whatever the wheel is assigned to
   const combo = wheelCombo(e);
   ctrl.last = combo; showLast();

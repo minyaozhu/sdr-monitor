@@ -33,7 +33,8 @@ const st = {
   live: false,                      // the zoom feed says so
   info: null, radios: {}, center: null, half: 25.76e6,      // the B210's window
   ch: {hf: null, vhf: null}, on: null,       // the tuned channel per radio; on: which radio is tuned ('hf' | 'vhf')
-  listening: false, job: 0, surveying: null, focus: undefined,
+  listening: false, job: 0, hand: 0,           // hand: counts the moves of the view by hand
+  surveying: null, focus: undefined,
   D: null,                          // the range's survey: {av, mx, pf, last}
   opp: null,                        // the opportunity opened in the list
   sigs: [], marked: null,           // marked: the frequency (MHz) of the find that was picked
@@ -68,10 +69,10 @@ const rows = [];                                         // newest first: {lo, b
 let zfails = 0;                                          // the zoom feed refused this often in a row: an older backend
 let zws = null, zwant = null, held = null, heldN = 0;
 function floorOf(a) { const s = Float32Array.from(a).sort(); return s[Math.floor(s.length * 0.3)]; }
-function setView(lo, hi) {
+function setView(lo, hi, lim) {                             // lim: how far it may go; else what the receiver has in front of it
   const w = windowNow(); if (!w) return;
-  const span = clamp(hi - lo, MIN_SPAN, w[1] - w[0]);
-  lo = clamp((lo + hi - span) / 2, w[0], w[1] - span);
+  const span = clamp(hi - lo, MIN_SPAN, w[1] - w[0]); lim = lim || w;
+  lo = clamp((lo + hi - span) / 2, lim[0], lim[1] - span);
   st.view = [lo, lo + span];
   askView(); redraw(true); drawTop();
 }
@@ -107,6 +108,7 @@ function overlay() {
   const o = $('over'), w = windowNow(), r = R();
   let t = '';
   if (st.surveying && !hf()) t = 'Surveying: the tuner is stepping through the range.';
+  else if (roaming()) t = '';                            // on its way: the last picture stays
   else if (!hf() && w && (w[1] <= r.lo * 1e6 || w[0] >= r.hi * 1e6)) t = `The tuner is at ${(st.center / 1e6).toFixed(1)} MHz, outside this range.\nPick a signal, or click the map, to go there.`;
   else if (!st.live) t = zfails > 3 ? 'No answer from the zoom feed. If the monitor was updated while it ran, restart it.' : 'Waiting for the receiver…';
   o.hidden = !t; o.textContent = t; o.style.whiteSpace = 'pre-line';
@@ -462,6 +464,32 @@ $('mapHit').addEventListener('pointerleave', () => { tipAt = null; drawTip(); })
 $('mapHit').addEventListener('click', () => { tipAt = null; drawTip(); });                // it covers what the click shows; moving brings it back
 addEventListener('scroll', () => { if (tipAt) { tipAt = null; drawTip(); } }, true);
 
+// The map's cursor, a trapezoid: the higher up in it, the narrower the part of the spectrum a click lands on. Its shape is a
+// symbol; the faint box behind it is what would be shown, to scale.
+const AXIS = 18, LAND = () => (hf() ? [10e3, 20e6] : [200e3, 50e6]);          // px of the scale under the map; Hz at the top and at the bottom
+function landing(y) {                                    // y: the pointer's place on the page; null over the bar above the map. The wide end gets more of the height
+  const box = $('map').getBoundingClientRect(); if (y < box.top) return null;
+  const [a, b] = LAND(), q = clamp((y - box.top) / (box.height - AXIS), 0, 1), w = a * (b / a) ** (q + 0.4 * q * (1 - q)), p = 10 ** (Math.floor(Math.log10(w)) - 1);
+  return Math.round(w / p) * p;
+}
+let aimed = null;                                         // the width the cursor shows now: what a click then gives
+function drawAim(e) {
+  const c = $('mapAim'), m = $('map'), box = m.getBoundingClientRect(), land = e && e.pointerType !== 'touch' ? landing(e.clientY) : null;
+  aimed = land; c.hidden = land == null; m.classList.toggle('aim', land != null); if (land == null) return;
+  c.style.left = m.offsetLeft + 'px'; c.style.top = m.offsetTop + 'px'; c.style.width = box.width + 'px'; c.style.height = box.height + 'px';
+  const [g, w, h] = ctx(c), t = T(), H = h - AXIS, x = e.clientX - box.left, y = clamp(e.clientY - box.top, 1, H - 1), half = (q) => 5 + 40 * q / H;
+  const real = land / ((R().hi - R().lo) * 1e6) * w, text = `${wide(land)} wide`;
+  g.clearRect(0, 0, w, h);
+  g.fillStyle = t.legend; g.globalAlpha = 0.14; g.fillRect(x - real / 2, 0, Math.max(1, real), H);
+  g.beginPath(); g.moveTo(x - half(0), 1); g.lineTo(x + half(0), 1); g.lineTo(x + half(H), H - 1); g.lineTo(x - half(H), H - 1); g.closePath();
+  g.globalAlpha = 0.25; g.fill(); g.globalAlpha = 1; g.strokeStyle = t.legend; g.lineWidth = 1.5; g.stroke();
+  g.lineWidth = 3; g.beginPath(); g.moveTo(x - half(y), y); g.lineTo(x + half(y), y); g.stroke();
+  g.font = '12px system-ui,sans-serif'; const tw = g.measureText(text).width, left = x + half(H) + 8 + tw > w, tx = left ? x - half(H) - 8 - tw : x + half(H) + 8, ty = clamp(y + 4, 13, H - 4);
+  g.lineJoin = 'round'; g.strokeStyle = t.bg; g.lineWidth = 4; g.strokeText(text, tx, ty); g.fillText(text, tx, ty);
+}
+$('mapHit').addEventListener('pointermove', drawAim);
+$('mapHit').addEventListener('pointerleave', () => drawAim());
+
 // The same cards as a list beside the finds, for all of the range at once. Opening one shows its band below.
 function showPane(p) {
   keep.set('pane', p); $('found').hidden = p === 'opps'; $('oppPane').hidden = p !== 'opps'; $('cols').classList.toggle('opps', p === 'opps');
@@ -581,11 +609,11 @@ $('prev').addEventListener('click', () => walk(-1)); $('next').addEventListener(
 
 // ------------------------------------------------------------------ tuning
 // A survey gives a cell; this goes there, looks at what is really on the air and tunes onto it.
-async function pick(s) {
+async function pick(s, land) {                             // land: how much to show around it, Hz
   if (!s) return;
   const job = ++st.job, f0 = s.mhz * 1e6, band = hf() ? 'hf' : 'vhf', mode = planMode(f0, band) || 'am', quiet = levelOnly(f0);
   st.marked = s.mhz; for (const b of $('list').children) b.setAttribute('aria-pressed', String(+b.dataset.mhz === s.mhz));
-  if (!await go(f0, mode, {listen: !quiet, span: quiet ? 20e6 : spanFor(mode), job}) || quiet) { if (quiet && job === st.job) note('Private service: level only'); return; }
+  if (!await go(f0, mode, {listen: !quiet, span: land || (quiet ? 20e6 : spanFor(mode)), job}) || quiet) { if (quiet && job === st.job) note('Private service: level only'); return; }
   const [reach, span] = band === 'hf' ? [2.5e3, 20e3] : mode === 'wfm' ? [100e3, 500e3] : s.exact ? [15e3, 100e3] : [50e3, 200e3];
   let m;
   try { m = await api('GET', `/api/zoom/find?near_hz=${Math.round(f0)}&reach_hz=${reach}&span_hz=${span}&radio=${radio()}`); }
@@ -604,16 +632,19 @@ function settle(m, mode) {
   if (mode === 'lsb') return Math.round((m.hi_hz + 200) / 100) * 100;
   return Math.round(m.peak_hz / 1000) * 1000;                               // AM: its carrier
 }
-let going = Promise.resolve();
+let going = Promise.resolve();                           // one thing at a time moves the tuner
 // Tune the radio that covers f. listen: true starts the sound, false stops it, undefined leaves it. True once it is there.
 // auto: puts back a channel a restart lost. That is no click, so the tuner isn't taken for it.
-function go(f, mode, {listen, span, job = ++st.job, auto = false} = {}) {
+// Tuning takes a moment. Once the view has been moved by hand since the click (at: st.hand then), it stays where the hand put it.
+function go(f, mode, {listen, span, job = ++st.job, auto = false, at = st.hand} = {}) {
   const p = going.then(async () => {
     if (job !== st.job) return false;
     if (st.surveying && !hf()) { note('Stop the survey first', true); return false; }
     const band = f < HF_TOP ? 'hf' : 'vhf', k = mapOf(f);
     if (!k) { note('The radios cover 0.1 MHz to 6 GHz', true); return false; }
-    if (k !== st.key) setRange(k, true);
+    const left = () => at !== st.hand;
+    if (left() && !hf() && !inWindow(f)) return false;       // moved on already, tuner and all
+    if (k !== st.key && !left() && !(auto && st.view)) setRange(k, true);
     if (listen === false || levelOnly(f)) stopAudio();
     try {
       let ch = st.ch[band];
@@ -622,9 +653,10 @@ function go(f, mode, {listen, span, job = ++st.job, auto = false} = {}) {
       ch = ch ? await api('PATCH', `/both/api/channels/${ch.ssrc}`, {freq_hz: f, mode}) : await api('POST', '/both/api/channels', {freq_hz: f, mode, band, auto});
       const other = st.on !== band || !st.ch[band] || st.ch[band].ssrc !== ch.ssrc;
       st.ch[band] = ch; st.on = band; st.tuned = Date.now(); keep.set('tuned.' + band, JSON.stringify([f, mode]));
-      if (moved) await tuner();
-      if (job !== st.job) return false;
-      if (span || !st.view || f < st.view[0] || f > st.view[1]) { const w = span || Math.max(st.view ? Math.min(st.view[1] - st.view[0], 5e6) : 0, 40e3); setView(f - w / 2, f + w / 2); }
+      if (moved) await tuner(true);
+      if (left() || (auto && st.view)) follow();
+      else if (job !== st.job) return false;
+      else if (span || !st.view || f < st.view[0] || f > st.view[1]) { const w = span || Math.max(st.view ? st.view[1] - st.view[0] : 5e6, 40e3); setView(f - w / 2, f + w / 2); }
       if (moved && band === 'vhf') note(`The tuner moved to ${(st.center / 1e6).toFixed(1)} MHz`);
       if (!levelOnly(f) && (listen || (st.listening && other))) startAudio();
       drawTop(); redraw(true);
@@ -635,11 +667,14 @@ function go(f, mode, {listen, span, job = ++st.job, auto = false} = {}) {
   return p;
 }
 // Where the B210 really is: /api/info asks its tuner; /api/health, and the status feed from it, are seconds behind.
-async function tuner() {
+let asked = 0, answered = 0;
+async function tuner(still) {                              // still: the caller sees to the view
+  const n = ++asked;
   let v; try { v = (await api('GET', '/api/info?radio=b210')).vhf; } catch (e) { return; }      // restarting
-  if (!v || !v.center_hz) return;
+  if (!v || !v.center_hz || n < answered) return;        // a later question was answered already
+  answered = n;
   const moved = v.center_hz !== st.center; st.center = v.center_hz; st.half = v.window_hz;
-  if (moved && st.key && !hf() && !st.surveying && st.view && !(inWindow(st.view[0]) && inWindow(st.view[1]))) setView(...windowNow());
+  if (moved && !still && st.key && !hf() && !st.surveying && !roam.busy && st.view && !(inWindow(st.view[0]) && inWindow(st.view[1]))) setView(...windowNow());
   overlay(); drawTop();
 }
 async function patch(body) {
@@ -725,6 +760,79 @@ $('listen').addEventListener('click', async () => {
 });
 
 // ------------------------------------------------------------------ zoom, pan, click
+// Moving along past the end of the B210's window takes the tuner along: it goes before the end is reached, to a window that lies
+// mostly ahead. A jump takes about 0.2 s, at most 0.5 (measured Dec 2026). A station being heard stays in the window as long as
+// both fit; a fast flick is waited out, for one jump at its end.
+const ROAM = [MAPS.vhf.lo * 1e6, MAPS.cband.hi * 1e6], NEED = 25.5e6;        // NEED: half of what is asked for; the server's window is a little wider
+const roam = {dir: 1, turn: 0, at: 0, speed: 0, busy: false, timer: null, until: 0};    // turn: Hz moved against dir; speed: Hz/s; until: not again before then, after a refusal
+const outside = () => { const w = windowNow(), v = st.view; return !hf() && !!w && !!v && (v[0] < w[0] - 1 || v[1] > w[1] + 1); };
+const pace = () => (Date.now() - roam.at < 120 ? roam.speed : 0);
+const roaming = () => roam.busy || outside();
+function stuck() {                                       // why the tuner stays where it is
+  if (hf()) return '';
+  if (st.surveying) return 'A survey is running';
+  if (tv.busy || tvOn()) return 'TV is using the B210: stop it to move further';
+  return tv.st && tv.st.state === 'scanning' ? 'The TV tab is searching for stations' : '';
+}
+function limits() {
+  const w = windowNow();
+  return hf() || !w || stuck() || Date.now() < roam.until ? w : [Math.min((st.view || w)[0], ROAM[0]), Math.max(w[1], ROAM[1])];
+}
+function pan(by) {                                       // by hand only; true if it moved
+  const lim = limits(); if (!lim || !st.view) return false;
+  const [lo, hi] = st.view, to = clamp(lo + by, lim[0], Math.max(lim[0], lim[1] - (hi - lo))), d = to - lo;
+  if (Math.abs(d) < 1) { if (by && stuck()) note(stuck()); return false; }
+  setView(to, to + hi - lo, lim); st.hand++;
+  if (hf()) return true;
+  const now = Date.now(), dt = now - roam.at;
+  roam.speed = dt > 150 ? 0 : 0.6 * roam.speed + 0.4 * Math.abs(d) / Math.max(dt, 8) * 1000; roam.at = now;
+  roam.turn = d * roam.dir < 0 ? roam.turn + Math.abs(d) : Math.max(0, roam.turn - Math.abs(d));      // a hand trembles: only a real way back turns it
+  if (roam.turn > (hi - lo) * 0.15) { roam.dir = -roam.dir; roam.turn = 0; }
+  const c = to + (hi - lo) / 2, r = R(), k = mapOf(c), out = Math.max(r.lo * 1e6 - c, c - r.hi * 1e6);
+  if (k && k !== 'hf' && k !== st.key && out > (hi - lo) * 0.05) setRange(k, true);        // into the next range: the map goes along
+  follow();
+  return true;
+}
+// Where the tuner should go for the view and the way it is moving: {c, drop: the station left behind}, or null to stay
+function ahead() {
+  const w = windowNow(), [lo, hi] = st.view, span = hi - lo, spare = Math.max(0, w[1] - w[0] - span), up = roam.dir > 0, off = outside();
+  const left = up ? w[1] - hi : lo - w[0], ends = up ? w[1] >= ROAM[1] : w[0] <= ROAM[0];
+  if (!off && (ends || left >= Math.min(Math.max(span, 5e6, pace() * 0.35), spare / 4))) return null;
+  // what stays behind is more than what makes it jump, or turning round would send it straight back
+  const back = Math.min(Math.max(span, 5e6) * 1.3, spare * 0.3), fit = (c) => clamp(c, 50e6 + NEED, 6000e6 - NEED);
+  let c = fit(up ? lo - back + st.half : hi + back - st.half), drop = null;
+  const ch = st.listening && st.on === 'vhf' ? cur() : null, f = ch && ch.freq_hz;
+  if (f && inWindow(f)) {
+    const m = 4e5, k = clamp(c, f - st.half + m, f + st.half - m);
+    if (lo >= k - st.half + m / 2 && hi <= k + st.half - m / 2) c = k;
+    else if (off) drop = f; else return null;
+    if (Math.abs(c - f) < m) c = fit(f + (c < f ? -m : m));                               // the tuner's own spike beside it
+  }
+  return Math.abs(c - st.center) < (off ? 2e5 : 1e6) ? null : {c, drop, room: spare - back};
+}
+function follow() {
+  clearTimeout(roam.timer); roam.timer = null;
+  if (roam.busy || hf() || !st.view || !windowNow() || stuck() || Date.now() < roam.until) return;
+  const to = ahead(); if (!to) return;
+  if (Date.now() - roam.at < 120 && (to.room < 5e6 || pace() * 0.3 > to.room)) { roam.timer = setTimeout(follow, 60); return; }       // too fast, or so wide a view that every move leaves the window
+  roam.busy = true; going = going.then(hop).catch(() => {});
+}
+async function hop() {
+  try {
+    if (!tv.busy) { try { const s = await api('GET', '/api/tv'); if (!tv.busy) tv.st = s; } catch (e) { /* no TV here */ } }      // it may have been started elsewhere just now
+    if (stuck()) throw new Error(stuck());
+    const to = !hf() && st.view ? ahead() : null; if (!to) return;
+    st.job++;                                            // a click still looking for its signal must not pull the view back
+    await setFocus({focus: 'pause', owner: 'explore', need: [to.c - NEED, to.c + NEED]});
+    await tuner();
+    if (to.drop && st.listening && st.on === 'vhf' && !inWindow(cur().freq_hz)) { stopAudio(); note(`${mhz(to.drop)} MHz is too far from here to keep hearing it`); }
+  } catch (e) { roam.until = Date.now() + 3000; note(e.message, true); if (outside()) setView(...st.view); }
+  finally {
+    roam.busy = false;
+    if (outside() && ahead() === null) setView(...st.view);             // a hair over the end
+    overlay(); follow();
+  }
+}
 const zoomSpan = (z) => { const w = windowNow(), ch = cur(); return z === 'all' ? (w ? w[1] - w[0] : 1) : z === 'band' ? 5e6 : z === 'near' ? 500e3 : Math.max(MIN_SPAN, 3 * BW_DEFAULT[ch ? ch.mode : 'nfm']); };
 $('zooms').innerHTML = [['all', 'Everything live'], ['band', '5 MHz'], ['near', '500 kHz'], ['chan', 'Channel']].map(([z, n]) => `<button data-z="${z}">${n}</button>`).join('');
 const middle = () => { const ch = cur(), v = st.view; return ch && inWindow(ch.freq_hz) && ch.band === (hf() ? 'hf' : 'vhf') ? ch.freq_hz : v ? (v[0] + v[1]) / 2 : null; };
@@ -737,12 +845,38 @@ function zoomBy(k, frac) {
   const [lo, hi] = st.view, ch = cur(), w = windowNow();
   if (frac == null) frac = ch && ch.freq_hz > lo && ch.freq_hz < hi ? (ch.freq_hz - lo) / (hi - lo) : 0.5;
   const f = lo + frac * (hi - lo), span = clamp((hi - lo) * k, MIN_SPAN, w[1] - w[0]);
-  setView(f - frac * span, f + (1 - frac) * span);
+  setView(f - frac * span, f + (1 - frac) * span, outside() ? limits() : null); if (outside()) follow(); st.hand++;
 }
 $('zin').addEventListener('click', () => zoomBy(0.5)); $('zout').addEventListener('click', () => zoomBy(2));
 // The wheel or two fingers act on the spectrum window clicked last (up and down zoom, sideways moves along); after a click
 // anywhere else they scroll the page and its lists, as on the other tabs.
 let wheelOn = null;
+// What two fingers mean, for a whole swipe (until they rest 0.25 s): nothing until they have gone 10 px, then zoom only if that
+// was clearly up or down (and 30 px), else moving along. Moving along never turns into zoom, not even for a stray pinch; zoom turns into
+// moving along once sideways leads. Gives [sideways px, zoom px].
+const swipe = {at: 0, x: 0, y: 0, pinch: 0, kind: null, rx: 0, ry: 0};
+function fingers(e, now = Date.now()) {
+  const u = e.deltaMode ? 20 : 1, dx = e.deltaX * u, dy = e.deltaY * u, w = swipe;
+  if (now - w.at > (w.kind ? 250 : 1500)) Object.assign(w, {x: 0, y: 0, pinch: 0, kind: null, rx: 0, ry: 0});
+  w.at = now;
+  if (w.kind === 'side') return [e.ctrlKey ? 0 : dx, 0];
+  const r = Math.abs(e.wheelDeltaY / dy);                // a mouse's wheel, each notch: 120s, and not the touchpad's 3 x delta
+  if (!e.ctrlKey && !dx && (e.deltaMode || (e.wheelDeltaY && e.wheelDeltaY % 120 === 0 && (r < 1.5 || r > 6)))) return [0, dy];
+  if (e.ctrlKey) {                                       // a pinch, as browsers report it
+    w.pinch += dy; if (w.kind) return [0, dy];
+    if (Math.abs(w.pinch) < 6) return [0, 0];
+    w.kind = 'zoom'; return [0, w.pinch];
+  }
+  w.x += dx; w.y += dy; w.rx = 0.8 * w.rx + Math.abs(dx); w.ry = 0.8 * w.ry + Math.abs(dy);
+  if (!w.kind) {
+    const up = Math.abs(w.y) > 2.5 * Math.abs(w.x);
+    if (Math.hypot(w.x, w.y) < (up ? 30 : 10)) return [0, 0];
+    w.kind = up ? 'zoom' : 'side';
+    return w.kind === 'side' ? [w.x, 0] : [0, w.y];
+  }
+  if (w.rx > w.ry && w.rx > 10) { w.kind = 'side'; return [dx, 0]; }
+  return [0, dy];
+}
 function wheelTo(el) { if (el === wheelOn) return; wheelOn = el; for (const x of [$('scope'), $('mapHit')]) x.classList.toggle('wheel', x === el); }
 document.addEventListener('pointerdown', (e) => wheelTo(e.target.closest('#scope, #mapHit')), true);
 addEventListener('blur', () => wheelTo(null));           // a click in the tab bar
@@ -750,25 +884,15 @@ for (const el of [$('scope'), $('mapHit')]) el.addEventListener('wheel', (e) => 
   if (wheelOn !== el) return;
   e.preventDefault(); if (!st.view) return;
   const box = el.getBoundingClientRect(), [lo, hi] = st.view, map = el !== $('scope'), a = map ? R().lo * 1e6 : lo, b = map ? R().hi * 1e6 : hi;
-  if (Math.abs(e.deltaX) > Math.abs(e.deltaY)) {
-    const w = windowNow(), k = clamp(e.deltaX * (e.deltaMode ? 20 : 1) / box.width * (b - a), w[0] - lo, w[1] - hi); setView(lo + k, hi + k);
-  } else if (e.deltaY) zoomBy(Math.exp(clamp(e.deltaY * (e.deltaMode ? 0.05 : 0.0025), -0.5, 0.5)), clamp((a + (e.clientX - box.left) / box.width * (b - a) - lo) / (hi - lo), 0, 1));
+  const [dx, dy] = fingers(e);
+  if (dx) pan(dx / box.width * (b - a));
+  if (dy) zoomBy(Math.exp(clamp(dy * 0.0025, -0.5, 0.5)), clamp((a + (e.clientX - box.left) / box.width * (b - a) - lo) / (hi - lo), 0, 1));
 }, {passive: false});
-// ← and → on the map, once clicked: the part shown moves a quarter of its width (Option: all of it), and at least a pixel of the
-// map. At the edge of the B210's window the tuner goes on to the next one, as a click out there would.
-let hopping = false;
-async function mapStep(dir, far) {
-  const w = windowNow(), r = R(), a = r.lo * 1e6, b = r.hi * 1e6; if (!st.view || !w || hopping) return;
-  const [lo, hi] = st.view, span = hi - lo, s = dir * Math.max(span * (far ? 1 : 0.25), (b - a) / $('map').clientWidth);
-  const to = clamp(lo + s, Math.min(a, lo), Math.max(b - span, lo)), end = dir > 0 ? Math.min(w[1], b) : Math.max(w[0], a);
-  if (dir > 0 ? hi < end - 1 : lo > end + 1) { setView(...(dir > 0 ? [Math.min(to, end - span), Math.min(to, end - span) + span] : [Math.max(to, end), Math.max(to, end) + span])); return; }
-  if (dir > 0 ? w[1] >= b : w[0] <= a) { note(hf() && span > (b - a) * 0.98 ? 'All of it is shown: zoom in to move along' : 'The end of this range'); return; }
-  hopping = true;
-  try {
-    const f0 = clamp(dir > 0 ? Math.max(to + span / 2, w[1] + 2e5) : Math.min(to + span / 2, w[0] - 2e5), a + 1e5, b - 1e5), mode = planMode(f0, 'vhf') || 'am', sp = Math.min(defaultStep(mode, f0), 1e5);
-    st.marked = null; drawList();
-    if (await go(Math.round(f0 / sp) * sp, mode, {listen: false, span}) && span < (w[1] - w[0]) / 2) setView(to, to + span);
-  } finally { hopping = false; }
+// ← and → on the map, once clicked: the part shown moves a quarter of its width (Option: all of it), and at least a pixel of the map
+function mapStep(dir, far) {
+  if (!st.view) return;
+  const [lo, hi] = st.view, r = R();
+  if (!pan(dir * Math.max((hi - lo) * (far ? 1 : 0.25), (r.hi - r.lo) * 1e6 / $('map').clientWidth)) && !stuck()) note(hf() && hi - lo > HF_TOP * 0.98 ? 'All of it is shown: zoom in to move along' : 'The end of what the radio covers');
 }
 addEventListener('keydown', (e) => {                     // before the tab shell's controller, which has the arrows for tuning
   if (wheelOn !== $('mapHit') || !/^Arrow(Left|Right)$/.test(e.key) || e.shiftKey || e.ctrlKey || e.metaKey || /^(INPUT|SELECT|TEXTAREA)$/.test(e.target.tagName)) return;
@@ -788,7 +912,7 @@ for (const c of [$('spec'), $('fall')]) {
   c.addEventListener('pointermove', (e) => {
     if (!drag) { c.style.cursor = named(e) ? 'pointer' : ''; return; }
     const d = e.clientX - drag.x; if (Math.abs(d) > 4) drag.moved = true;
-    if (drag.moved) { const [lo, hi] = drag.view, s = d / drag.w * (hi - lo), w = windowNow(), k = clamp(-s, w[0] - lo, w[1] - hi); setView(lo + k, hi + k); }
+    if (drag.moved) { const [lo, hi] = drag.view; pan(lo - d / drag.w * (hi - lo) - st.view[0]); }
   });
   c.addEventListener('pointercancel', () => { drag = null; });
   c.addEventListener('pointerup', (e) => {
@@ -800,13 +924,13 @@ for (const c of [$('spec'), $('fall')]) {
 async function tuneName({m, f: seen}) {
   st.marked = null; drawList();
   if (m.tv) { tvWatch(+m.name.slice(3)); return; }
-  const job = ++st.job, band = hf() ? 'hf' : 'vhf', ch = cur(), bin = avg.bin, f0 = m.exact || (bin < 1e3 ? seen : m.f);      // zoomed in: where it has drifted to
+  const job = ++st.job, hand = st.hand, band = hf() ? 'hf' : 'vhf', ch = cur(), bin = avg.bin, f0 = m.exact || (bin < 1e3 ? seen : m.f);      // zoomed in: where it has drifted to
   const mode = planMode(f0, band) || (!m.exact && ch && ch.band === band ? ch.mode : 'am');
   const fine = /^(us|ls)b$/.test(mode) ? 100 : 1000, f = m.exact || Math.round(f0 / fine) * fine;
-  if (!await go(f, mode, {listen: true, job}) || m.exact) return;
+  if (!await go(f, mode, {listen: true, job, at: hand}) || m.exact) return;
   const reach = Math.round(Math.max(2.5e3, 0.75 * bin)), span = Math.max(band === 'hf' ? 20e3 : 100e3, 3 * reach);
   let q; try { q = await api('GET', `/api/zoom/find?near_hz=${Math.round(f0)}&reach_hz=${reach}&span_hz=${span}&radio=${radio()}`); } catch (e) { return; }
-  if (q && job === st.job) { const to = settle(q, mode); if (Math.abs(to - f) >= 100) go(to, mode, {job}); }
+  if (q && job === st.job) { const to = settle(q, mode); if (Math.abs(to - f) >= 100) go(to, mode, {job, at: hand}); }
 }
 // A click tunes: onto the strongest thing within a few pixels, else that spot on the tuning step
 function tuneAt(x, w) {
@@ -826,10 +950,11 @@ function tuneAt(x, w) {
 $('mapHit').addEventListener('click', (e) => {
   const r = $('map').getBoundingClientRect(), k = R(), f = (k.lo + (e.clientX - r.left) / r.width * (k.hi - k.lo)) * 1e6, near = (k.hi - k.lo) / r.width * 5;
   const s = st.sigs.filter((x) => Math.abs(x.mhz - f / 1e6) <= near).sort((a, b) => b.max - a.max)[0];
-  if (s) { pick(s); return; }
-  if (inWindow(f)) { const w = Math.max(2e6, Math.min(8e6, st.view ? st.view[1] - st.view[0] : 8e6)); setView(f - w / 2, f + w / 2); return; }
+  const land = aimed || landing(e.clientY);
+  if (s) { pick(s, land); return; }
+  if (inWindow(f)) { const w = land || Math.max(2e6, Math.min(8e6, st.view ? st.view[1] - st.view[0] : 8e6)); setView(f - w / 2, f + w / 2); return; }
   st.marked = null;
-  const mode = planMode(f, 'vhf'), sp = defaultStep(mode, f); go(Math.round(f / sp) * sp, mode, {listen: false, span: 8e6});           // only tuning moves the B210
+  const mode = planMode(f, 'vhf'), sp = defaultStep(mode, f); go(Math.round(f / sp) * sp, mode, {listen: false, span: land || 8e6});           // only tuning moves the B210
 });
 
 // ------------------------------------------------------------------ sound
@@ -1081,6 +1206,7 @@ window.rxControl = (a) => {
   const v = st.ch.vhf, near = v && st.center && Math.abs(v.freq_hz - st.center) < st.half - 1e6;
   if (!shown() && !(st.listening && st.on === 'vhf') && (st.on ? st.on === 'vhf' : !hf()) && (/^chan_/.test(a) || (/^(tune_|listen)/.test(a) && !near))) return 'Open Explore to move the B210';
   const say = () => { const ch = cur(); return ch ? `${mhz(ch.freq_hz)} MHz ${ch.mode.toUpperCase()}` : 'nothing tuned yet'; };
+  if (/^tune_/.test(a) && Date.now() - swipe.at < 500) return say();        // fingers on the spectrum, not the dial
   switch (a) {
     case 'tune_up': stepTune(1); return say(); case 'tune_down': stepTune(-1); return say();
     case 'tune_up_fast': stepTune(1, 10); return say(); case 'tune_down_fast': stepTune(-1, 10); return say();
