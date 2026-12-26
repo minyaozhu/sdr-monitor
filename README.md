@@ -1,15 +1,27 @@
-# SDR_Monitor
+# SDR Monitor
 
-One monitor for 100 kHz to 6 GHz on an Apple-silicon Mac. Two radios split the range at 64 MHz and work at the same time:
+**Hear and see what's on the air around you, in your browser.** Ham voice, aircraft, ships, public safety, FM radio and
+TV, from 100 kHz to 6 GHz, with transcripts written on your own Mac.
 
-| Radio | Covers | Run by |
-|---|---|---|
-| RX888 MkII | 100 kHz - 64 MHz, all of it at once | `hf/`, with its own `radiod` |
-| USRP B210 | 64 MHz - 6 GHz, about 51 MHz at a time | `vhf/`, with its own `radiod`, through SoapySDR and SoapyUHD |
+![SSB tab: nine amateur bands side by side in one live spectrum, with the voices found on them named](docs/screenshots/ssb.jpg)
 
-The B210's chip is rated from 70 MHz; its wide view covers 64-70 MHz too.
+*Nine ham bands on one screen. The page finds who is talking; click a name to listen.*
 
-That is the tuning range. What you can hear in it depends on the antenna: no single one covers it all.
+It drives two software-defined radios (SDRs) at once: an RX888 MkII below 64 MHz and a USRP B210 above. It only receives.
+
+> **Before you start:** it needs an Apple-silicon Mac and is made for these two radios. It is new, and has been tested on one
+> setup. See [What you need](#what-you-need).
+
+## What you can do
+
+- **Find voices without hunting.** The ham voice bands are scanned every second, and each voice found gets a name to click.
+- **Read what was said.** Calls are transcribed on your Mac. Other languages on the ham bands can be translated into English.
+- **Follow aircraft and ships.** Airband and marine radio play beside live maps of aircraft and ships.
+- **Hear public safety and business radio.** FM, P25 and DMR, with a written summary of the last few hours if you want one.
+  Encrypted calls are only logged.
+- **Decode digital signals.** FT8, FT4, WSPR, CW, SSTV pictures, ships' AIS and aircraft's ADS-B.
+- **Listen to FM in stereo and watch TV.** FM, AM and shortwave stations are named; TV is over-the-air ATSC 1.0.
+- **Explore everything else.** Survey a range, zoom from tens of MHz down to 4 kHz, and tune to anything you see.
 
 ## Screenshots
 
@@ -17,123 +29,112 @@ That is the tuning range. What you can hear in it depends on the antenna: no sin
 
 ![Explore tab: survey map, live spectrum and waterfall around TV channel 36, and a small TV window](docs/screenshots/explore.jpg)
 
+**Airband**: every channel from 118 to 137 MHz, beside the planes overhead.
+
+![Airband tab: the airband spectrum with channels named, a map of aircraft around San Francisco Bay, and a transcript](docs/screenshots/airband.jpg)
+
+**Public safety**: calls grouped into incidents and put on the map.
+
+![Public safety tab: the low band spectrum, a map of incidents by type, the transcript and the list of incidents](docs/screenshots/safety.jpg)
+
+**HF Weak Signal**: every FT8 band at once, decoded and on the map.
+
+![HF Weak Signal tab: a world map of stations heard on FT8, eleven bands in one spectrum, and the decoded messages](docs/screenshots/ft8.jpg)
+
 **Broadcast**: the whole FM band live, with station names and a transcript.
 
 ![Broadcast tab: the FM band with named stations, a waterfall and a transcript](docs/screenshots/broadcast.jpg)
-
-**SSB**: all the amateur voice bands side by side.
-
-![SSB tab: nine amateur bands side by side in one spectrum and waterfall](docs/screenshots/ssb.jpg)
 
 **TV**: over-the-air channels 2-36, and the one being watched.
 
 ![TV tab: the TV band strip, one channel's spectrum and the list of stations](docs/screenshots/tv.jpg)
 
-TV pictures and transcript text are blurred here on purpose.
+TV pictures, transcripts and incident places are hidden here on purpose.
 
-## Status (23 Dec 2026)
+## What you need
 
-- Works: the pinned builds, and both radios at once, each with its own radiod.
-- Works: the B210 through radiod, receive only. 56 MS/s over USB 3, its highest rate (about 51 MHz shown at once, for about
-  1.2 CPU cores). Not tested: long runs, transmitting, both channels together.
-- The board is OpenSourceSDRLab's B210 Kintex-7 (XC7K325T), not an Ettus one. It needs its maker's FPGA image, which
-  `setup.sh` fetches; Ettus's fails with `fx3 is in state 5`. https://github.com/OpenSourceSDRLab/B210-Kintex-7
-  Known fault in that image: the two channels are swapped when used together (issue 2 there).
-- The antenna appears to be on the port marked RX2 (`channel = 1` in `radiod/b210.conf`).
-- Works: every tab, each range on the radio that covers it, and one tab with both radios live at once.
+| | |
+|---|---|
+| **Computer** | A Mac with Apple silicon and [Homebrew](https://brew.sh). Tested on macOS 27. Intel Macs, Linux and Windows aren't supported |
+| **RX888 MkII** | For 100 kHz to 64 MHz, all of it at once |
+| **USRP B210** | For 64 MHz to 6 GHz, about 51 MHz at a time. Only OpenSourceSDRLab's Kintex-7 version has been tested; [an Ettus board or another clone needs one extra step](docs/hardware.md#another-b210) |
+| **Antennas** | They decide what you hear, and no single one covers it all. Aircraft and ships need a clear line of sight |
+| **Disk** | About 3 GB for the program and its speech model, plus the Homebrew packages and your recordings |
+| **Optional** | [LM Studio](https://lmstudio.ai) for the summaries and translations. The summary model needs about 32 GB of memory |
 
-## Use
-
-```bash
-./setup.sh                          # once: fetches and builds everything at pinned versions
-./run.sh                            # then open http://127.0.0.1:8091. Ctrl-C stops both radios
-```
-
-**A genuine Ettus B210, or another clone?** `setup.sh` always installs the FPGA image for OpenSourceSDRLab's Kintex-7
-board, which isn't made for yours. After it, replace `firmware/uhd-images/usrp_b210_fpga.bin` with your board's own image
-(for an Ettus board, the one `uhd_images_downloader` fetches). `setup.sh` puts the Kintex-7 image back each time it runs.
-Only the Kintex-7 board has been tested.
-
-From your other devices, over [Tailscale](https://tailscale.com) (its HTTPS must be on for your account):
-
-```bash
-(cd hf && ../.venv/bin/python -m sdrapp.auth set-password)            # once; one password for both radios
-tailscale serve --bg 8091                                             # your own devices only, not the internet
-```
-
-Then open the address it prints and sign in; it lasts 30 days on each device, or until you open `/logout` there. On this
-Mac no password is asked. To open it in any browser, without Tailscale on that device, use `tailscale funnel --bg 8091`
-instead: the sign-in page is then on the public internet, so use a strong password. `tailscale funnel --https=443 off`
-ends either. The sign-in is checked in `sdrmon/login.py`, and again by each sdrapp.
-
-Only one program can use a radio. If another one has the RX888, HF waits here until that program is stopped.
-
-Ranges below 64 MHz use the RX888, everything above it the B210, and both work at the same time:
+**Only one of the radios?** Each has its own backend, so the tabs of the radio you have should work while the other one is
+reported missing. This hasn't been tested yet; please [say how it goes](https://github.com/minyaozhu/sdr-monitor/issues).
 
 | Tab | RX888 | B210 |
 |---|---|---|
-| Explore | 0.1-64 MHz | 64 MHz to 6 GHz, in five ranges |
+| SSB, SSTV, HF Weak Signal | all | |
+| Explore | below 64 MHz | above 64 MHz |
 | Broadcast | AM, shortwave | FM |
-| SSB, HF Weak Signal, SSTV | all | |
-| Airband, P25 700 MHz, TV, UHF voice, APRS, Maritime | | all |
-| Public safety | Low band | VHF-high (the BAND buttons pick which is shown) |
+| Public safety | low band | VHF-high, Maritime |
+| Airband, UHF voice, P25, TV | | all |
 
-How it fits together:
+**Outside the US?** Band plans follow the region you pick in Settings. Some names and maps are still made for the San Francisco
+Bay Area: the airports, public-safety channels, P25 system and station list. TV works only where ATSC 1.0 is used.
 
-- `web/` is the interface; Explore is the first tab. Its calls go through `sdrmon/server.py`, whose `radio_for` picks the radio's sdrapp.
-- `hf/` is the RX888's backend, on port 8093. It keeps the RX888 on HF, and its voice session records
-  low-band public safety. The FT8, WSPR, CW and SSTV monitors run beside it.
-- `vhf/` is the same backend for the B210, on port 8092: `vhf/sdrapp/vhf.py` drives its tuner. Only the files
-  that differ are there; the rest are links to `hf/`. Its voice session takes airband, public safety and APRS in turn, and
-  marine, P25 or UHF while their tab holds it. UHF's DMR calls are decoded to speech with dsd-fme if they aren't encrypted; encrypted calls
-  are only logged, and DMR control channels aren't kept (`vhf/sdrapp/dmr.py`).
-- `sdrmon/services.py` starts both, with their radiods and voice sessions, starts them again if they stop, and stops them.
-- The B210 shows about 51 MHz at once, so these ranges are each watched whole: airband 118-137 MHz, VHF-high
-  150.8-162, UHF 450-470, P25 769-775. A survey step covers 48 MHz (200-1000 MHz in about 40 s, 2.7-6 GHz in about 3 minutes), and FM or airband is
-  scanned without moving the tuner. A voice window can be up to about 24 MHz wide; they are in `sdrmon/services.py` (`127.5/20` is 20 MHz around 127.5).
-- The SSB tab is Explore for the amateur voice bands: all of them side by side in one live spectrum and waterfall, and every
-  2 seconds a list of who is talking. The page does that scan itself, on the feeds it has open (`web/ssb.js`), so it holds up no other tab's.
-  Its switch shows the listed HF channels of aviation, the Air Force or the Coast Guard instead, one strip each.
-  Its Denoise control works on the sound you hear only (`web/denoise.js`). In the transcript below,
-  other languages are translated into English by a small model in LM Studio (`hf/sdrapp/translate.py`), on this computer.
-- The Explore tab puts the last survey of a range over a live view of any part of it: pick a signal to tune onto it, zoom from
-  everything live to 4 kHz, and listen. Looking around never moves the B210's tuner; tuning outside its window, or surveying, does.
-  Its view is one spectrum channel of its own (`hf/sdrapp/zoom.py`).
-  Its Opportunities list and the bar over the map say what each band could give (`web/bands.js`); opening one zooms to its band, and
-  moves the tuner if less than half of what could show is live. It surveys the whole range, the part shown or an opened
-  opportunity's band, 1 to 6 seconds at each step; a part goes into the last survey (`hf/sdrapp/survey.py`). The B210's gain is
-  here too, and the controller's keys and dial tune this tab from any other; from another tab they won't move the B210's window.
-- The TV tab's strip (`web/tvband.js`) shows channels 2-36. The 7 or 8 in the tuner's view are live; the others are dimmed,
-  with the last picture taken of them and its age. Click one to watch it. A station's name shows once it has been watched.
-- Recordings, transcripts, settings and logs are in `data/hf/` and `data/vhf/` (not in git). Session lists show both.
-- The B210 has one tuner, and the tab you last clicked in owns it: Listen, the spectrum, a station.
-  Other tabs keep whatever it still covers, about 51 MHz at a time; airband, APRS, VHF-high and marine all fit together.
-
-It all listens on this Mac only.
-
-Tests that need no radio: `.venv/bin/python -m unittest discover tests`, and in `hf/`: `../.venv/bin/python -m pytest tests`
-
-For setting up and checking the B210 on its own (stop `run.sh` first, there is one B210):
+## Quick start
 
 ```bash
-scripts/run_radiod.sh b210          # or: simulated
-.venv/bin/python scripts/check_radiod.py b210-status.local 105.7 wfm      # in another terminal
-.venv/bin/python scripts/check_radiod.py sdrmon-sim-status.local 1.0 am   # for the simulated one
+git clone https://github.com/minyaozhu/sdr-monitor.git
+cd sdr-monitor
+./setup.sh
 ```
 
-## Notes
+This installs what is missing from Homebrew, builds the radio programs from source and runs the tests. No radio is needed yet.
+`./setup.sh --no-tv` leaves out the TV tab and its large packages.
 
-- One radiod per radio. They run as `rx888-129-radiod` and `b210-radiod`, with names of their own in multicast too, so
-  that another program using ka9q-radio neither stops them nor mixes with them.
-- Don't run `b2xx_fx3_utils -U` (resets all USB, the RX888 included) or `-B` / `-u` (write the B210's EEPROM).
-  `-v 0x2500 -p 0x0020 -D` restarts only the B210.
-- After its firmware loads, the B210 reconnects as a new USB device, which macOS can take a while to attach.
+Then plug in the radios, both on USB 3, and start it:
+
+```bash
+./run.sh
+```
+
+Open **http://127.0.0.1:8091** and click **SSB** or **Broadcast**. The line at the top right says when the radios are ready.
+The first transcript takes longer, because the speech model (about 1.6 GB) is downloaded then. Ctrl-C stops everything.
+
+If a radio doesn't show up, see [Hardware](docs/hardware.md#if-a-radio-doesnt-show-up).
+
+## Privacy
+
+Only this Mac can open it, unless you [let your other devices in](docs/remote-access.md). Recordings, transcripts and
+summaries are made and kept on your Mac. These things do use the internet:
+
+- map pictures, and some map and video code the pages load
+- aircraft positions from adsb.fi, which you can turn off on the Airband tab (then only aircraft your own radio heard show)
+- places named in P25 summaries, looked up with OpenStreetMap
+
+## The law
+
+You are responsible for how you use it. The rules on listening differ by country and state, and repeating, publishing or acting
+on what you hear is often restricted, public safety above all. Transcripts and summaries are automatic and can be wrong. Don't
+use them for navigation or safety.
+
+## More
+
+- [Hardware](docs/hardware.md): B210 boards, checking the radios, known faults
+- [Remote access](docs/remote-access.md): using it from your phone or another computer
+- [How it works](docs/how-it-works.md): the parts, and how the tabs share the radios
+- [Detailed guide](hf/sdrapp/README.md): every tab, the settings and the API
+
+Questions and ideas are welcome in [Discussions](https://github.com/minyaozhu/sdr-monitor/discussions), and bugs in
+[Issues](https://github.com/minyaozhu/sdr-monitor/issues). Please say which Mac, macOS version and radios you have.
+
+## Credits
+
+Built on [ka9q-radio](https://github.com/ka9q/ka9q-radio), with [ft8_lib](https://github.com/kgoba/ft8_lib),
+[WSJT-X](https://github.com/WSJTX/wsjtx)'s WSPR decoder, [dsd-fme](https://github.com/lwvmobile/dsd-fme),
+[mbelib](https://github.com/szechyjs/mbelib), [AIS-catcher](https://github.com/jvde-github/AIS-catcher),
+[multimon-ng](https://github.com/EliasOenal/multimon-ng), [SoapyUHD](https://github.com/pothosware/SoapyUHD),
+[GNU Radio](https://www.gnuradio.org), Whisper, and maps from [OpenStreetMap](https://www.openstreetmap.org/copyright).
 
 ## Origin
 
 `web/`, `hf/`, `vhf/` and `patches/ka9q-radio-macos.patch` started as a copy of
 [rx888-radio](https://github.com/minyaozhu/rx888-radio) at its commit 2533c99. Nothing from it is needed to install or run
-this. To bring its history along, stop it and copy its data before the first run:
-`mkdir -p data && cp -cR <rx888-radio>/rxapp_data data/hf`.
+this. If you used it, you can [bring its history along](docs/how-it-works.md#coming-from-rx888-radio).
 
-GPL-3.0-or-later.
+License: [GPL-3.0-or-later](LICENSE).
