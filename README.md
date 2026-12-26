@@ -3,7 +3,7 @@
 **Hear and see what's on the air around you, in your browser.** Ham voice, aircraft, ships, public safety, FM radio and
 TV, from 100 kHz to 6 GHz, with transcripts written on your own Mac.
 
-![SSB tab: nine amateur bands side by side in one live spectrum, with the voices found on them named](docs/screenshots/ssb.jpg)
+![The SSB tab: all the ham voice bands, then a click on 40 m, then a click on a voice to listen to it](docs/screenshots/ssb.gif)
 
 *Nine ham bands on one screen. The page finds who is talking; click a name to listen.*
 
@@ -24,6 +24,10 @@ It drives two software-defined radios (SDRs) at once: an RX888 MkII below 64 MHz
 - **Explore everything else.** Survey a range, zoom from tens of MHz down to 4 kHz, and tune to anything you see.
 
 ## Screenshots
+
+**SSB**: all the amateur voice bands side by side, with the voices on them named.
+
+![SSB tab: nine amateur bands side by side in one spectrum and waterfall](docs/screenshots/ssb.jpg)
 
 **Explore**: the last survey of a range, a live view of part of it, and TV in the corner.
 
@@ -85,6 +89,7 @@ cd sdr-monitor
 ```
 
 This installs what is missing from Homebrew, builds the radio programs from source and runs the tests. No radio is needed yet.
+The building and testing take about two minutes on a recent Mac; the first Homebrew installs add to that.
 `./setup.sh --no-tv` leaves out the TV tab and its large packages.
 
 Then plug in the radios, both on USB 3, and start it:
