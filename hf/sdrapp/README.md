@@ -526,7 +526,14 @@ used to wait on 772.30625 MHz for minutes. Encrypted talkgroups (ALG 0x84, AES-2
 but can't be heard. No ADS-B hops in this window: a hop would drop the control channel mid-call. Pausing
 the session stops dsd-fme. Recordings are deleted after 7 days like the public-safety ones, and are never
 published. `/api/p25`, `/api/p25/trunk`, `/api/p25/calls`, `/api/p25/clip/{session}/{name}`; page
-`p25.html` (talkgroups in the last hour, recorded calls with "play new calls", grants).
+`p25.html`.
+
+**The page** is laid out as Public safety. The spectrum (769–775 MHz) names the talkgroups on their voice channels, green while on
+the air, and the control channel; a click on a name listens to that talkgroup, and *Follow activity* moves between conversations.
+Beside it is the map of the summary's incidents. Below: the transcript, newest first (an opened line shows the radio and plays the
+whole conversation: one talkgroup, calls less than 30 s apart), with the talkgroups beside it (a click shows only that one's
+calls); the summary; and a timeline by talkgroup with Play, where encrypted calls show from the control channel's grants of the
+last hour. The page reads the session's latest 2,000 calls.
 
 What you hear is softened (`sdrapp/p25live.py` `Smoother`, `Concealer`), live and recorded calls alike. dsd-fme
 drives every call to nearly full scale (speech about −18 dBFS, peaks −0.8 dBFS: 9 dB louder than the airband) and
@@ -543,8 +550,7 @@ times and status), other activity and what each talkgroup carries. Long spans ar
 together. The transcripts never leave this computer. The model then lists each incident's place, and those
 places (address, cross streets or business, and city; nothing else) are looked up with OpenStreetMap: Nominatim
 (1 request/s, cached in `data/hf/geocode_cache.json`, limited to Santa Clara County) and Overpass for where two
-streets meet. The page shows numbered pins on an OpenStreetMap map next to the report (which scrolls in its own
-box). Kept as `summary.json` in the session folder; a session without one yet (the recorder restarted) shows the
+streets meet. The page shows numbered pins on its OpenStreetMap map, matching the numbers in the report. Kept as `summary.json` in the session folder; a session without one yet (the recorder restarted) shows the
 latest from an earlier session, labelled with its name, until Summarize writes one. Gemma 4 26B A4B was tried: 10-15x faster but it mixed up and
 invented incidents. `GET/POST /api/p25/summary?minutes=`, `POST /api/p25/summary/pins`.
 Public safety has the same button (last 1 / 3 / 8 / 24 hours or the whole session), with instructions for CHP and VHF-high
@@ -552,7 +558,6 @@ and no map, for the band the page shows. The last hours reach back across restar
 `incidents.redact` takes plates, phone numbers, addresses and names out of the transcripts, and records checks are left
 out whole; only what its patterns recognize, so a misheard one can get through. `GET/POST /api/safety/summary?minutes=`. The
 two radios' backends take turns with the model (a lock file).
-Conversations list the latest call first.
 
 Build: `./setup.sh` (mbelib and dsd-fme, with `patches/dsd-fme-skip-encrypted.patch`, which lets
 `DSD_FME_SKIP_ENC=1` stop it following encrypted calls; unpatched, they are followed and only labelled).

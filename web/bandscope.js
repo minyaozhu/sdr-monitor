@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // One band as a big live spectrum + waterfall with the channels' names on it, for a page that knows its own channels
-// (Airband, Public safety, UHF voice). It looks like the SSB and Broadcast tabs' and is fed by /ws/zoom (sdrapp/zoom.py): sharp at any zoom, and it
+// (Airband, Public safety, UHF voice, P25). It looks like the SSB and Broadcast tabs' and is fed by /ws/zoom (sdrapp/zoom.py): sharp at any zoom, and it
 // never moves the tuner.
 //   const s = BandScope({radio ('b210'), lo, hi, step, snap, minSpan, shown, names, marks, passband, away, onPick, onBring})       fills #scope
 //     names()   -> [{f, text, db, age (0 new .. 1 old), on (on the air now), play (being heard)}]
