@@ -40,6 +40,8 @@ const st = {
   sigs: [], marked: null,           // marked: the frequency (MHz) of the find that was picked
 };
 const hf = () => st.key === 'hf';
+// What the RX888 hears of its 0-64 MHz: only the lower half when Settings says so. A feed asked for more than that stays empty.
+const hfTop = () => (st.info && st.info.max_freq_hz < HF_TOP ? HF_TOP / 2 : HF_TOP);
 const radio = () => (hf() ? 'rx888' : 'b210');
 const R = () => MAPS[st.key];
 const stepMhz = () => (hf() ? 0.005 : 0.1);
@@ -52,7 +54,7 @@ const wide = (w) => (w >= 1e6 ? +(w / 1e6).toFixed(2) + ' MHz' : +(w / 1e3).toFi
 
 // What the receiver has in front of it now
 function windowNow() {
-  if (hf()) return [0, HF_TOP];
+  if (hf()) return [0, hfTop()];
   return st.center == null ? null : [st.center - st.half + 1e4, st.center + st.half - 1e4];
 }
 const inWindow = (f) => { const w = windowNow(); return !!w && f >= w[0] && f <= w[1]; };
@@ -361,7 +363,7 @@ let pws = null;
 function openPanels() {
   const ws = pws = new WebSocket(wsUrl('/both/ws/panels')); ws.binaryType = 'arraybuffer';
   const asHf = hf(); let feed = asHf ? null : 0;
-  ws.onopen = () => ws.send(JSON.stringify({ranges: asHf ? [[0, HF_TOP]] : [], vhf: !asHf}));
+  ws.onopen = () => ws.send(JSON.stringify({ranges: asHf ? [[0, hfTop()]] : [], vhf: !asHf}));
   ws.onmessage = (e) => {
     if (typeof e.data === 'string') { const d = JSON.parse(e.data); if (asHf && d.feeds && d.feeds.length) feed = d.feeds[0].id; return; }
     const v = new DataView(e.data); if (v.getUint32(0, true) !== feed) return;
@@ -528,7 +530,8 @@ async function showBand([a, b]) {
   if (!hf()) { await tuner(); if (job !== st.job) return; }
   const full = windowNow(), pad = Math.max(5e3, (b - a) * 0.06); let moved = false;
   if (!full) { note('The B210 does not answer', true); return; }
-  if (liveShare([a / 1e6, b / 1e6]) < 0.5) {
+  if (hf() && a >= full[1]) { note(TOO_HIGH, true); return; }
+  if (!hf() && liveShare([a / 1e6, b / 1e6]) < 0.5) {
     let f = (a + b) / 2; const half = (full[1] - full[0]) / 2;
     if (b - a > 2 * half) {                              // wider than the window: around its strongest signal
       const s = st.sigs.filter((x) => x.mhz * 1e6 >= a && x.mhz * 1e6 <= b).sort((x, y) => y.max - x.max)[0];
@@ -632,6 +635,7 @@ function settle(m, mode) {
   if (mode === 'lsb') return Math.round((m.hi_hz + 200) / 100) * 100;
   return Math.round(m.peak_hz / 1000) * 1000;                               // AM: its carrier
 }
+const TOO_HIGH = 'The RX888 hears only 0–32 MHz now. Settings has 0–64 MHz';
 let going = Promise.resolve();                           // one thing at a time moves the tuner
 // Tune the radio that covers f. listen: true starts the sound, false stops it, undefined leaves it. True once it is there.
 // auto: puts back a channel a restart lost. That is no click, so the tuner isn't taken for it.
@@ -642,6 +646,7 @@ function go(f, mode, {listen, span, job = ++st.job, auto = false, at = st.hand} 
     if (st.surveying && !hf()) { note('Stop the survey first', true); return false; }
     const band = f < HF_TOP ? 'hf' : 'vhf', k = mapOf(f);
     if (!k) { note('The radios cover 0.1 MHz to 6 GHz', true); return false; }
+    if (band === 'hf' && f > hfTop()) { note(TOO_HIGH, true); return false; }
     const left = () => at !== st.hand;
     if (left() && !hf() && !inWindow(f)) return false;       // moved on already, tuner and all
     if (k !== st.key && !left() && !(auto && st.view)) setRange(k, true);
@@ -725,7 +730,7 @@ function drawTop() {
   const span = v && v[1] - v[0]; for (const b of $('zooms').children) b.setAttribute('aria-pressed', String(!!v && Math.abs(span / zoomSpan(b.dataset.z) - 1) < 0.01));
   const rd = st.radios[hf() ? 'hf' : 'vhf'];
   const strong = rd && rd.ok && (rd.overloads || (!hf() && rd.if_power_db > -12));
-  const line = rd && !rd.ok ? `${hf() ? 'RX888' : 'B210'}: ${rd.error || 'offline'}` : hf() ? 'RX888: all of 0.1–64 MHz is live, surveys included.'
+  const line = rd && !rd.ok ? `${hf() ? 'RX888' : 'B210'}: ${rd.error || 'offline'}` : hf() ? `RX888: all of 0.1–${hfTop() / 1e6} MHz is live, surveys included.`
     : st.center ? `B210 at ${(st.center / 1e6).toFixed(1)} MHz: live from ${((st.center - st.half) / 1e6).toFixed(0)} to ${((st.center + st.half) / 1e6).toFixed(0)} MHz.` : '';
   $('radio').innerHTML = esc(line) + (strong ? ` <span class="bad">Input too strong${hf() ? '' : ': lower the gain'}.</span>` : '');
   drawGain();
@@ -892,7 +897,7 @@ for (const el of [$('scope'), $('mapHit')]) el.addEventListener('wheel', (e) => 
 function mapStep(dir, far) {
   if (!st.view) return;
   const [lo, hi] = st.view, r = R();
-  if (!pan(dir * Math.max((hi - lo) * (far ? 1 : 0.25), (r.hi - r.lo) * 1e6 / $('map').clientWidth)) && !stuck()) note(hf() && hi - lo > HF_TOP * 0.98 ? 'All of it is shown: zoom in to move along' : 'The end of what the radio covers');
+  if (!pan(dir * Math.max((hi - lo) * (far ? 1 : 0.25), (r.hi - r.lo) * 1e6 / $('map').clientWidth)) && !stuck()) note(hf() && hi - lo > hfTop() * 0.98 ? 'All of it is shown: zoom in to move along' : 'The end of what the radio covers');
 }
 addEventListener('keydown', (e) => {                     // before the tab shell's controller, which has the arrows for tuning
   if (wheelOn !== $('mapHit') || !/^Arrow(Left|Right)$/.test(e.key) || e.shiftKey || e.ctrlKey || e.metaKey || /^(INPUT|SELECT|TEXTAREA)$/.test(e.target.tagName)) return;
@@ -1093,7 +1098,7 @@ setInterval(drawCon, 300);
 // What to survey, MHz: the whole range, or a part of it, on the survey's own cells and with some room around it for the noise
 // floor. Parts need a backend that lays them over the last survey (it says "parts"); an older one would forget the rest.
 function surveyRange() {
-  const r = R(), what = $('surveyPart').value, w = what === 'all' ? null : what === 'view' ? st.view && st.view.map((f) => f / 1e6) : st.opp && oppOn(st.opp).length ? [oppOn(st.opp)[0][0], oppOn(st.opp).at(-1)[1]] : null;
+  const r = hf() ? {lo: R().lo, hi: Math.min(R().hi, hfTop() / 1e6)} : R(), what = $('surveyPart').value, w = what === 'all' ? null : what === 'view' ? st.view && st.view.map((f) => f / 1e6) : st.opp && oppOn(st.opp).length ? [oppOn(st.opp)[0][0], oppOn(st.opp).at(-1)[1]] : null;
   if (!w) return what === 'all' ? [r.lo, r.hi] : null;
   let a = Math.max(r.lo, w[0]), b = Math.min(r.hi, w[1]); if (b <= a) return null;
   const least = hf() ? 2 : 8, more = Math.max(0, least - (b - a)) / 2;
@@ -1169,10 +1174,16 @@ $('ranges').addEventListener('click', (e) => { const b = e.target.closest('butto
 $('theme').append(specTheme.button()); specTheme.onChange(() => { redraw(true); drawMap(); });
 
 const shown = () => $('fall').clientWidth > 0 && !document.hidden;           // another tab of the shell: no feeds, the sound goes on
+function rangeChanged(was) {                              // another HF range was picked in Settings: ask the feeds for what there is now
+  if (!hf()) return;
+  closePanels(); if (shown()) openPanels();
+  if (st.view) { if (st.view[1] - st.view[0] > was * 0.98) setView(0, hfTop()); else setView(...st.view); }
+  overlay(); drawMap();
+}
 function openStatus() {
   const ws = new WebSocket(wsUrl('/both/ws/status'));
   ws.onmessage = (e) => {
-    const s = JSON.parse(e.data); st.info = s; st.radios = s.radios;
+    const s = JSON.parse(e.data), top = hfTop(); st.info = s; st.radios = s.radios; if (hfTop() !== top) rangeChanged(top);
     const settled = Date.now() - (st.tuned || 0) > 2500;                       // its channels are read once a second
     if (settled) for (const b of ['hf', 'vhf']) {
       const mine = st.ch[b] && s.channels.find((c) => c.ssrc === st.ch[b].ssrc);
