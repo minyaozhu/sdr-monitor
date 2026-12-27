@@ -350,6 +350,51 @@ class Backends(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(hf.ready({"ok": True}))
         self.assertTrue(hf.ready({"ok": True, "adc_rate_hz": 129.6e6}))
         self.assertTrue(services.VHF().ready({"ok": True, "vhf": {"locked": True}}))
+        self.assertTrue(hf.unneeded({"ok": True, "adc_rate_hz": 64.8e6}))
+        self.assertFalse(hf.unneeded({"ok": True, "adc_rate_hz": 129.6e6}))
+        self.assertFalse(hf.unneeded({"ok": False, "adc_rate_hz": 64.8e6}))        # radiod is restarting: wait and see
+        self.assertFalse(services.VHF().unneeded({"ok": True, "vhf": {"locked": False}}))
+
+    async def test_the_low_band_session_follows_the_range(self):
+        """Stopped at 0-32 MHz, without a warning, and started again at 0-64."""
+        health, real, up = {"ok": True, "adc_rate_hz": 129.6e6}, asyncio.sleep, web.Application()
+
+        async def answer(request):
+            return web.json_response(health)
+
+        async def until(what):
+            for _ in range(500):
+                if what():
+                    return
+                await real(0.02)
+            self.fail("nothing happened")
+
+        up.router.add_get("/api/health", answer)
+        async with TestClient(TestServer(up)) as c:
+            with tempfile.TemporaryDirectory() as d, \
+                    mock.patch.object(services.asyncio, "sleep", lambda s: real(60 if s == 60 else 0.02)), \
+                    self.assertNoLogs(services.log, "WARNING"):
+                hf = services.HF()
+                hf.data, hf.http, hf.folder = Path(d), c, "."
+                task = asyncio.create_task(hf._keep("voice", ["-c", "import time; time.sleep(60)"], hf._ready))
+                try:
+                    await until(lambda: "voice" in hf.procs)
+                    first = hf.procs["voice"]
+                    await real(0.2)
+                    self.assertIsNone(first.returncode)
+                    health["adc_rate_hz"] = 64.8e6
+                    await until(lambda: first.returncode is not None)
+                    await real(0.2)
+                    self.assertIs(hf.procs["voice"], first)            # not started again
+                    health["adc_rate_hz"] = 129.6e6
+                    await until(lambda: hf.procs["voice"] is not first)
+                finally:
+                    task.cancel()
+                    await asyncio.gather(task, return_exceptions=True)
+                    for p in (first, hf.procs["voice"]):
+                        if p.returncode is None:
+                            p.kill()
+                            await p.wait()
 
 
 class Names(unittest.TestCase):

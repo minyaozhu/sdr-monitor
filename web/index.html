@@ -60,7 +60,7 @@ iframe.on{display:block}
   <nav id="tabs" aria-label="Features"></nav>
   <div class="spacer"></div>
   <div class="health" id="health"><i></i>…</div>
-  <button class="ctrlbtn" id="setBtn" title="Settings: region and the receiver's locator">⚙ Settings</button>
+  <button class="ctrlbtn" id="setBtn" title="Settings: region, locator and HF range">⚙ Settings</button>
   <button class="ctrlbtn" id="ctrlBtn" title="Controller: keys and the Ulanzi Dial">🎛 Controller</button>
 </div>
 <div id="setPanel" hidden>
@@ -72,6 +72,10 @@ iframe.on{display:block}
   <label>Home locator
     <input type="text" id="setQth" spellcheck="false" autocomplete="off" maxlength="6" placeholder="CM87">
     <span class="hint">Maidenhead square, 4 or 6 characters, for maps and distances.</span>
+  </label>
+  <label>HF range (RX888)
+    <select id="setCov" disabled><option value="64800000">0–32 MHz, less CPU use</option><option value="129600000">0–64 MHz, with the low band and 6 m</option></select>
+    <span class="hint" id="setCovHint"></span>
   </label>
   <div id="setMsg" hidden></div>
   <div class="ctrlfoot"><span style="flex:1"></span><button id="setClose">Close</button></div>
@@ -183,9 +187,34 @@ async function setSave(body) {
     if (body.qth) m.textContent += ' Pages show the new locator after a reload.';
   } catch (e) { m.className = 'bad'; m.textContent = 'sdrapp not reachable'; m.hidden = false; }
 }
+// How much the RX888 hears: its radiod restarts at another sample rate
+const COV_HINT = 'A change pauses HF for some seconds, and FT8 and low-band recording for up to half a minute.';
+let covBusy = false;
+function covDraw(rate, hint, bad) {
+  const s = setEl('setCov'), h = setEl('setCovHint');
+  if (rate) s.value = String(rate); else s.selectedIndex = -1;
+  s.disabled = !rate; h.textContent = hint; h.style.color = bad ? 'var(--bad)' : '';
+}
+async function covLoad(bad) {
+  if (covBusy) return;
+  try {
+    const r = await fetch('/api/info'); if (!r.ok) throw 0;
+    covDraw((await r.json()).adc_rate_hz, bad || COV_HINT, bad);
+  } catch (e) { covDraw(null, bad || 'The RX888 isn\'t answering.', bad); }
+}
+async function covSave(rate) {
+  let bad = '';
+  covBusy = true; setEl('setCov').disabled = true; setEl('setCovHint').textContent = 'Switching…'; setEl('setCovHint').style.color = '';
+  try {
+    const r = await fetch('/api/coverage', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({adc_rate_hz: rate})});
+    if (!r.ok) bad = 'Not switched: ' + ((await r.json().catch(() => ({}))).detail || r.statusText);
+  } catch (e) { bad = 'Not switched: the monitor isn\'t reachable'; }
+  covBusy = false; covLoad(bad);
+}
+setEl('setCov').addEventListener('change', (e) => covSave(+e.target.value));
 setEl('setBtn').addEventListener('click', () => {
   const p = setEl('setPanel'); p.hidden = !p.hidden;
-  if (!p.hidden) { setEl('ctrlPanel').hidden = true; setLoad(); }
+  if (!p.hidden) { setEl('ctrlPanel').hidden = true; setLoad(); covLoad(); }
 });
 setEl('ctrlBtn').addEventListener('click', () => { setEl('setPanel').hidden = true; });
 setEl('setClose').addEventListener('click', () => { setEl('setPanel').hidden = true; });

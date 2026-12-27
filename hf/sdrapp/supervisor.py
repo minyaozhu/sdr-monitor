@@ -110,7 +110,7 @@ class Supervisor:
                     fps = (self.spectrum.frames - n0) / max(now - t0, 1e-3)
                     self._fps_mark = (now, self.spectrum.frames)
                     rate = fe.get("input_samprate")
-                    if rate and rate in RADIOD_CONFS and rate != RUNTIME.adc_rate_hz:
+                    if rate and rate in RADIOD_CONFS and rate != RUNTIME.adc_rate_hz and not self._restarting:
                         RUNTIME.adc_rate_hz = float(rate)   # radiod was started elsewhere: adopt its rate
                         RUNTIME.save()
                     over = fe.get("ad_over") or 0
@@ -149,7 +149,11 @@ class Supervisor:
         """Restart radiod at another ADC rate (64.8 MS/s: 0-32 MHz, 129.6 MS/s: 0-64 MHz)."""
         if rate_hz not in RADIOD_CONFS:
             raise ValueError(f"rate must be one of {sorted(RADIOD_CONFS)}")
-        if rate_hz == RUNTIME.adc_rate_hz and radiod_pids():
+        if self._restarting:
+            raise ValueError("the RX888's radiod is restarting; try again in a few seconds")
+        same, RUNTIME.adc_rate_set = rate_hz == RUNTIME.adc_rate_hz, float(rate_hz)
+        if same and radiod_pids():
+            RUNTIME.save()
             return
         RUNTIME.adc_rate_hz = float(rate_hz)
         RUNTIME.save()

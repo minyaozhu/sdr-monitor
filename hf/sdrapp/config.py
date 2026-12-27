@@ -92,7 +92,10 @@ class Runtime:
             d = json.loads(path.read_text())
         except (OSError, ValueError):
             pass
-        self.adc_rate_hz = float(d.get("adc_rate_hz", 64.8e6))
+        # None (not picked): the low band above 32 MHz is US public safety, so 0-64 MHz there and 0-32 elsewhere, for less CPU use
+        self.adc_rate_set = d.get("adc_rate_hz")
+        region = str(os.environ.get("SDRAPP_REGION") or d.get("region") or "us").lower()
+        self.adc_rate_hz = float(self.adc_rate_set or (129.6e6 if region == "us" else 64.8e6))
         self.vga = int(d.get("vga", 6))
         # gain codes of the RX888's own VHF tuner, kept for the shared code: neither radio uses them here
         self.vhf_lna = parse_lna(d.get("vhf_lna", 0))
@@ -112,7 +115,7 @@ class Runtime:
 
     def save(self):
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        self.path.write_text(json.dumps({"adc_rate_hz": self.adc_rate_hz, "vga": self.vga,
+        self.path.write_text(json.dumps({"adc_rate_hz": self.adc_rate_set, "vga": self.vga,
                                          "vhf_lna": "auto" if self.vhf_lna is None else self.vhf_lna,
                                          "hf_gain_db": self.hf_gain_db, "band": self.band,
                                          "vhf_center_hz": self.vhf_center_hz, "ft8_bands": self.ft8_bands, "ft4_bands": self.ft4_bands, "wspr_bands": self.wspr_bands, "cw_bands": self.cw_bands, "qth": self.qth, "region": self.region, "sstv_on": self.sstv_on,

@@ -210,6 +210,7 @@ def test_ft8_conversations_group_pairs_and_cq():
 
 # ---- SSTV -----------------------------------------------------------------
 import asyncio
+import json
 
 from sdrapp import sstvmon
 
@@ -3723,6 +3724,42 @@ def test_iqscope_follows_the_page_and_leaves_nothing():
     assert subs == {} and said[-1]["live"] is False
     pics = [d for d in said if d["points"]]
     assert pics and pics[0]["hz"] == 810e3 and pics[0]["shape"] == "dot" and pics[0]["offset_hz"] == 40
+
+
+def test_coverage_follows_the_region_until_picked(monkeypatch, tmp_path):
+    from sdrapp.config import Runtime
+    monkeypatch.delenv("SDRAPP_REGION", raising=False)
+    f = tmp_path / "settings.json"
+    for d, rate in (({}, 129.6e6), ({"region": "us", "adc_rate_hz": None}, 129.6e6), ({"region": "iaru1", "adc_rate_hz": None}, 64.8e6),
+                    ({"region": "iaru1", "adc_rate_hz": 129.6e6}, 129.6e6), ({"region": "us", "adc_rate_hz": 64.8e6}, 64.8e6)):
+        f.write_text(json.dumps(d))
+        r = Runtime(f)
+        assert r.adc_rate_hz == rate
+        r.save()                                       # another setting was changed: that picks no rate
+        assert json.loads(f.read_text())["adc_rate_hz"] == d.get("adc_rate_hz")
+
+
+def test_picking_a_coverage_is_kept(monkeypatch, tmp_path):
+    from sdrapp import supervisor
+    from sdrapp.config import Runtime
+    rt = Runtime(tmp_path / "settings.json")
+    monkeypatch.setattr(supervisor, "RUNTIME", rt)
+    monkeypatch.setattr(supervisor, "radiod_pids", lambda: [1])
+    s = supervisor.Supervisor.__new__(supervisor.Supervisor)
+    s._restarting, s.store, done = False, SimpleNamespace(event=lambda *a, **k: None), []
+
+    async def restart():
+        done.append(rt.adc_rate_hz)
+    s._restart_radiod = restart
+    saved = lambda: json.loads(rt.path.read_text())["adc_rate_hz"]
+    asyncio.run(s.set_coverage(129.6e6))               # as it is already: kept from now on, whatever the region; no restart
+    assert saved() == 129.6e6 and not done
+    asyncio.run(s.set_coverage(64.8e6))
+    assert saved() == 64.8e6 and done == [64.8e6]
+    s._restarting = True
+    with pytest.raises(ValueError):
+        asyncio.run(s.set_coverage(129.6e6))
+    assert rt.adc_rate_hz == 64.8e6
 
 
 def test_low_band_out_of_reach_says_so(monkeypatch, tmp_path):

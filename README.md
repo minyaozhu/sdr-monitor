@@ -60,7 +60,7 @@ TV pictures, transcripts and incident places are hidden here on purpose.
 | | |
 |---|---|
 | **Computer** | A Mac with Apple silicon and [Homebrew](https://brew.sh). Tested on macOS 27. Intel Macs, Linux and Windows aren't supported |
-| **RX888 MkII** | For 100 kHz to 64 MHz, all of it at once |
+| **RX888 MkII** | For 100 kHz to 64 MHz, all of it at once, or to 32 MHz for less CPU use: the default outside the US |
 | **USRP B210** | For 64 MHz to 6 GHz, about 51 MHz at a time. Only OpenSourceSDRLab's Kintex-7 version has been tested; [an Ettus board or another clone needs one extra step](docs/hardware.md#another-b210) |
 | **Antennas** | They decide what you hear, and no single one covers it all. Aircraft and ships need a clear line of sight |
 | **Disk** | About 3 GB for the program and its speech model, plus the Homebrew packages and your recordings |
@@ -74,7 +74,7 @@ reported missing. Both cases have been tested. A radio you plug in later starts 
 | SSB, SSTV, HF Weak Signal | all | |
 | Explore | below 64 MHz | above 64 MHz |
 | Broadcast | AM, shortwave | FM, HD Radio |
-| Public safety | low band, at 129.6 MS/s only | VHF-high, Maritime |
+| Public safety | low band (0-64 MHz range only) | VHF-high, Maritime |
 | Airband, UHF voice, P25, TV | | all |
 
 **Outside the US?** Band plans follow the region you pick in Settings. Some names and maps are still made for the San Francisco

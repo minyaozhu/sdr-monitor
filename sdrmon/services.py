@@ -42,7 +42,7 @@ class Backend:
         self.name, self.folder, self.port, self.radiod, self.voice = name, folder, port, radiod, voice
         self.data = ROOT / "data" / folder
         self.error = f"Starting the {name}…"
-        self.procs, self.tasks = {}, []
+        self.procs, self.tasks, self.idle = {}, [], False       # idle: the voice session was stopped as unneeded
 
     async def start(self):
         self.data.mkdir(parents=True, exist_ok=True)
@@ -65,6 +65,24 @@ class Backend:
                         return
             await asyncio.sleep(1)
 
+    def unneeded(self, health):
+        """Has its radio been set so that the voice session has nothing to hear?"""
+        return False
+
+    async def _mind(self, p):
+        """Stops the voice session once it is unneeded; _keep starts it again when it is ready."""
+        while True:
+            await asyncio.sleep(2)
+            with contextlib.suppress(aiohttp.ClientError, asyncio.TimeoutError):
+                async with self.http.get("/api/health") as r:
+                    if r.status == 200 and self.unneeded(await r.json()):
+                        break
+        self.idle = True
+        with contextlib.suppress(ProcessLookupError):
+            p.send_signal(signal.SIGTERM)           # it finishes its transcriptions
+            await asyncio.sleep(60)
+            os.killpg(p.pid, signal.SIGKILL)
+
     async def _keep(self, name, args, after=None):
         fails = 0
         while True:
@@ -74,7 +92,15 @@ class Backend:
                 p = self.procs[name] = await asyncio.create_subprocess_exec(
                     sys.executable, "-X", OWNER, *args, cwd=ROOT / self.folder, stdout=f, stderr=f, start_new_session=True)
             began = time.monotonic()
-            await p.wait()
+            mind = asyncio.create_task(self._mind(p)) if name == "voice" else None
+            try:
+                await p.wait()
+            finally:
+                if mind:
+                    mind.cancel()
+            if mind and self.idle:
+                self.idle, fails = False, 0
+                continue
             fails = 1 if time.monotonic() - began >= STEADY else fails + 1
             wait = RETRY[min(fails, len(RETRY)) - 1]
             if fails <= len(RETRY):
@@ -123,6 +149,9 @@ class HF(Backend):
     def ready(self, health):
         """The voice session waits while its window (38.5-46.7 MHz) is out of reach: at 64.8 MS/s the RX888 hears 0-32 MHz."""
         return super().ready(health) and (health.get("adc_rate_hz") or 0) / 2 > LOWBAND_TOP
+
+    def unneeded(self, health):
+        return super().ready(health) and not self.ready(health)
 
     def settings(self):
         f = self.data / "settings.json"

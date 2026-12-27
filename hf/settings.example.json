@@ -1,7 +1,7 @@
 {
   "region": "us",
   "qth": "CM87",
-  "adc_rate_hz": 64800000.0,
+  "adc_rate_hz": null,
   "vga": 6,
   "vhf_lna": 0,
   "hf_gain_db": null,
