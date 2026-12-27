@@ -634,9 +634,42 @@ function chanNames() {
   return [...new Set([...Object.keys(keyed), ...last.keys(), ...Object.keys(wx), ...(cur ? [cur] : [])])].filter((f) => f === cur || !leakAt(+f) && !(S.status.t - t0[f] > 60 && speechShare(f) < SPEECH_MIN))       // on for a minute without words: a data carrier
     .map((f) => { const r = last.get(f), on = keyed[f] != null || wx[f] != null; return {f: +f, text: psShort(+f) + (r && r.kind === 'digital' ? ' D' : ''), on, play: f === cur, db: on ? keyed[f] ?? wx[f] : r ? r.peak_db : 10, age: on || !r ? 0 : Math.max(0, (now - r.t1) / NAME_S)}; });
 }
+const LOW = SVC === 'safety' && RADIO === 'rx888';
+// The low band is above 32 MHz: with the RX888 set to 0-32 MHz (Settings) there is nothing to wait for, so say so, with the way out
+const lowBand = (() => {
+  let box = null, busy = false, bad = '';
+  function show(off) {
+    if (!box) {
+      if (!off) return;
+      document.head.insertAdjacentHTML('beforeend', `<style>#lowOff{position:absolute;inset:0;z-index:2;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;padding:20px;text-align:center;color:var(--spec-strong);background:var(--spec-bg)}
+#lowOff[hidden]{display:none} #lowOff p{margin:0;max-width:46ch} #lowOff small{max-width:46ch;opacity:.8}
+#lowOff button{font:inherit;font-weight:600;padding:9px 18px;border:0;border-radius:8px;background:var(--accent);color:#fff;cursor:pointer} #lowOff button:disabled{opacity:.6;cursor:default}</style>`);
+      $('scope').insertAdjacentHTML('beforeend', '<div id="lowOff" role="status"><p></p><button type="button"></button><small></small></div>');
+      box = $('lowOff'); box.querySelector('button').addEventListener('click', go);
+    }
+    box.hidden = !off;
+    const set = (q, t) => { const e = box.querySelector(q); if (e.textContent !== t) e.textContent = t; };
+    set('p', 'The low band (39–46 MHz) is not being received: the RX888 is set to 0–32 MHz.');
+    set('button', busy ? 'Switching…' : 'Switch to 0–64 MHz'); box.querySelector('button').disabled = busy;
+    set('small', bad || 'All HF listening pauses for about 5 seconds, FT8 for up to half a minute. It uses more CPU; Settings has the way back.');
+  }
+  async function look() {
+    if (busy) return;
+    try { const rate = (await api('/api/info')).adc_rate_hz; if (!busy) show(!!rate && rate / 2 < BAND[1]); } catch (e) { /* the RX888 is missing: the spectrum says so */ }
+  }
+  async function go() {
+    busy = true; bad = ''; show(true);
+    try {
+      const r = await fetch('/api/coverage', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({adc_rate_hz: 129.6e6})});
+      if (!r.ok) bad = 'Not switched: ' + ((await r.json().catch(() => ({}))).detail || r.statusText);
+    } catch (e) { bad = 'Not switched: the monitor isn\'t reachable'; }
+    busy = false; show(true); look();
+  }
+  return {look};
+})();
 const RX = RADIO === 'rx888' ? 'RX888' : 'B210', here = () => (where.live || []).includes(SVC);
 let where = null, coming = 0, down = '';                              // where the receiver is (sdrapp/ownership.py); coming: until when it may be on its way
-async function look() { if (!onScreen()) return; try { where = await api('/api/voice/focus' + ASK); down = ''; } catch (e) { down = /B210|RX888/.test(e.message) ? e.message : ''; if (down) where = null; } if (where && here()) coming = 0; }
+async function look() { if (!onScreen()) return; if (LOW) lowBand.look(); try { where = await api('/api/voice/focus' + ASK); down = ''; } catch (e) { down = /B210|RX888/.test(e.message) ? e.message : ''; if (down) where = null; } if (where && here()) coming = 0; }
 setInterval(look, 2000); look(); addEventListener('receiver', look);
 function awayText() {
   if (!where) return down;                                // the receiver is missing or starting
