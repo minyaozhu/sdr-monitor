@@ -16,6 +16,7 @@ same time. The [detailed guide](../hf/sdrapp/README.md) covers every tab, the se
   scanned without moving the tuner. A voice window can be up to about 24 MHz wide; they are in `sdrmon/services.py` (`127.5/20` is 20 MHz around 127.5).
 - The SSB tab is Explore for the amateur voice bands: all of them side by side in one live spectrum and waterfall, and every
   second a list of who is talking. The page does that scan itself, on the feeds it has open (`web/ssb.js`), so it holds up no other tab's.
+  AM is found by its carrier and named from the shortwave schedule: broadcasters share 40 m and 75 m with the amateurs.
   Its switch shows the listed HF channels of aviation, the Air Force or the Coast Guard instead, one strip each.
   Its Denoise control works on the sound you hear only (`web/denoise.js`). In the transcript below,
   other languages are translated into English by a small model in LM Studio (`hf/sdrapp/translate.py`), on this computer.
@@ -36,10 +37,32 @@ same time. The [detailed guide](../hf/sdrapp/README.md) covers every tab, the se
 - The TV tab's strip (`web/tvband.js`) shows channels 2-36. The 7 or 8 in the tuner's view are live; the others are dimmed,
   with the last picture taken of them and its age. Click one to watch it. A station's name shows once it has been watched.
 - Recordings, transcripts, settings and logs are in `data/hf/` and `data/vhf/` (not in git). Session lists show both.
+  Public-safety, UHF and SSB recordings and transcripts are deleted after 7 days, P25 recordings too; the archive below keeps the text.
 - The B210 has one tuner, and the tab you last clicked in owns it: Listen, the spectrum, a station.
   Other tabs keep whatever it still covers, about 51 MHz at a time; airband, APRS, VHF-high and marine all fit together.
 - There is one radiod per radio. They run as `rx888-129-radiod` and `b210-radiod`, with names of their own in multicast too, so
   that another program using ka9q-radio neither stops them nor mixes with them.
+
+## The archive
+
+For looking back over months. It is off until you make its folder and restart the monitor: `mkdir data/archive`. From then on
+(`sdrmon/archive.py`):
+
+- Every night after midnight the days gone by go into Parquet files, `data/archive/<kind>/date=YYYY-MM-DD/part.parquet`: `transmissions`
+  (what was said, on every service), `ft8`, `ft4`, `wspr`, `cw_spots`, `cw_text`, `sstv`, `scans`, `detections`, `events` and `health`.
+  If the Mac was off or asleep, it catches up. By hand: `.venv/bin/python -m sdrmon.archive`.
+- `coverage` says what each radio was hearing, from when to when: the B210's window, the voice services live, the HF decoders, the gain.
+  Without it "nothing heard" looks the same as "not listening". A gap means the monitor wasn't running.
+- `spectrum` is all of HF every 5 minutes, averaged over 8 seconds: `db[i]` is the level in the 5 kHz from `lo_hz + i * step_hz`
+  (in DuckDB, which counts from 1, `db[i + 1]`). About 1.3 GB a year. It pauses when less than 5 GB of disk is left.
+- Days are local, times are UTC. Audio isn't copied: `wav` is where the recording was, under `data/`.
+
+Transcripts can hold names, addresses and medical details: keep the folder to yourself. [DuckDB](https://duckdb.org) reads it as it is:
+
+```sql
+SELECT date, count(*) FROM read_parquet('data/archive/transmissions/*/*.parquet', hive_partitioning = true)
+WHERE service = 'uhf' AND text ILIKE '%fire%' GROUP BY date ORDER BY date;
+```
 
 ## Tests
 

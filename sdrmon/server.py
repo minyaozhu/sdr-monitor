@@ -14,6 +14,7 @@ from aiohttp import WSMsgType, web
 from yarl import URL
 
 from . import proxy
+from .archive import Recorder
 from .login import Gate
 from .radios import B210, GAIN, HF_MODES, RX888, VHF_MODES, VHF_RANGE, Refused
 from .services import DATA, Services
@@ -276,16 +277,24 @@ async def page(request):
 
 def make_app(b210=None, rx888=None, services=None, gate_=None):
     app = web.Application(middlewares=[gate])
-    services = services or Services()
+    real, services = services is None, services or Services()
     app[GATE] = gate_ or Gate()
     app[B], app[R], app[SOCKETS] = b210 or B210(backend=services.vhf), rx888 or RX888(backend=services.hf), weakref.WeakSet()
     app.on_shutdown.append(close_sockets)
 
+    archive = Recorder(app[R], app[B]) if real else None
+
     async def life(app):
+        if archive:
+            await archive.rescue()
         await services.start()
         await app[R].start()
         await app[B].start()
+        if archive:
+            archive.start()
         yield
+        if archive:
+            await archive.stop()
         await app[B].stop()
         await app[R].stop()
         await services.stop()
