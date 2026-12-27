@@ -2,6 +2,9 @@
 """One FM station's IQ from radiod -> its HD Radio programs, on stdout. A process of its own, started by hdradio.py: should
 the decoder (nrsc5, in tools/) crash on a bad signal, sdrapp goes on.
 
+A signal just strong enough to lock onto arrives with packets broken, and nrsc5 puts silence in their place. A program
+chopped up like that isn't sent at all (Whole), so that the page plays the FM, as car radios do.
+
 Out: u32 length (LE) of what follows, one byte of kind, the rest. "A": u8 program (0 is HD1), then stereo int16 at 44.1 kHz.
 "J": JSON, one of {"sync": bool}, {"program": n, "type"}, {"song": n, "title", "artist"}, {"name"}, {"slogan"}; and every
 second {"packets", "lost"}, of the IQ so far.
@@ -16,6 +19,7 @@ import struct
 import sys
 import threading
 import time
+from collections import deque
 
 import numpy as np
 from scipy.signal import firwin, upfirdn
@@ -51,13 +55,32 @@ class Resampler:
         return y.astype(np.complex64)
 
 
+class Whole:
+    """Whether one program arrives whole enough to listen to: told of each frame (46 ms), broken or not."""
+    WINDOW, MOST, FIRST, AGAIN = 108, 5, 22, 108               # 5 s, of which 5% may be broken; 1 s without any to begin, 5 s to go on
+
+    def __init__(self):
+        self.last, self.run, self.need, self.ok = deque(maxlen=self.WINDOW), 0, self.FIRST, False
+
+    def add(self, broken) -> bool:
+        self.last.append(bool(broken))
+        self.run = 0 if broken else self.run + 1
+        if self.ok and sum(self.last) > self.MOST:
+            self.ok, self.need = False, self.AGAIN
+        elif not self.ok and self.run >= self.need:
+            self.ok = True
+            self.last.clear()
+        return self.ok
+
+
 class Decoder:
     """complex64 at 768 kHz in; out(kind, bytes) for each message."""
     def __init__(self, out):
         sys.path.insert(0, str(NRSC5 / "support"))
         import nrsc5
         nrsc5.NRSC5.libnrsc5 = ctypes.CDLL(str(LIBRARY))
-        self.out, self.k, self.said, self.synced, self.resample = out, 0.0, {}, False, Resampler()
+        self.out, self.k, self.said, self.resample = out, 0.0, {}, Resampler()
+        self.whole = {}                                         # program -> Whole
         self.radio = nrsc5.NRSC5(self._event)
         self.radio.open_pipe()
         self.radio.set_mode(nrsc5.Mode.FM)
@@ -80,11 +103,10 @@ class Decoder:
     def _event(self, kind, e):
         kind = kind.name
         if kind == "AUDIO":
-            if self.synced or any(e.data):                      # without a signal it goes on with silence
+            if self.whole.setdefault(e.program, Whole()).add(e.flags):     # flags: silence, for a broken packet or no signal
                 self.out(b"A", bytes([e.program]) + e.data)
         elif kind in ("SYNC", "LOST_SYNC"):
-            self.synced = kind == "SYNC"
-            self.say("sync", {"sync": self.synced})
+            self.say("sync", {"sync": kind == "SYNC"})
         elif kind == "AUDIO_SERVICE":
             t = e.type.name
             self.say(("program", e.program), {"program": e.program, "type": "" if t == "UNDEFINED" else t.replace("_", " ").capitalize()})

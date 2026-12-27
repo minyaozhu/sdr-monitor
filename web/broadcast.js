@@ -528,22 +528,22 @@ function play(data) {                                    // a frame of sound: u3
   if (audio.next < now + 0.05 || audio.next > now + 1) audio.next = now + 0.25;
   src.start(audio.next); audio.next += buf.duration;
 }
-// HD Radio: while an FM station plays, its digital programs are decoded too. One picked plays instead of the FM; whenever
+// HD Radio: while an FM station plays, its digital programs are decoded too. HD1, or the one picked, plays instead of the FM; whenever
 // it breaks off, the FM, which goes on arriving, is heard until it is back.
-const hd = {ws: null, freq: 0, pick: null, at: 0, d: null};
+const hd = {ws: null, freq: 0, pick: null, at: 0, d: null, seen: 0};             // seen: when its programs first showed, or one was picked
 const hdPlays = () => hd.pick != null && Date.now() - hd.at < 1500;
 function hdFollow() {
   const p = st.tuned, f = st.hdOk && st.listening && p && isFm(p.freq) && Math.abs(grid('fm', p.freq) - p.freq) < 1 ? p.freq : 0;
   if (f === hd.freq) return;
   if (hd.ws) { hd.ws.onmessage = hd.ws.onclose = null; hd.ws.close(); }
-  Object.assign(hd, {ws: null, freq: f, pick: null, at: 0, d: null}); if (f) hdOpen();
+  Object.assign(hd, {ws: null, freq: f, pick: f ? 0 : null, at: 0, d: null, seen: 0}); if (f) hdOpen();        // HD1 unless FM is picked, until another station
 }
 function hdOpen() {
   const s = hd.ws = new WebSocket(wsUrl(`/ws/broadcast/fm/hd?hz=${hd.freq}`)); s.binaryType = 'arraybuffer';
   s.onopen = () => { if (hd.pick != null) s.send(JSON.stringify({program: hd.pick})); };
   s.onmessage = (e) => {
     if (typeof e.data !== 'string') { hd.at = Date.now(); if (hd.pick != null && st.listening) play(e.data); return; }
-    hd.d = JSON.parse(e.data); const n = hd.d.programs.length, k = stKey(hd.freq);
+    hd.d = JSON.parse(e.data); const n = hd.d.programs.length, k = stKey(hd.freq); if (n && !hd.seen) hd.seen = Date.now();
     if (n && (!st.hd[k] || st.hd[k].programs < n)) { st.hd[k] = {...st.hd[k], programs: n}; drawList(); }
     drawHd();
   };
@@ -552,16 +552,16 @@ function hdOpen() {
 let hdDrawn = '';
 function drawHd() {
   const l = hd.d ? hd.d.programs : [], mine = l.find((x) => x.n === (hd.pick || 0)), song = mine ? [mine.title, mine.artist].filter(Boolean).join(' · ') : '';
-  $('hdRow').hidden = !l.length && hd.pick == null; $('song').hidden = !song; if ($('song').textContent !== song) $('song').textContent = song;
+  $('hdRow').hidden = !l.length && !hd.pick; $('song').hidden = !song; if ($('song').textContent !== song) $('song').textContent = song;
   const html = `<button data-n="" aria-pressed="${hd.pick == null}">FM</button>` + l.map((x) => `<button data-n="${x.n}" aria-pressed="${hd.pick === x.n}" title="${esc([x.type, x.title].filter(Boolean).join(': '))}">HD${x.n + 1}</button>`).join('');
   if (html !== hdDrawn) { hdDrawn = html; $('hd').innerHTML = html; }
-  const says = hd.pick == null ? '' : hdPlays() ? `● HD${hd.pick + 1}` : `No HD${hd.pick + 1} now: FM meanwhile`;
+  const says = hd.pick == null || $('hdRow').hidden ? '' : hdPlays() ? `● HD${hd.pick + 1}` : `HD${hd.pick + 1} ${Date.now() - hd.seen < 4000 ? 'starting…' : 'too weak now: FM meanwhile'}`;
   if ($('hdLive').textContent !== says) $('hdLive').textContent = says; $('hdLive').hidden = !says; $('hdLive').classList.toggle('on', hdPlays());
   drawBw();
 }
 $('hd').addEventListener('click', (e) => {
   const n = e.target.dataset.n; if (n == null) return;
-  hd.pick = n === '' ? null : +n; hd.at = 0; if (hd.ws && hd.ws.readyState === 1) hd.ws.send(JSON.stringify({program: hd.pick})); drawHd();
+  hd.pick = n === '' ? null : +n; hd.at = 0; hd.seen = Date.now(); if (hd.ws && hd.ws.readyState === 1) hd.ws.send(JSON.stringify({program: hd.pick})); drawHd();
 });
 function startAudio() {
   if (audio.ws && audio.ch === st.ch && st.listening) return;             // tuned along: the same stream goes on

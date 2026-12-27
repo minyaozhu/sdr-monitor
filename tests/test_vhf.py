@@ -407,6 +407,14 @@ class HdRadio(unittest.TestCase):
         self.assertLess(np.abs(got - got[0]).max(), 0.01)          # the outermost carrier: its frequency, whole
         self.assertAlmostEqual(abs(got[0]), 1, places=2)
 
+    def test_a_chopped_program_is_left_out_until_it_is_whole_again(self):
+        w = hd_dec.Whole()
+        self.assertEqual([w.add(False) for _ in range(22)], [False] * 21 + [True])         # a second to begin
+        self.assertTrue(all(w.add(n % 40 == 0) for n in range(400)))                       # a click now and then: go on
+        self.assertFalse([w.add(n % 6 == 0) for n in range(108)][-1])                      # 16% missing: 93.3 HD2 on 2026-12-26
+        self.assertFalse(any(w.add(n % 30 == 0) for n in range(300)))                      # not back and forth
+        self.assertEqual([w.add(False) for _ in range(108)][-1], True)
+
     def test_messages_become_the_state(self):
         s = {"hz": 98.5e6, "live": True, "sync": False, "name": "", "slogan": "", "programs": []}
         self.assertTrue(hdradio.apply(s, {"sync": True}))
