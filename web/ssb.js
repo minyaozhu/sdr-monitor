@@ -113,7 +113,7 @@ function take(b, first, bin, raw) {
   const n = Math.floor((b.hi - b.lo) / CELL);
   const now = Date.now(); let q = b.parts && b.parts.at(-1);              // in parts of a second, the last 10 s of them kept
   if (!q || now - q.t >= 1000) { q = {t: now, n: 0, frames: [], sum: new Float64Array(n), log: new Float64Array(n), sq: new Float64Array(n), fine: new Float64Array(raw.length)}; b.parts = [...(b.parts || []).filter((x) => now - x.t < HEAR_MS), q]; }
-  const cells = new Float32Array(n); q.frames.push(cells);
+  const cells = new Float32Array(n); cells.raw = raw; cells.first = first; cells.bin = bin; q.frames.push(cells);
   for (let c = 0; c < n; c++) {
     const i = Math.max(0, Math.round((b.lo + c * CELL - first) / bin)), j = Math.min(raw.length, Math.max(i + 1, Math.round((b.lo + (c + 1) * CELL - first) / bin)));
     let p = 0; for (let k = i; k < j; k++) p += 10 ** (raw[k] / 10);
@@ -142,6 +142,46 @@ const isOn = (s) => s.at === s.band.scanned;
 // times in 10 s. What is always there, or only drifts, doesn't. Each picture is taken against its own middle level, so
 // crashes of static over the whole band cancel out.
 // A hump of interference wanders too, but is wider than a voice: as strong 3 kHz to the side.
+// Two people 2 kHz apart fill that width together, but pause at different times: narrower places that rise and fall apart are two voices.
+const APART = 0.3, PART = 3, PAIR_DB = 8, PAIR_UNDER = 9;       // correlation: above it, one voice; cells; dB: the weaker one, at least, and at most so far under the other (a voice's own upper part is weak)
+const corr = (a, b) => { const n = a.length, m = (x) => x.reduce((p, q) => p + q, 0) / n, A = m(a), B = m(b); let ab = 0, aa = 0, bb = 0; for (let i = 0; i < n; i++) { const x = a[i] - A, y = b[i] - B; ab += x * y; aa += x * x; bb += y * y; } return ab / Math.sqrt(aa * bb + 1e-12); };
+const levels = (v) => { const l = Float32Array.from(v).sort(); return [l[Math.floor(l.length * 0.1)], l[Math.floor(l.length * 0.95)]]; };
+const loudStill = (v, low, high, fr) => [fr.filter((x, t) => v[t] > low + 0.6 * (high - low)), fr.filter((x, t) => v[t] < low + 0.3 * (high - low))];
+// The dial, more finely than the cells: in the feed's own bins, where what rises with the voice ends on the carrier's side.
+// (EDGE of its highest is some 300 Hz from the carrier; wide bins blur that outwards.)
+const EDGE = 0.15, EDGE_OFF = (bin) => 340 - 1.7 * bin;
+function edgeOf(loud, still, f, usb, noise) {           // noise: a level to rise from, for talk without a pause
+  if (loud.length < 4 || (!still.length && !noise)) return null;
+  const {first, bin, raw} = loud[0], same = (c) => c.raw.length === raw.length && c.first === first, l = loud.filter(same), s = still.filter(same); if (!s.length && !noise) return null;
+  const pow = (g, i) => g.reduce((a, c) => a + 10 ** (c.raw[i] / 10), 0) / g.length, d = usb ? -1 : 1, at = Math.round((f - first) / bin), n = Math.ceil(2700 / bin), v = [];
+  const rise = (i) => (i < 0 || i >= raw.length ? 0 : Math.max(0, pow(l, i) / (noise || pow(s, i)) - 1)), w = Math.max(1, Math.round(100 / bin));
+  const r = Array.from({length: n + 5}, (x, j) => rise(at + d * (j - 2)));
+  r.forEach((x, i) => { const g = r.slice(Math.max(0, i - w), i + w + 1); v.push(g.reduce((a, y) => a + y, 0) / g.length); });
+  const lim = EDGE * Math.max(...v.slice(0, Math.ceil(600 / bin) + 3)); let e = 2; if (!(v[2] > lim)) return null;
+  for (let j = 2, gap = 0; j < v.length && gap <= 400 / bin; j++) if (v[j] > lim) { e = j; gap = 0; } else gap++;
+  return e >= v.length - 1 ? null : first + (at + d * (e - 2 + (v[e] - lim) / (v[e] - v[e + 1]))) * bin + d * EDGE_OFF(bin);
+}
+// Both talking without a pause: together they are wider than one voice, with a top and an edge each.
+function pairWide(b, fr, f, noise) {
+  const {first, bin, raw} = fr.at(-1), usb = b.mode === 'usb', l = fr.filter((c) => c.raw.length === raw.length && c.first === first), a = Math.max(0, Math.round((f - 4500 - first) / bin)), z = Math.min(raw.length - 1, Math.round((f + 4500 - first) / bin));
+  const p = [], w = Math.max(1, Math.round(125 / bin)); for (let i = a; i <= z; i++) p.push(l.reduce((x, c) => x + 10 ** (c.raw[i] / 10), 0) / l.length / noise);
+  const v = p.map((x, i) => { const g = p.slice(Math.max(0, i - w), i + w + 1); return 10 * Math.log10(g.reduce((x, y) => x + y, 0) / g.length); }), near = Math.round(700 / bin), tops = [];
+  v.forEach((x, i) => { if (x >= PAIR_DB && !v.slice(Math.max(0, i - near), i + near + 1).some((y) => y > x)) tops.push({f: first + (a + i) * bin, db: x}); });
+  for (const t of tops) t.dial = edgeOf(l, [], t.f, usb, noise);
+  const good = tops.filter((t) => t.dial != null).sort((x, y) => y.db - x.db), one = good[0]; if (!one || Math.abs(one.f - f) > 3500) return null;
+  const two = good.find((t) => { const d = Math.abs(t.dial - one.dial); return d >= 1400 && d <= 3000 && t.db >= one.db - PAIR_UNDER; }); if (!two) return null;
+  const far = usb ? Math.min(one.dial, two.dial) + 3300 : Math.max(one.dial, two.dial) - 3300, g = v.filter((x, i) => { const d = (first + (a + i) * bin - far) * (usb ? 1 : -1); return d >= 0 && d <= 700; });
+  return g.length && pct(g, 0.5) >= WIDE_DB ? [one, two] : null;       // sound that far from the first one's carrier isn't its own
+}
+const WIDE_DB = 5;
+function pair(b, fr, c0, c1, need) {                     // the two voices in the cells c0 to c1, or null
+  const usb = b.mode === 'usb', l = [];
+  for (let c = Math.max(2, c0); c <= Math.min(fr[0].length - PART - 2, c1); c++) { const v = fr.map((f) => 10 * Math.log10(f[c] + f[c + 1] + f[c + 2] + 1e-30) - f.mid), [low, high] = levels(v); l.push({c, v, low, high}); }
+  const good = l.filter((x) => x.high - x.low >= VOICE_SPREAD + 2 && x.low < VOICE_LOW + 2 && x.high >= need && !l.some((y) => Math.abs(y.c - x.c) <= 2 && y.high > x.high)).sort((x, y) => y.high - x.high);
+  for (const x of good) { x.f = b.lo + (x.c + PART / 2) * CELL; x.dial = edgeOf(...loudStill(x.v, x.low, x.high, fr), x.f, usb); }
+  const one = good.find((x) => x.dial != null), two = one && good.find((x) => x.dial != null && Math.abs(x.dial - one.dial) >= 1400 && Math.abs(x.dial - one.dial) <= 3500 && x.high >= Math.max(PAIR_DB, one.high - PAIR_UNDER) && corr(x.v, one.v) < APART);
+  return two ? [one, two].map((x) => ({f: x.f, dial: x.dial, sure: true, db: x.high, width: VW * CELL, vary: x.high - x.low})) : null;
+}
 const VW = 10, VOICE_TOP = 3.5, VOICE_LOW = 1.5, VOICE_SPREAD = 3, VOICE_OVER = 2.2, WIDE = 0.6;   // VW: cells; dB: its loud moments, its quiet ones, between the two, over the band's other loud moments
 function voices(b) {
   const fr = (b.parts || []).flatMap((q) => q.frames); if (fr.length < 15) return [];
@@ -149,23 +189,25 @@ function voices(b) {
   fr.forEach((c, t) => {
     const v = new Float32Array(m); let sum = 0; for (let i = 0; i < VW; i++) sum += c[i];
     for (let k = 0; k < m; k++) { v[k] = 10 * Math.log10(Math.max(sum, 1e-30)); for (let i = 2 * k; i < 2 * k + 2; i++) sum += (c[i + VW] || 0) - c[i]; }
-    const mid = pct(v, 0.4); for (let k = 0; k < m; k++) by[k][t] = v[k] - mid;
+    const mid = c.mid = pct(v, 0.4); for (let k = 0; k < m; k++) by[k][t] = v[k] - mid;
   });
   const q = by.map((v) => { const l = Float32Array.from(v).sort(); return [l[Math.floor(l.length * 0.1)], l[Math.floor(l.length * 0.95)]]; }), out = [], usual = pct(q.map((x) => x[1]), 0.5);
   for (let k = 0; k < m; k++) {
     const [low, high] = q[k]; if (high < Math.max(VOICE_TOP, usual + VOICE_OVER) || low > VOICE_LOW || high - low < VOICE_SPREAD) continue;
     let top = true; for (let j = Math.max(0, k - 6); j <= Math.min(m - 1, k + 6) && top; j++) if (q[j][1] > high || (q[j][1] === high && j < k)) top = false;
-    if (!top || Math.max(k >= 6 ? q[k - 6][1] : 0, k + 6 < m ? q[k + 6][1] : 0) > WIDE * high) continue;
+    if (!top) continue;
+    const two = pair(b, fr, 2 * k - 8, 2 * k + VW + 6, Math.max(VOICE_TOP, usual + VOICE_OVER)); if (two) { out.push(...two.filter((x) => !out.some((o) => Math.abs(o.dial - x.dial) < 1400))); continue; }
+    if (Math.max(k >= 6 ? q[k - 6][1] : 0, k + 6 < m ? q[k + 6][1] : 0) > WIDE * high) continue;
     // which cells rise with it: the edge on the carrier's side gives the dial
-    const loud = [], still = [], rise = []; by[k].forEach((v, t) => { if (v > low + 0.6 * (high - low)) loud.push(fr[t]); else if (v < low + 0.3 * (high - low)) still.push(fr[t]); });
+    const [loud, still] = loudStill(by[k], low, high, fr), rise = [];
     if (loud.length < 4 || !still.length) continue;
     const mean = (l, c) => l.reduce((a, x) => a + x[c], 0) / l.length, c0 = Math.max(0, 2 * k - 6), c1 = Math.min(n - 1, 2 * k + VW + 5);
     for (let c = c0; c <= c1; c++) rise.push(Math.max(0, mean(loud, c) / mean(still, c) - 1));
     const most = Math.max(...rise), at = rise.indexOf(most), usb = b.mode === 'usb'; let e = at;
     if (c0 + at < 2 || c0 + at > n - 3) continue;        // on the band's edge: something outside it
     for (let j = at, gap = 0; j >= 0 && j < rise.length && gap < 2; j += usb ? -1 : 1) if (rise[j] > most * 0.2) { e = j; gap = 0; } else gap++;
-    const edge = b.lo + (c0 + e + (usb ? 0 : 1)) * CELL, dial = edge + (usb ? -200 : 200);
-    out.push({f: b.lo + (c0 + at + 0.5) * CELL, dial, db: high, width: VW * CELL, vary: high - low});
+    const f = b.lo + (c0 + at + 0.5) * CELL, fine = edgeOf(loud, still, f, usb), dial = fine ?? b.lo + (c0 + e + (usb ? 0 : 1)) * CELL + (usb ? -200 : 200);
+    out.push({f, dial, sure: fine != null, db: high, width: VW * CELL, vary: high - low});
   }
   return out;
 }
@@ -198,8 +240,15 @@ function carriers(b, now) {
   }
   return out;
 }
-const SAME = 2500;                                       // Hz
+// Two found this near each other are one voice. Where the dial is known well, two people 2 kHz apart are two.
+const HALF = 170;                                        // Hz from the half
+const near = (a, b, da = a.dial, db = b.dial) => Math.abs(da - db) < (a.sure && b.sure ? 1400 : 2500);
 const alike = (a, b) => (a.mode === 'am') === (b.mode === 'am');          // a voice may sit right beside a weak carrier
+function shownDial(h, was) {
+  const old = was && !was.fixed && was.dial, half = h.n >= 5 && Math.abs(h.raw - Math.floor(h.raw / 1e3) * 1e3 - 500) < HALF;
+  if (old && Math.abs(h.raw - old) < (old % 1e3 ? 330 : half ? 0 : 700)) return old;
+  return half ? Math.floor(h.raw / 1e3) * 1e3 + 500 : Math.round(h.raw / 1e3) * 1e3;
+}
 function scanBand(b) {
   const now = b.scanned = Date.now(), heard = [];
   for (const v of voices(b)) {
@@ -207,7 +256,7 @@ function scanBand(b) {
     const listed = st.chans.find((x) => (!b.only || b.only.includes(x.freq_hz)) && Math.abs(x.freq_hz - v.dial) <= (b.only ? 1500 : 700)); if (b.only && !listed) continue;
     heard.push({...v, dial: listed ? listed.freq_hz : v.dial, fixed: !!listed, mode: b.mode, band: b, tone: false, title: listed ? listed.name : '', at: now});
   }
-  const spoken = heard.length;
+  const spoken = heard.length; let frames = null;
   const all = {n: 0, sum: null, log: null, sq: null};
   for (const q of b.parts || []) { all.n += q.n; for (const k of ['sum', 'log', 'sq']) { if (!all[k]) all[k] = Float64Array.from(q[k]); else for (let c = 0; c < q[k].length; c++) all[k][c] += q[k][c]; } }
   if (all.n >= 5) {
@@ -223,24 +272,29 @@ function scanBand(b) {
       for (let j = c + 1, gap = 0; j <= Math.min(n - 1, c + k) && gap < 3; j++) if (on(j)) { hi = j; gap = 0; } else gap++;
       const width = (hi - lo + 1) * CELL, vary = sd(c), usb = b.mode === 'usb';
       let dial = width >= 1200 && width <= 3500 ? (usb ? b.lo + lo * CELL - 250 : b.lo + (hi + 1) * CELL + 250) : f + (usb ? -600 : 600);
+      const tone = vary < 2.5 || (width > 4500 && vary < 4), fine = tone || b.only || width < 1200 || width > 3500 ? null : edgeOf(frames ||= b.parts.flatMap((q) => q.frames), [], f, usb, 10 ** (floor / 10)); if (fine != null) dial = fine;
       const listed = st.chans.find((x) => (!b.only || b.only.includes(x.freq_hz)) && f - x.freq_hz > (usb ? 0 : -3e3) && f - x.freq_hz < (usb ? 3e3 : 0));
       if (b.only) { if (!listed) continue; dial = listed.freq_hz; }
       if (heard.slice(0, spoken).some((h) => Math.abs(h.f - f) < 2500)) continue;       // the same voice
-      heard.push({f, dial, fixed: b.only, mode: b.mode, band: b, db: v, width, vary, tone: vary < 2.5 || (width > 4500 && vary < 4), title: listed && Math.abs(listed.freq_hz - dial) < 700 ? listed.name : '', at: now});
+      const two = !tone && !b.only && width >= 3000 && pairWide(b, frames ||= b.parts.flatMap((q) => q.frames), f, 10 ** (floor / 10));
+      if (two) { for (const t of two) heard.push({f: t.f, dial: t.dial, mode: b.mode, band: b, db: t.db, width: VW * CELL, vary, sure: true, tone, title: '', at: now}); continue; }
+      heard.push({f, dial, fixed: b.only, mode: b.mode, band: b, db: v, width, vary, sure: fine != null, tone, title: listed && Math.abs(listed.freq_hz - dial) < 700 ? listed.name : '', at: now});
     }
   }
   // One heard before keeps its place in the list. The places found wander by some hundred Hz, so they are averaged, and shown
-  // as the nearest whole kHz, where most people talk (or as the listed channel). Two found within 2.5 kHz are one voice.
+  // as the nearest whole kHz, where most people talk (or as the listed channel); as a half when that is clearly nearer.
   const am = carriers(b, now), under = (h) => am.some((a) => Math.abs(h.f - a.f) < (a.sound ? 5500 : 700));       // the carrier and its sound are no voice of their own
   st.sigs = st.sigs.filter((s) => s.band !== b || s.mode === 'am' || !under(s));
   const kept = [];
-  for (const h of [...am, ...heard.filter((x) => !under(x)).sort((x, y) => x.tone - y.tone || y.db - x.db)]) if (!kept.some((o) => alike(o, h) && Math.abs(o.dial - h.dial) < SAME)) kept.push(h);
+  for (const h of [...am, ...heard.filter((x) => !under(x)).sort((x, y) => x.tone - y.tone || y.db - x.db)]) if (!kept.some((o) => alike(o, h) && near(o, h))) kept.push(h);
   for (const h of kept) {
-    const near = st.sigs.filter((s) => s.band === b && alike(s, h) && s.at !== now && Math.abs(s.raw - h.dial) < SAME).sort((x, y) => Math.abs(x.raw - h.dial) - Math.abs(y.raw - h.dial)), was = near[0];
-    h.raw = was && !h.fixed ? was.raw + 0.3 * (h.dial - was.raw) : h.dial;
-    if (!h.fixed) h.dial = was && !was.fixed && Math.abs(h.raw - was.dial) < 700 ? was.dial : Math.round(h.raw / 1e3) * 1e3;
+    const same = st.sigs.filter((s) => s.band === b && alike(s, h) && s.at !== now && near(s, h, s.raw)).sort((x, y) => Math.abs(x.raw - h.dial) - Math.abs(y.raw - h.dial)), was = same[0];
+    h.n = (was && was.n || 0) + (h.sure ? 1 : 0);         // how often its dial was measured well: the average goes over those
+    const k = !was || h.fixed ? 1 : h.sure ? Math.max(0.05, 1 / h.n) : was.sure ? 0 : 0.3;
+    h.raw = was && !h.fixed ? was.raw + k * (h.dial - was.raw) : h.dial; h.sure ||= !!(was && was.sure);
+    if (!h.fixed) h.dial = shownDial(h, was);
     if (was) Object.assign(was, h); else st.sigs.push(h);
-    const me = was || h; st.sigs = st.sigs.filter((s) => s === me || s.band !== b || !alike(s, me) || Math.abs(s.dial - me.dial) >= SAME);
+    const me = was || h; st.sigs = st.sigs.filter((s) => s === me || s.band !== b || !alike(s, me) || !near(s, me));
   }
 }
 let pressed = false, ids = 0;                            // the list isn't redrawn under a press: the click would be lost
@@ -363,14 +417,16 @@ const own = {own: true, db: 0, at: 0};
 function tunedSig() {
   const p = st.tuned, b = p && bandOf(p.freq); if (!b) return null;
   const d = (s) => Math.abs(s.dial - p.freq), near = st.sigs.filter((s) => s.band === b && d(s) < 1000 && (!s.tone || $('tones').checked)).sort((x, y) => d(x) - d(y))[0];
-  return near || Object.assign(own, {band: b, dial: p.freq, mode: p.mode, f: clamp(p.freq + (p.mode === 'am' ? 0 : p.mode === 'usb' ? 600 : -600), b.lo, b.hi)});
+  return near || Object.assign(own, {band: b, dial: p.freq, mode: p.mode, f: p.freq});
 }
+// A name points at the frequency to tune to: AM's carrier, in its middle; the edge of an SSB voice, its right one on LSB, its left one on USB.
+const pointsAt = (s, boxed) => clamp(boxed ? st.tuned.freq : s.mode === 'am' ? s.f : s.dial, s.band.lo, s.band.hi);
 function placeNames() {
   const c = $('spec'), w = c.clientWidth; if (!w || !st.view) return;
   const g = c.getContext('2d'), taken = Array.from({length: nameRows()}, () => []), was = new Map(names.map((n) => [n.s, n])); 
   names = []; const mine = tunedSig(), shown = st.sigs.filter((x) => x !== mine && ageOf(x) < NAME_MS && (!x.tone || $('tones').checked));
   for (const s of [...(mine ? [mine] : []), ...shown.sort((a, b) => Math.floor(ageOf(a) / 10000) - Math.floor(ageOf(b) / 10000) || b.db - a.db)]) {
-    const boxed = s === mine, x = X(U(s.band, s.f), w), text = (boxed ? khz(st.tuned.freq) : byChannel() && s.title ? s.title : khz(s.dial)) + ((boxed ? st.tuned.mode : s.mode) === 'am' ? ' AM' : ''), size = boxed ? Math.max(13, nameSize(s)) : nameSize(s); g.font = `600 ${size}px system-ui,sans-serif`; const half = g.measureText(text).width / 2 + (boxed ? 6 : 0); if (x < 0 || x > w) continue;
+    const boxed = s === mine, x = X(U(s.band, pointsAt(s, boxed)), w), text = (boxed ? khz(st.tuned.freq) : byChannel() && s.title ? s.title : khz(s.dial)) + ((boxed ? st.tuned.mode : s.mode) === 'am' ? ' AM' : ''), size = boxed ? Math.max(13, nameSize(s)) : nameSize(s); g.font = `600 ${size}px system-ui,sans-serif`; const half = g.measureText(text).width / 2 + (boxed ? 6 : 0); if (x < -0.5 || x > w + 0.5 || s.band.u > st.view[1] - 1 || s.band.u + s.band.w < st.view[0] + 1) continue;      // (or on the edge of a band beside the view)
     // where it was, else straight above in a row whose names its arrow doesn't cross, else any free row, else moved aside
     const old = was.get(s), at = (k) => clamp(x + k, half + 4, w - half - 4), rows = taken.map((_, i) => i);
     const free = (r, q) => taken[r].every((o) => Math.abs(o.p - q) > o.half + half + 6), clear = (r, q) => taken.every((l, k) => k === r || l.every((o) => (k > r ? Math.abs(o.p - x) > o.half + 3 : Math.abs(q - o.x) > half + 3)));
