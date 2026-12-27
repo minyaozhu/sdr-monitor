@@ -40,6 +40,11 @@ same time. The [detailed guide](../hf/sdrapp/README.md) covers every tab, the se
   for them and the song appear beside the station, and it is marked HD from then on. HD1 plays by itself once it arrives whole, unless you pick FM. The FM is heard again whenever the digital
   signal breaks off or arrives too broken to follow (over 5% missing); the transcript is always the FM's. One process per station runs [nrsc5](https://github.com/theori-io/nrsc5) (`vhf/sdrapp/hdradio.py`, `hd_dec.py`),
   at about 15% of a core. "Check stereo, HD" looks for it on every station heard. Without `tools/nrsc5` there is simply no HD.
+- DAB+ (and older DAB), 174-240 MHz, is in the Broadcast tab where the region uses it: Europe, the UK and Australia. Settings can show or
+  hide it anywhere. "Scan" moves the B210 over the band, listens to every channel for some seconds and lists the stations of each
+  multiplex; the list is kept (`data/vhf/dab.json`). Pressing a station plays it, with its text and pictures; these stations aren't
+  transcribed. One process per multiplex (`vhf/sdrapp/dab.py`, `dab_dec.py`) runs [welle.io](https://github.com/AlbrechtL/welle.io)'s
+  receiver, wrapped as a small library by `vhf/dab/`. It has been tested with generated signals only, not yet on the air.
 - The TV tab's strip (`web/tvband.js`) shows channels 2-36. The 7 or 8 in the tuner's view are live; the others are dimmed,
   with the last picture taken of them and its age. Click one to watch it. A station's name shows once it has been watched.
 - Recordings, transcripts, settings and logs are in `data/hf/` and `data/vhf/` (not in git). Session lists show both.

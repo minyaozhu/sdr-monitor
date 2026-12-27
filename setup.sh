@@ -156,6 +156,14 @@ hd_radio() {                                        # HD Radio: optional, everyt
 }
 ( hd_radio ) || echo "nrsc5: not built, so the Broadcast tab has no HD Radio. Run setup.sh again to retry"
 
+build_welle() {                                     # its DAB receiver only, with vhf/dab around it: no Qt, no other packages
+  cmake -S vhf/dab -B tools/welle.io/build-sdrmon -DCMAKE_BUILD_TYPE=Release -DWELLE="$ROOT/tools/welle.io"
+  cmake --build tools/welle.io/build-sdrmon -j"$JOBS"
+}
+(                                                   # DAB+: optional too
+  build welle.io tools/welle.io/build-sdrmon/libdab.dylib build_welle
+) || echo "welle.io: not built, so the Broadcast tab has no DAB+. Run setup.sh again to retry"
+
 say "Python packages (.venv)"
 [ -x .venv/bin/python ] || "${PY:-$HB/opt/python@3.13/bin/python3.13}" -m venv .venv
 .venv/bin/python -m pip install -q --disable-pip-version-check -r requirements.txt -c requirements.lock

@@ -77,6 +77,9 @@ iframe.on{display:block}
     <select id="setCov" disabled><option value="64800000">0–32 MHz, less CPU use</option><option value="129600000">0–64 MHz, with the low band and 6 m</option></select>
     <span class="hint" id="setCovHint"></span>
   </label>
+  <label>DAB+ radio, in the Broadcast tab
+    <select id="setDab"><option value="">As the region has it</option><option value="on">Show</option><option value="off">Hide</option></select>
+  </label>
   <div id="setMsg" hidden></div>
   <div class="ctrlfoot"><span style="flex:1"></span><button id="setClose">Close</button></div>
 </div>
@@ -187,6 +190,8 @@ async function setSave(body) {
     if (body.qth) m.textContent += ' Pages show the new locator after a reload.';
   } catch (e) { m.className = 'bad'; m.textContent = 'sdrapp not reachable'; m.hidden = false; }
 }
+// Whether the Broadcast tab has DAB+, per browser (broadcast.js); the page hears of it by its storage event
+setEl('setDab').addEventListener('change', (e) => { try { localStorage.setItem('broadcast.dab', e.target.value); } catch (x) { /* private window */ } });
 // How much the RX888 hears: its radiod restarts at another sample rate
 const COV_HINT = 'A change pauses HF for some seconds, and FT8 and low-band recording for up to half a minute.';
 let covBusy = false;
@@ -214,7 +219,7 @@ async function covSave(rate) {
 setEl('setCov').addEventListener('change', (e) => covSave(+e.target.value));
 setEl('setBtn').addEventListener('click', () => {
   const p = setEl('setPanel'); p.hidden = !p.hidden;
-  if (!p.hidden) { setEl('ctrlPanel').hidden = true; setLoad(); covLoad(); }
+  if (!p.hidden) { setEl('ctrlPanel').hidden = true; setLoad(); covLoad(); try { setEl('setDab').value = localStorage.getItem('broadcast.dab') || ''; } catch (e) { /* private window */ } }
 });
 setEl('ctrlBtn').addEventListener('click', () => { setEl('setPanel').hidden = true; });
 setEl('setClose').addEventListener('click', () => { setEl('setPanel').hidden = true; });

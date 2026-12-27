@@ -9,12 +9,12 @@ region setting picks the values that depend on where the receiver is:
            SSTV 80 m 3.845 / 40 m 7.171, ATSC TV
     iaru1  APRS 144.800, 2 m 144-146, 70 cm 430-440, PMR446, no NOAA, 8.33 kHz airband,
            AM broadcast 531-1602 kHz on 9 kHz, FM broadcast 87.5-108.0 on 100 kHz, 60 m 5351.5-5366.5 kHz
-           (WRC-15), the Region 1 phone segments, SSTV 80 m 3.735 / 40 m 7.165, no ATSC (DVB-T isn't decoded)
+           (WRC-15), the Region 1 phone segments, SSTV 80 m 3.735 / 40 m 7.165, no ATSC (DVB-T isn't decoded), DAB+
     ca     as the US; 70 cm 430-450
     iaru2  the Americas outside the US and Canada: APRS 144.390, FRS, FM on 100 kHz, WRC-15 60 m, no NOAA, no ATSC
     uk     as Region 1
     iaru3  Asia-Pacific: APRS 144.390, 2 m 144-148, PMR446, AM on 9 kHz, FM on 100 kHz, 25 kHz airband
-    au     APRS 145.175, UHF CB 476-477 MHz, 70 cm 420-450, AM 531-1701 kHz
+    au     APRS 145.175, UHF CB 476-477 MHz, 70 cm 420-450, AM 531-1701 kHz, DAB+ on channels 8A-9D
     nz     APRS 144.575, PRS 476-477 MHz
     jp     APRS 144.660, FM 76-95 MHz, licence-free 421-422 MHz radios, 2 m 144-146, no 60 m
     cn     APRS 144.640, licence-free 409 MHz radios, no 60 m
@@ -57,6 +57,7 @@ class Region:
     sstv: Tuple[Tuple[str, float, str], ...]           # SSTV calling frequencies: band, Hz, sideband
     wspr_60m_hz: float                                 # WSPR's 60 m dial
     tv: Optional[str]                                  # "atsc" where the TV page can decode, else None
+    dab: Optional[Tuple[float, float]] = None          # DAB / DAB+ radio: the part of 174-240 MHz used for it, else None
     notes: Tuple[str, ...] = field(default=())
 
 
@@ -89,7 +90,7 @@ IARU1 = Region(
     sixty_segment=(5.354e6, 5.366e6),       # WRC-15 5351.5-5366.5 kHz; phone above the CW part, below weak-signal
     sstv=(("80m", 3.735e6, "lsb"), ("40m", 7.165e6, "lsb"), ("20m", 14.230e6, "usb"),
           ("20m-alt", 14.233e6, "usb"), ("15m", 21.340e6, "usb"), ("10m", 28.680e6, "usb")),
-    wspr_60m_hz=5.3647e6, tv=None,
+    wspr_60m_hz=5.3647e6, tv=None, dab=(174e6, 240e6),
     notes=("TV: the TV page decodes ATSC 1.0 (North America, South Korea); DVB-T / DVB-T2 isn't supported.",))
 
 # ---- the rest of the world: the three ITU / IARU regions as defaults, and the countries that differ most from
@@ -116,12 +117,12 @@ IARU3 = replace(IARU1, name="iaru3", label="Asia-Pacific (IARU Region 3)", aprs_
                 band_2m=(144e6, 148e6), air_grid_hz=25e3, mw=(531e3, 1602e3, 9e3),
                 phone={"160m": (1.843e6, 2.0e6), "80m": (3.6e6, 3.9e6), "40m": (7.06e6, 7.3e6), "20m": (14.15e6, 14.35e6),
                        "17m": (18.111e6, 18.168e6), "15m": (21.15e6, 21.45e6), "12m": (24.931e6, 24.99e6), "10m": (28.3e6, 29.3e6)},
-                notes=_NO_TV)
-AU = replace(IARU3, name="au", label="Australia", aprs_hz=145.175e6, band_70cm=(420e6, 450e6),
+                dab=None, notes=_NO_TV)
+AU = replace(IARU3, name="au", label="Australia", dab=(195e6, 209e6), aprs_hz=145.175e6, band_70cm=(420e6, 450e6),
              personal=(476.425e6, 477.4e6, "UHF CB"), mw=(531e3, 1701e3, 9e3), fm=(87.6e6, 107.9e6, 100e3),
              phone={"160m": (1.843e6, 1.875e6), "80m": (3.6e6, 3.8e6), "40m": (7.075e6, 7.3e6), "20m": (14.15e6, 14.35e6),
                     "17m": (18.111e6, 18.168e6), "15m": (21.15e6, 21.45e6), "12m": (24.931e6, 24.99e6), "10m": (28.3e6, 29.3e6)})
-NZ = replace(AU, name="nz", label="New Zealand", aprs_hz=144.575e6, band_70cm=(430e6, 440e6),
+NZ = replace(AU, name="nz", label="New Zealand", dab=None, aprs_hz=144.575e6, band_70cm=(430e6, 440e6),
              personal=(476.425e6, 477.4e6, "PRS (UHF CB)"), mw=(531e3, 1611e3, 9e3), fm=(88.0e6, 108.0e6, 100e3),
              phone={**AU.phone, "160m": (1.843e6, 1.95e6), "80m": (3.6e6, 3.9e6)})
 # Japan: FM 76-95 MHz, APRS 144.660, 2 m 144-146, licence-free "tokutei shōdenryoku" radios at 421-422 / 440 MHz;

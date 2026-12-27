@@ -2,6 +2,7 @@
 // The Transcript section of the SSB, Broadcast and Explore tabs: what was said on the channel being heard, each tab its own list.
 //   const talk = Transcript({page, radios: ['rx888', ...], now, name, shown, note, volume, onClip})      fills #talk
 //     now()      -> {ssrc, radio} while listening, else null         name(freq_hz, mode)  -> what a line says about where it was
+//     none()     -> why what is heard can't be transcribed, or ''
 //     shown()    -> is the page in front                             onClip()  a recording starts or ends (talk.clip): mute the live sound
 // Each radio's sdrapp writes down one channel at a time (sdrapp/ssbvoice.py), for as long as the heartbeats of the page come.
 'use strict';
@@ -25,7 +26,7 @@ function Transcript(o) {
   async function beat() {
     const on = $('tOn').checked, c = o.now();
     if (told && (!on || !c || c.ssrc !== told.ssrc)) { const t = told; told = null; call('/api/ssb/transcribe/beat', t.radio, {ssrc: t.ssrc, transcribe: false, page: o.page}).catch(() => {}); }      // done with that one
-    if (!on || !c) { $('tStatus').textContent = on ? 'Listen to something to transcribe it' : ''; return; }
+    if (!on || !c) { $('tStatus').textContent = on ? (o.none && o.none()) || 'Listen to something to transcribe it' : ''; return; }
     told = c;
     try {
       const r = await call('/api/ssb/transcribe/beat', c.radio, {ssrc: c.ssrc, transcribe: true, page: o.page});

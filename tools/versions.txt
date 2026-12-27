@@ -8,3 +8,4 @@ AIS-catcher     https://github.com/jvde-github/AIS-catcher.git      9739b81caf54
 mbelib          https://github.com/szechyjs/mbelib.git              9a04ed5c78176a9965f3d43f7aa1b1f5330e771f  -
 dsd-fme         https://github.com/lwvmobile/dsd-fme.git            34753963b8855c6c07b79250cb4de4f2c38a4613  patches/dsd-fme-skip-encrypted.patch
 nrsc5           https://github.com/theori-io/nrsc5.git              5c0de4d593defb94d03896fa4798b8ab20bf448b  patches/nrsc5-pin-faad2.patch
+welle.io        https://github.com/AlbrechtL/welle.io.git         13563f4c022ed515ef0587927ca7d89d77ab5ca2  -

@@ -65,6 +65,31 @@ class Depacketizer:
         self.packets += 1
 
 
+def blocks(group: str, port: int, ssrc: int, iface: str, size: int, depth: int):
+    """For the small decoders: radiod's IQ in blocks of about size bytes, in a queue a thread of its own fills, and the
+    Depacketizer, which counts. The queue holds depth of them, should the decoder be held up; then blocks are dropped."""
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM, socket.IPPROTO_UDP)
+    s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEPORT, 1)
+    s.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4 << 20)
+    s.bind((group, port))
+    s.setsockopt(socket.IPPROTO_IP, socket.IP_ADD_MEMBERSHIP, socket.inet_aton(group) + socket.inet_aton(iface))
+    q, dp = queue.Queue(depth), Depacketizer(ssrc)
+
+    def receive():
+        buf, pending = bytearray(65536), bytearray()
+        while True:
+            dp.feed(buf, s.recv_into(buf), pending)
+            if len(pending) >= size:
+                try:
+                    q.put_nowait(bytes(pending))
+                except queue.Full:
+                    pass
+                pending.clear()
+    threading.Thread(target=receive, daemon=True).start()
+    return q, dp
+
+
 def spectrum(iq: np.ndarray) -> np.ndarray:
     """Average power spectrum (dB, lowest frequency first) of complex samples, SPEC_BINS bins."""
     k = len(iq) // SPEC_BINS

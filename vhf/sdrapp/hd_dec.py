@@ -14,10 +14,8 @@ Usage: python -m sdrapp.hd_dec GROUP PORT SSRC [INTERFACE]
 import ctypes
 import json
 import queue
-import socket
 import struct
 import sys
-import threading
 import time
 from collections import deque
 
@@ -25,7 +23,7 @@ import numpy as np
 from scipy.signal import firwin, upfirdn
 
 from .config import ROOT
-from .tv_iq import Depacketizer
+from .tv_iq import blocks
 
 FS = 768_000                    # from radiod, whose FFTs want a round number
 UP, DOWN = 3969, 4096           # to nrsc5's 744,187.5
@@ -121,29 +119,11 @@ class Decoder:
 def main():
     group, port, ssrc = sys.argv[1], int(sys.argv[2]), int(sys.argv[3])
     iface = sys.argv[4] if len(sys.argv) > 4 else "127.0.0.1"
-    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM, socket.IPPROTO_UDP)
-    s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-    s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEPORT, 1)
-    s.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4 << 20)
-    s.bind((group, port))
-    s.setsockopt(socket.IPPROTO_IP, socket.IP_ADD_MEMBERSHIP, socket.inet_aton(group) + socket.inet_aton(iface))
-    q, dp = queue.Queue(200), Depacketizer(ssrc)                # 200 blocks: some 4 s, should the decoder be held up
-
-    def receive():
-        buf, pending = bytearray(65536), bytearray()
-        while True:
-            dp.feed(buf, s.recv_into(buf), pending)
-            if len(pending) >= 1 << 17:
-                try:
-                    q.put_nowait(bytes(pending))
-                except queue.Full:
-                    pass
-                pending.clear()
+    q, dp = blocks(group, port, ssrc, iface, 1 << 17, 200)        # 200 blocks: some 4 s
 
     def out(kind, data):
         sys.stdout.buffer.write(struct.pack("<I", 1 + len(data)) + kind + data)
         sys.stdout.buffer.flush()
-    threading.Thread(target=receive, daemon=True).start()
     dec, told = Decoder(out), 0.0
     while True:
         try:

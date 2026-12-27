@@ -201,7 +201,7 @@ async def ws_panels(request):
 
 
 SERVICES = "airband|safety|marine|aprs|uhf|p25"
-B210_CALLS = re.compile(rf"/(api|ws)/({SERVICES}|tv|survey|vhf|broadcast/fm|scan/(fm|air|2m|wx))(/|$)")
+B210_CALLS = re.compile(rf"/(api|ws)/({SERVICES}|tv|survey|vhf|broadcast/(?:fm|dab)|scan/(fm|air|2m|wx))(/|$)")
 EITHER = {"/api/region", "/api/region.js", "/api/broadcast/stations", "/api/broadcast/sw/now"}      # the same from both
 B210_PAGES = {"airband", "aprs", "marine", "p25", "uhfvoice", "tv", "safety"}
 

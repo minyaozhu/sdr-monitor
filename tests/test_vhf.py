@@ -2,6 +2,7 @@
 """The B210 backend's own parts; no radio needed."""
 import asyncio
 import json
+import struct
 import sys
 import tempfile
 import time
@@ -12,7 +13,7 @@ from types import SimpleNamespace as NS
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "vhf"))
-from sdrapp import adsb1090, dmr, fftsize, hd_dec, hdradio, incidents, iqscope, jobs, p25, panels, sessions, tv, zoom  # noqa: E402
+from sdrapp import adsb1090, dab, dab_dec, dmr, fftsize, hd_dec, hdradio, incidents, iqscope, jobs, p25, panels, region, sessions, tv, zoom  # noqa: E402
 
 
 class P25Fallback(unittest.TestCase):
@@ -462,6 +463,93 @@ class HdRadio(unittest.TestCase):
                     hd._remember({"hz": 98.5e6, "name": name, "programs": [{}] * n})
                 self.assertEqual({k: v for k, v in hd.known()["98500"].items() if k != "t"}, {"programs": 2, "name": "KFOX"})
         asyncio.run(go())
+
+
+class DabRadio(unittest.TestCase):
+    STATIONS = [{"sid": 0x3201, "name": "One", "type": "News", "kbps": 72, "plus": True, "sub": 1},
+                {"sid": 0x3202, "name": "Two", "type": "", "kbps": 96, "plus": True, "sub": 2},
+                {"sid": 0x3203, "name": "One regional", "type": "", "kbps": 72, "plus": True, "sub": 1}]
+
+    def radio(self, centre=dab.CHANNELS["9A"]):
+        r = NS(band="vhf", vhf_paused=False, moves=[])
+        r.vhf = NS(center_hz=centre, in_window=lambda f: abs(f - r.vhf.center_hz) <= dab.WINDOW_HZ)
+
+        async def move(f):
+            r.moves.append(f)
+            r.vhf.center_hz = f
+        r.move_tuner = move
+        return r
+
+    def says(self, stations, announced):
+        return json.dumps({"ensemble": "MUX", "eid": 5, "announced": announced, "stations": stations, "sync": True, "snr": 9}).encode()
+
+    def test_the_channels_and_the_tuner_positions_that_cover_them(self):
+        self.assertEqual((len(dab.CHANNELS), dab.CHANNELS["5A"], dab.CHANNELS["11D"], dab.CHANNELS["13F"]), (38, 174928000, 222064000, 239200000))
+        got = dab.windows(dab.CHANNELS)
+        self.assertEqual([c for _, g in got for c in g], list(dab.CHANNELS))
+        self.assertEqual(len(got), 2)
+        for centre, g in got:
+            for c in g:
+                self.assertLessEqual(abs(dab.CHANNELS[c] - centre) + dab.SPAN_HZ, dab.WINDOW_HZ)
+                self.assertGreater(abs(dab.CHANNELS[c] - centre), 0.768e6)          # the tuner's own spike is in no multiplex
+
+    def test_where_it_is_used(self):
+        self.assertEqual({k for k, r in region.REGIONS.items() if r.dab}, {"iaru1", "uk", "au"})
+
+    def test_a_station_is_heard_by_those_who_asked_for_it(self):
+        async def go():
+            m = dab.Multiplex(self.radio(100e6), dab.CHANNELS["9B"], "g")
+            a, b, c = (hdradio.Listener(m) for _ in range(3))
+            m.listeners |= {a, b, c}
+            a.program, b.program = 0x3201, 0x3203                                  # both on subchannel 1
+            sent = []
+            m.process = NS(stdin=NS(write=sent.append))
+            m.ask()
+            m.ask()
+            self.assertEqual(sent, [b"[12801, 12803]\n"])                          # told once
+            m.take(b"J", self.says(self.STATIONS, 3))
+            m.take(b"J", b'{"sub": 1, "text": "a song"}')
+            m.take(b"A", struct.pack("<BI", 1, 48000) + b"abcd")
+            m.take(b"A", struct.pack("<BI", 2, 48000) + b"efgh")
+            m.take(b"P", struct.pack("<BI", 1, 1) + b"\xff\xd8")
+            self.assertEqual([q.q.qsize() for q in (a, b, c)], [1, 1, 0])
+            self.assertEqual(a.q.get_nowait(), struct.pack("<I", 0x80000000 | 48000) + b"abcd")
+            self.assertEqual(m.state["text"], {"12801": "a song", "12803": "a song"})
+            self.assertEqual(m.pictures, {1: "data:image/jpeg;base64,/9g="})
+            m.task.cancel()
+        asyncio.run(go())
+
+    def test_a_scan_lists_what_is_there_forgets_what_is_not_and_puts_the_tuner_back(self):
+        async def go():
+            radio, looked = self.radio(100e6), []
+            with tempfile.TemporaryDirectory() as d:
+                x = dab.Dab(radio, Path(d) / "dab.json", asyncio.Lock())
+
+                async def look(c):
+                    looked.append(c)
+                    there = {"9B": self.STATIONS}.get(c, [])
+                    return {"channel": c, "name": "MUX", "eid": 5, "announced": len(there), "stations": there}
+                x._look = look
+                x._write({"9C": {"name": "gone", "eid": 1, "stations": [{}], "t": 0}})
+                told = []
+                r = await x.scan(["12D", "9B", "9C", "bad"], told.append)
+                self.assertEqual((r["found"], list(r["known"]), sorted(looked)), (1, ["9B"], ["12D", "9B", "9C"]))
+                self.assertEqual([s["name"] for s in r["known"]["9B"]["stations"]], ["One", "One regional", "Two"])
+                self.assertEqual((told[-1]["done"], told[-1]["total"], radio.moves[-1], len(radio.moves)), (3, 3, 100e6, 2))
+                x._remember({"channel": "9B", "name": "", "eid": 5, "announced": 3, "stations": self.STATIONS[:1]})      # the names just begin to come
+                self.assertEqual(len(x.known()["9B"]["stations"]), 3)
+        asyncio.run(go())
+
+    @unittest.skipUnless(dab_dec.LIBRARY.exists(), "welle.io isn't built")
+    def test_the_decoder_starts_hears_nothing_in_noise_and_ends(self):
+        got = []
+        d = dab_dec.Decoder(lambda kind, data: got.append(json.loads(data)))
+        x = (np.random.default_rng(3).normal(size=(dab_dec.FS, 2)) @ [1, 1j] * 1e-4).astype(np.complex64)
+        d.play([0x3201])
+        for _ in range(3):
+            d.feed(x)
+        d.close()
+        self.assertEqual({(m["eid"], len(m["stations"])) for m in got}, {(0, 0)})
 
 
 class ExploreConstellation(unittest.TestCase):

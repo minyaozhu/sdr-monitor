@@ -57,9 +57,11 @@ def apply(state: dict, d: dict) -> bool:
 
 
 class Station:
-    """One frequency being decoded, for everybody who wants it."""
-    def __init__(self, radio, hz):
-        self.radio, self.hz, self.listeners, self.ssrc = radio, hz, set(), None
+    """One frequency being decoded, for everybody who wants it. dab.py's are of the same make."""
+    WHAT, DECODER, RATE, FILTER_HZ, SPAN = "HD Radio", "sdrapp.hd_dec", FS, HALF_HZ, SPAN_HZ
+
+    def __init__(self, radio, hz, group=GROUP):
+        self.radio, self.hz, self.group, self.listeners, self.process = radio, hz, group, set(), None
         self.state = self.blank()
         self.task = asyncio.create_task(self._run())
 
@@ -70,9 +72,26 @@ class Station:
         for q in self.listeners:
             q.state()
 
+    def reached(self) -> bool:
+        return reaches(self.radio, self.hz - self.SPAN, self.hz + self.SPAN)
+
+    def take(self, kind: bytes, data: bytes) -> dict:
+        """A message of the decoder's; returns it if it is JSON."""
+        if kind == b"A":
+            for q in self.listeners:
+                q.sound(data[0], HEADER + data[1:])
+            return {}
+        d = json.loads(data)
+        if apply(self.state, d):
+            self.tell()
+        return d
+
+    def started(self):
+        """The decoder runs."""
+
     async def _run(self):
         while True:
-            if not reaches(self.radio, self.hz - SPAN_HZ, self.hz + SPAN_HZ):
+            if not self.reached():
                 await asyncio.sleep(0.5)
                 continue
             try:
@@ -80,7 +99,7 @@ class Station:
             except asyncio.CancelledError:
                 raise
             except Exception as e:
-                log.warning("HD Radio on %.1f MHz: %s", self.hz / 1e6, e)
+                log.warning("%s on %.1f MHz: %s", self.WHAT, self.hz / 1e6, e)
             if self.state != self.blank():
                 self.state = self.blank()
                 self.tell()
@@ -88,30 +107,25 @@ class Station:
 
     async def _decode(self):
         """Until the tuner leaves, radiod stops sending or the decoder ends."""
-        ctl, group = self.radio.ctl, maddr(GROUP)
+        ctl, group = self.radio.ctl, maddr(self.group)
         ssrc = secrets.randbelow(0x7FFFFFFF - 1000) + 1000
-        p = await asyncio.create_subprocess_exec(sys.executable, "-m", "sdrapp.hd_dec", group, str(CONFIG.rtp_port), str(ssrc), CONFIG.iface_addr,
-                                                 cwd=ROOT, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL, start_new_session=True)
+        p = await asyncio.create_subprocess_exec(sys.executable, "-m", self.DECODER, group, str(CONFIG.rtp_port), str(ssrc), CONFIG.iface_addr,
+                                                 cwd=ROOT, stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL, start_new_session=True)
         try:
-            await asyncio.to_thread(ctl.create_channel, frequency_hz=self.radio.vhf.to_if(self.hz), preset="iq", sample_rate=FS, destination=group,
-                                    ssrc=ssrc, lifetime=LIFETIME, encoding=F32, low_edge=-HALF_HZ, high_edge=HALF_HZ)
+            await asyncio.to_thread(ctl.create_channel, frequency_hz=self.radio.vhf.to_if(self.hz), preset="iq", sample_rate=self.RATE, destination=group,
+                                    ssrc=ssrc, lifetime=LIFETIME, encoding=F32, low_edge=-self.FILTER_HZ, high_edge=self.FILTER_HZ)
             kept = heard = time.monotonic()
             packets = 0
-            self.state["live"] = True
+            self.state["live"], self.process = True, p
+            self.started()
             self.tell()
-            while reaches(self.radio, self.hz - SPAN_HZ, self.hz + SPAN_HZ):
+            while self.reached():
                 n = struct.unpack("<I", await asyncio.wait_for(p.stdout.readexactly(4), 15))[0]
                 body = await p.stdout.readexactly(n)
                 now = time.monotonic()
-                if body[:1] == b"A":
-                    for q in self.listeners:
-                        q.sound(body[1], body[2:])
-                else:
-                    d = json.loads(body[1:])
-                    if d.get("packets", 0) > packets:
-                        packets, heard = d["packets"], now
-                    if apply(self.state, d):
-                        self.tell()
+                d = self.take(body[:1], body[1:])
+                if d.get("packets", 0) > packets:
+                    packets, heard = d["packets"], now
                 if now - heard > NO_IQ_SEC:
                     raise RuntimeError("no signal from radiod")
                 if now - kept > KEEP_SEC:
@@ -120,6 +134,7 @@ class Station:
         except asyncio.IncompleteReadError:
             raise RuntimeError("the decoder stopped") from None
         finally:
+            self.process = None
             with contextlib.suppress(ProcessLookupError):
                 p.send_signal(signal.SIGKILL)
             with contextlib.suppress(Exception):
@@ -138,10 +153,10 @@ class Listener:
         self.changed = True
         self.wake.set()
 
-    def sound(self, program, pcm):
+    def sound(self, program, frame):
         if program == self.program:
             with contextlib.suppress(asyncio.QueueFull):       # a slow page: drop rather than fall behind
-                self.q.put_nowait(HEADER + pcm)
+                self.q.put_nowait(frame)
             self.wake.set()
 
 

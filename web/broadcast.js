@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// The Broadcast tab: AM, shortwave and FM as one live spectrum + waterfall each, with the stations' names on it. Built like
-// the SSB tab (ssb.js). AM and shortwave come from the RX888, which hears them all the time; FM from the B210, wherever its
+// The Broadcast tab: AM, shortwave, FM and DAB+ as one live spectrum + waterfall each, with the stations' names on it. Built like
+// the SSB tab (ssb.js). AM and shortwave come from the RX888, which hears them all the time; FM and DAB+ from the B210, wherever its
 // tuner is: it moves here only on a click.
 //   /ws/panels    one feed per band; feed 0 is the B210's window      /api/broadcast/stations, sw/now   who is where
 //   /api/channels, /ws/audio     the station being heard, this page's own      /api/broadcast/fm/stereo   who sends stereo
 //   /ws/broadcast/fm/hd   the HD Radio programs of the FM station being heard: names, songs and sound      /api/broadcast/fm/hd   who sends them
+//   /ws/broadcast/dab   one DAB+ multiplex: its stations, and the sound, text and pictures of one      /api/broadcast/dab   those found here
 'use strict';
 
 const $ = (id) => document.getElementById(id);
@@ -21,14 +22,18 @@ const wsUrl = (p) => (location.protocol === 'https:' ? 'wss://' : 'ws://') + loc
 const T = () => specTheme.t();
 // the region's broadcast bands (window.REGION from /api/region.js; US values if it didn't load)
 const BC = window.REGION || {mw: [530e3, 1700e3, 10e3], fm: [88.1e6, 107.9e6, 200e3]};
-const isFm = (f) => f > 30e6, isMw = (f) => f <= BC.mw[1] + 15e3;
+const isDab = (f) => f > 170e6, isFm = (f) => f > 30e6 && !isDab(f), onB210 = (f) => f > 30e6, isMw = (f) => f <= BC.mw[1] + 15e3;
 const khz = (f) => (f / 1e3).toLocaleString('en-US', {maximumFractionDigits: 2});
-const fstr = (f) => (isFm(f) ? (f / 1e6).toFixed(+(f / 1e5).toFixed(3) % 1 ? 2 : 1) : khz(f)), unit = (f) => (isFm(f) ? 'MHz' : 'kHz');
+// DAB+: the region says whether it is used there and on which frequencies; Settings can show or hide it anyway
+const dabWanted = () => keep.get('dab', '') || (BC.dab ? 'on' : 'off'), DAB = BC.dab || [174e6, 240e6];
+const dabCh = (f) => Object.keys(st.dab.ch).find((c) => Math.abs(st.dab.ch[c] - f) < 0.1e6) || '';
+const fstr = (f) => (isDab(f) ? dabCh(f) || (f / 1e6).toFixed(3) : isFm(f) ? (f / 1e6).toFixed(+(f / 1e5).toFixed(3) % 1 ? 2 : 1) : khz(f)), unit = (f) => (isDab(f) ? 'DAB+' : isFm(f) ? 'MHz' : 'kHz');
 
 const SCAN_MS = 2000, KEEP_MS = 120000;                  // a look every 2 s; a station not heard for 2 minutes leaves the list
 const MIN_DB = 10, CARRIER = 8, FM_DB = 8, HUMP = 3;     // dB: above the band's floor, a carrier over what is beside it, FM above the floor, an FM station's middle over its edges
+const DAB_HZ = 768e3, DAB_DB = 6, DAB_EDGE = 3;           // half a multiplex; how far it stands over the floor, and over the gaps beside it
 const TOP = 25, B = 20;                                  // TOP: the bands' row, B: the frequencies' row, px
-const st = {group: 'am', stations: null, sw: null, stereo: {}, hd: {}, hdOk: false, heard: new Map(), bands: [], view: null, total: 0, sigs: [], ch: null, chFm: false, tuned: null, listening: false, job: 0, stereoAt: 0};
+const st = {group: 'am', stations: null, sw: null, stereo: {}, hd: {}, hdOk: false, dab: {ok: false, ch: {}, known: {}}, heard: new Map(), bands: [], view: null, total: 0, sigs: [], ch: null, chFm: false, tuned: null, listening: false, job: 0, stereoAt: 0};
 let noteTimer = null;
 function note(text, bad) {
   $('note').textContent = text; $('note').style.color = bad ? 'var(--bad)' : 'var(--accent)';
@@ -37,13 +42,14 @@ function note(text, bad) {
 
 // ------------------------------------------------------------------ the bands, end to end
 // u: a place on the joined axis. A band takes its own width in Hz, a narrow one at least 110 kHz so it can be read.
-const GROUPS = {am: 'AM', sw: 'Shortwave', fm: 'FM'};
-const STEPS = {am: [BC.mw[2], 1e3], sw: [5e3, 1e3], fm: [BC.fm[2], BC.fm[2] / 2]};
-const RANGE = {am: 55, sw: 45, fm: 45};                  // dB, the waterfall's
-const groupOf = (f) => (isFm(f) ? 'fm' : isMw(f) ? 'am' : 'sw');
-const grid = (g, f) => { const s = STEPS[g][0], z = g === 'sw' ? 0 : g === 'am' ? BC.mw[0] : BC.fm[0]; return z + Math.round((f - z) / s) * s; };
+const GROUPS = {am: 'AM', sw: 'Shortwave', fm: 'FM', dab: 'DAB+'}, groups = () => Object.keys(GROUPS).filter((g) => g !== 'dab' || dabWanted() === 'on');
+const STEPS = {am: [BC.mw[2], 1e3], sw: [5e3, 1e3], fm: [BC.fm[2], BC.fm[2] / 2], dab: [1712e3]};
+const RANGE = {am: 55, sw: 45, fm: 45, dab: 45};         // dB, the waterfall's
+const groupOf = (f) => (isDab(f) ? 'dab' : isFm(f) ? 'fm' : isMw(f) ? 'am' : 'sw');
+const grid = (g, f) => { if (g === 'dab') return Object.values(st.dab.ch).reduce((a, x) => (Math.abs(x - f) < Math.abs(a - f) ? x : a), 1e12); const s = STEPS[g][0], z = g === 'sw' ? 0 : g === 'am' ? BC.mw[0] : BC.fm[0]; return z + Math.round((f - z) / s) * s; };
 function layBands() {
   const l = st.group === 'am' ? [{name: 'AM', lo: BC.mw[0] - 10e3, hi: BC.mw[1] + 10e3}] : st.group === 'fm' ? [{name: 'FM', lo: BC.fm[0] - 0.6e6, hi: BC.fm[1] + 0.2e6}]
+    : st.group === 'dab' ? [{name: 'DAB+', lo: DAB[0] - 0.2e6, hi: DAB[1] + 0.4e6}]
     : (st.sw ? st.sw.bands : []).map((b) => ({name: b.name.replace('m', ' m'), lo: b.start_hz, hi: b.stop_hz}));
   let u = 0; for (const b of l) { b.u = u; b.w = Math.max(110e3, b.hi - b.lo); u += b.w; }
   st.bands = l; st.total = u; st.view = l.length ? [0, u] : null;
@@ -54,8 +60,8 @@ function setGroup(g) {                                   // what is being heard 
   layBands(); drawGroups(); drawZooms(); drawRx(); drawList(); look(); if (st.view) draw(true);
 }
 function drawGroups() {
-  $('groups').innerHTML = Object.entries(GROUPS).map(([g, name]) => `<button data-g="${g}" aria-pressed="${g === st.group}">${name}</button>`).join('');
-  $('heard').checked = keep.get('heard.' + st.group, st.group === 'sw' ? '1' : '0') === '1'; $('probe').hidden = st.group !== 'fm';
+  $('groups').innerHTML = groups().map((g) => `<button data-g="${g}" aria-pressed="${g === st.group}">${GROUPS[g]}</button>`).join('');
+  $('heard').checked = keep.get('heard.' + st.group, st.group === 'sw' ? '1' : '0') === '1'; $('probe').hidden = st.group !== 'fm' && !(st.group === 'dab' && st.dab.ok); probeName();
 }
 $('groups').addEventListener('click', (e) => { const g = e.target.dataset.g; if (g && g !== st.group) setGroup(g); });
 const U = (b, f) => b.u + (f - b.lo) / (b.hi - b.lo) * b.w;
@@ -64,7 +70,7 @@ const bandAt = (u) => st.bands.find((b) => u < b.u + b.w) || st.bands.at(-1);
 const bandOf = (f) => st.bands.find((b) => f >= b.lo - 3e3 && f <= b.hi + 3e3);
 const X = (u, w) => (u - st.view[0]) / (st.view[1] - st.view[0]) * w;
 const alone = () => st.bands.find((b) => Math.abs(b.u - st.view[0]) < 1 && Math.abs(b.u + b.w - st.view[1]) < 1);
-const minSpan = () => (st.group === 'fm' ? 1e6 : 15e3);
+const minSpan = () => (st.group === 'dab' ? 3e6 : st.group === 'fm' ? 1e6 : 15e3);
 function setView(a, b) {
   const span = clamp(b - a, minSpan(), st.total); a = clamp((a + b - span) / 2, 0, st.total - span);
   st.view = [a, a + span]; drawZooms(); draw(true);
@@ -74,6 +80,7 @@ const showBand = (b) => (b && alone() !== b ? setView(b.u, b.u + b.w) : setView(
 // Who is on a frequency: the Bay Area list, or the shortwave schedule of this hour
 function who(f) {
   const g = groupOf(f);
+  if (g === 'dab') { const c = dabCh(f), k = st.dab.known[c]; return c ? {name: k && k.name ? `${c} ${k.name}` : c, sub: k ? `${k.stations.length} stations` : 'Click to list its stations'} : null; }
   if (g !== 'sw') { const s = st.stations && st.stations[g].find((x) => Math.abs(x.freq_hz - f) < (g === 'fm' ? 60e3 : 2e3)); return s ? {name: s.call.replace(/-FM$/, ''), sub: `${s.format} · ${s.city}`} : null; }
   const l = (st.sw ? st.sw.now : []).filter((x) => Math.abs(x.khz * 1e3 - f) < 2.5e3); if (!l.length) return null;
   const all = (k) => [...new Set(l.map((x) => x[k]))].join(', ');
@@ -84,7 +91,7 @@ function who(f) {
 let ws = null, feeds = new Map(), tuner = null;          // feeds: id -> band; tuner: the B210's window
 const pct = (a, q) => { const s = Float32Array.from(a).filter((x) => x === x).sort(); return s[Math.floor(s.length * q)]; };
 function open() {
-  const fm = st.group === 'fm', w = ws = new WebSocket(wsUrl('/ws/panels')); w.binaryType = 'arraybuffer'; feeds = new Map(fm ? [[0, st.bands[0]]] : []);
+  const fm = st.group === 'fm' || st.group === 'dab', w = ws = new WebSocket(wsUrl('/ws/panels')); w.binaryType = 'arraybuffer'; feeds = new Map(fm ? [[0, st.bands[0]]] : []);
   w.onopen = () => w.send(JSON.stringify({ranges: fm ? [] : st.bands.map((b) => [b.lo, b.hi]), vhf: fm}));
   w.onmessage = (e) => {
     if (typeof e.data === 'string') {
@@ -99,7 +106,7 @@ function open() {
   w.onclose = () => { if (ws !== w) return; ws = null; setTimeout(() => { if (!ws && shown()) open(); }, 1500); };
 }
 function close() { const w = ws; ws = null; if (w) w.close(); for (const b of st.bands) { b.now = b.raw = b.avg = b.lin = null; } began = 0; }
-// The B210's window comes in three pieces, wider than FM: each goes into its place; what the tuner doesn't reach stays empty
+// The B210's window comes in three pieces, wider than FM, narrower than DAB's band: each goes into its place; what the tuner doesn't reach stays empty
 function join(b, first, bin, db) {
   if (!b.raw || Math.abs(b.rawBin - bin) > 1e-3) { b.raw = new Float32Array(Math.ceil((b.hi - b.lo) / bin)).fill(NaN); b.rawBin = bin; b.now = null; }
   const at = Math.round((first - b.lo) / bin); if (at >= b.raw.length || at + db.length <= 0) return;
@@ -135,10 +142,14 @@ function scanBand(b) {
   const now = b.scanned = Date.now(), g = st.group, step = STEPS[g][0], dB = (p) => 10 * Math.log10(p + 1e-9);
   const cut = (f, lo, hi) => { const out = []; for (let i = Math.max(0, Math.round((f + lo - b.first) / b.bin)); i <= Math.min(b.lin.length - 1, Math.round((f + hi - b.first) / b.bin)); i++) out.push(b.lin[i]); return out; };
   const mean = (l) => (l.length ? dB(l.reduce((a, x) => a + x, 0) / l.length) : NaN);
-  for (let f = grid(g, b.lo); f <= b.hi; f += step) {
+  const places = g === 'dab' ? Object.values(st.dab.ch) : []; if (g !== 'dab') for (let f = grid(g, b.lo); f <= b.hi; f += step) places.push(f);
+  for (const f of places) {
     if (f < b.lo + 1e3 || f > b.hi - 1e3) continue;
     const known = who(f), was = st.sigs.find((s) => s.dial === f); let v;
-    if (g === 'fm') {
+    if (g === 'dab') {                                   // a flat block, a gap on each side of it; a TV signal is wider
+      v = mean(cut(f, -0.7e6, 0.7e6)); const less = was ? 2 : 0;
+      if (!(v >= DAB_DB - less) || v - Math.max(mean(cut(f, -880e3, -830e3)), mean(cut(f, 830e3, 880e3))) < DAB_EDGE - less) continue;
+    } else if (g === 'fm') {
       v = Math.min(mean(cut(f, -60e3, -5e3)), mean(cut(f, 5e3, 60e3)));
       if (!(v >= FM_DB) || v - Math.max(mean(cut(f, -100e3, -85e3)), mean(cut(f, 85e3, 100e3))) < (known ? HUMP - 1 : HUMP)) continue;
       if (!known && [-step, step].every((d) => mean(cut(f + d, -60e3, 60e3)) > v + 3)) continue;
@@ -160,6 +171,7 @@ function stereoOf(f) {                                   // from the last stereo
 }
 function drawList() {
   if (pressed) return;
+  if (st.group === 'dab') { drawDabList(); return; }
   const g = st.group, fs = new Set(st.sigs.map((s) => s.dial)), q = $('find').value.trim().toLowerCase(), only = $('heard').checked;
   for (const f of g === 'sw' ? (st.sw ? st.sw.now : []).map((x) => grid('sw', x.khz * 1e3)) : st.stations ? st.stations[g].map((x) => x.freq_hz) : []) fs.add(f);
   items = [...fs].map((f) => { const s = st.sigs.find((x) => x.dial === f), w = who(f), at = s ? s.at : st.heard.get(f) || 0; return {f, s, w, at, on: !!s && isOn(s)}; });
@@ -171,7 +183,7 @@ function drawList() {
     <span title="${w ? esc(w.sub) : ''}">${w ? esc(w.sub) : g === 'sw' ? 'Not in this hour\'s schedule' : 'Not in the Bay Area list'}</span><span>${on ? '' : at ? ago(Date.now() - at) : st.scanned ? 'not heard' : ''}</span></button>`).join('')
     || `<p class="muted">${q ? 'No match.' : st.scanned ? 'Nothing heard.' : 'The first scan takes a few seconds.'}</p>`;
 }
-$('list').addEventListener('click', (e) => { const b = e.target.closest('.sig'); if (b) tuneTo(+b.dataset.f); });
+$('list').addEventListener('click', (e) => { const b = e.target.closest('.sig'); if (b) { if (b.dataset.sid) tuneDab(+b.dataset.f, +b.dataset.sid); else tuneTo(+b.dataset.f); } });
 $('list').addEventListener('pointerdown', () => { pressed = true; });
 for (const k of ['pointerup', 'pointercancel']) addEventListener(k, () => { if (pressed) setTimeout(() => { pressed = false; drawList(); }, 0); });
 $('sort').value = keep.get('sort', 'mhz'); $('sort').addEventListener('change', () => { keep.set('sort', $('sort').value); drawList(); });
@@ -179,8 +191,13 @@ $('heard').addEventListener('change', () => { keep.set('heard.' + st.group, $('h
 $('find').addEventListener('input', drawList);
 async function loadSw() { try { st.sw = await api('GET', '/api/broadcast/sw/now'); } catch (e) { if (!st.sw) st.sw = {bands: [], now: []}; } }
 setInterval(async () => { await loadSw(); if (st.group === 'sw') { if (!st.bands.length) setGroup('sw'); drawList(); } }, 5 * 60000);      // the schedule changes on the hour and half hour
-const probeName = () => { $('probe').textContent = st.hdOk ? 'Check stereo, HD' : 'Check stereo'; };
+const probeName = () => {
+  if ($('probe').disabled) return; const d = st.group === 'dab';
+  $('probe').textContent = d ? 'Scan' : st.hdOk ? 'Check stereo, HD' : 'Check stereo';
+  $('probe').title = d ? 'Lists the stations of every multiplex. The B210 looks over the band for up to a minute' : 'Listens to each station heard for some seconds';
+};
 $('probe').addEventListener('click', async () => {       // listens to each station heard for some seconds (sdrapp/server.py)
+  if (st.group === 'dab') { scanDab(); return; }
   const fs = st.sigs.filter(isOn).map((s) => s.dial); if (!fs.length) { note('No FM station heard yet', true); return; }
   $('probe').disabled = true; $('probe').textContent = 'Checking…';
   try {
@@ -192,11 +209,13 @@ $('probe').addEventListener('click', async () => {       // listens to each stat
 
 // ------------------------------------------------------------------ where the B210 is
 let where = null, coming = 0, down = '';                            // where: whose it is (sdrapp/ownership.py); coming: until when it may be on its way
-const covers = (f) => !!tuner && !!tuner.center_hz && Math.abs(f - tuner.center_hz) < tuner.span_hz / 2 - 0.15e6;
-const away = () => st.group === 'fm' && !!tuner && !!tuner.center_hz && (tuner.center_hz + tuner.span_hz / 2 < st.bands[0].lo || tuner.center_hz - tuner.span_hz / 2 > st.bands[0].hi);
+const half = (f) => (isDab(f) ? 0.8e6 : 0.15e6);          // what a station needs of the tuner's window, to each side
+const covers = (f) => !!tuner && !!tuner.center_hz && Math.abs(f - tuner.center_hz) < tuner.span_hz / 2 - half(f);
+const b210Tab = () => st.group === 'fm' || st.group === 'dab';
+const away = () => b210Tab() && !!tuner && !!tuner.center_hz && (tuner.center_hz + tuner.span_hz / 2 < st.bands[0].lo || tuner.center_hz - tuner.span_hz / 2 > st.bands[0].hi);
 async function look() {
   if (!shown()) return;
-  if (st.group !== 'fm') { try { await api('GET', '/api/health?radio=rx888'); down = ''; } catch (e) { down = /RX888/.test(e.message) ? e.message : ''; } return; }
+  if (!b210Tab()) { try { await api('GET', '/api/health?radio=rx888'); down = ''; } catch (e) { down = /RX888/.test(e.message) ? e.message : ''; } return; }
   try { where = await api('GET', '/api/voice/focus?radio=b210'); down = ''; } catch (e) { down = /B210|RX888/.test(e.message) ? e.message : ''; if (down) where = null; }
 }
 setInterval(look, 2000);
@@ -207,11 +226,11 @@ function awayText() {
   const tab = where && where.owner && where.owner !== 'broadcast' ? (where.label || '').replace(/^the | tab$/g, '') : '';
   return `B210 is ${tab ? `on ${tab}` : `at ${(tuner.center_hz / 1e6).toFixed(1)} MHz`}. Click to tune here.`;
 }
-// Makes the radio this tab's (the other tabs keep what the tuner still reaches). FM: brings the tuner to the station unless it covers it
-const claim = (f) => api('POST', `/api/voice/focus?radio=${isFm(f) ? 'b210' : 'rx888'}`, {focus: isFm(f) ? 'pause' : 'hf', owner: 'broadcast', ...(isFm(f) ? {need: [f - 0.15e6, f + 0.15e6]} : {})});
+// Makes the radio this tab's (the other tabs keep what the tuner still reaches). FM, DAB+: brings the tuner to the station unless it covers it
+const claim = (f) => api('POST', `/api/voice/focus?radio=${onB210(f) ? 'b210' : 'rx888'}`, {focus: onB210(f) ? 'pause' : 'hf', owner: 'broadcast', ...(onB210(f) ? {need: [f - half(f), f + half(f)]} : {})});
 async function bring() {
   if (Date.now() < coming || (where && where.busy)) return; coming = Date.now() + 15000;
-  try { await claim(st.tuned && isFm(st.tuned.freq) ? st.tuned.freq : (BC.fm[0] + BC.fm[1]) / 2); } catch (e) { coming = 0; note(e.message, true); }
+  try { const [lo, hi] = st.group === 'dab' ? DAB : BC.fm; await claim(st.tuned && groupOf(st.tuned.freq) === st.group ? st.tuned.freq : (lo + hi) / 2); } catch (e) { coming = 0; note(e.message, true); }
   look();
 }
 
@@ -244,7 +263,7 @@ const HD_IN = 129e3, HD_OUT = 199e3;                     // HD Radio's digital b
 // What is tuned to. A station with HD is lit over its whole width, and more where the sound now comes from: the FM or the blocks
 function passband(g, w, y, h) {
   const p = st.tuned, b = p && bandOf(p.freq); if (!b) return;
-  const wide = isFm(p.freq) && (hdPlays() || !!st.hd[stKey(p.freq)]), own = p.filter || bwEdges(p.mode, BW_DEFAULT[p.mode]), t = T(), at = (f) => X(U(b, p.freq + f), w);
+  const wide = isFm(p.freq) && (hdPlays() || !!st.hd[stKey(p.freq)]), own = isDab(p.freq) ? [-DAB_HZ, DAB_HZ] : p.filter || bwEdges(p.mode, BW_DEFAULT[p.mode]), t = T(), at = (f) => X(U(b, p.freq + f), w);
   const [a, z] = wide ? [Math.min(own[0], -HD_OUT), Math.max(own[1], HD_OUT)] : own; if (at(z) < 0 || at(a) > w) return;
   g.fillStyle = t.playFill;
   for (const [lo, hi] of [[a, z], ...(!wide ? [] : hdPlays() ? [[-HD_OUT, -HD_IN], [HD_IN, HD_OUT]] : [own])]) g.fillRect(at(lo), y, Math.max(2, at(hi) - at(lo)), h - y);
@@ -415,8 +434,9 @@ for (const c of [$('spec'), $('fall')]) {
 let going = Promise.resolve();
 // again: the channel was lost (the monitor restarted): make it anew, without taking the B210 from whoever has it now
 function tune(freq, mode, listen, filter = null, again = false) {
+  if (isDab(freq)) { tuneDab(freq, st.tuned && st.tuned.sid); return; }
   const fm = isFm(freq), b = groupOf(freq);
-  if (fm ? freq < BC.fm[0] - 0.7e6 || freq > BC.fm[1] + 0.3e6 : freq < 150e3) { note(`This tab covers 150 kHz–30 MHz and ${(BC.fm[0] / 1e6 - 0.6).toFixed(1)}–${(BC.fm[1] / 1e6 + 0.1).toFixed(0)} MHz`, true); return; }
+  if (fm ? freq < BC.fm[0] - 0.7e6 || freq > BC.fm[1] + 0.3e6 : freq < 150e3) { note(`This tab covers 150 kHz–30 MHz and ${(BC.fm[0] / 1e6 - 0.6).toFixed(1)}–${(BC.fm[1] / 1e6 + 0.1).toFixed(0)} MHz${dabWanted() === 'on' ? ', and the DAB+ channels 5A–13F' : ''}`, true); return; }
   if (fm) mode = 'wfm'; else if (mode === 'wfm') mode = 'am';
   const job = ++st.job; st.stereoAt = 0; st.tuned = {freq, mode, filter}; if (listen && !again && b !== st.group) setGroup(b); drawRx(); drawList(); if (st.view) { placeNames(); draw(false); }
   if (listen) wake();
@@ -437,23 +457,24 @@ function tune(freq, mode, listen, filter = null, again = false) {
   });
 }
 const amMode = () => (keep.get('mode', 'am') === 'sam' ? 'sam' : 'am');
-const tuneTo = (f) => { const p = st.tuned, m = isFm(f) ? 'wfm' : amMode(); tune(f, m, true, p && p.mode === m ? p.filter : null); };
+const tuneTo = (f) => { if (isDab(f)) { openMux(f); return; } const p = st.tuned, m = isFm(f) ? 'wfm' : amMode(); tune(f, m, true, p && p.mode === m ? p.filter : null); };
 const retune = (o) => { const p = {...st.tuned, ...o}; tune(p.freq, p.mode, false, p.filter); };
 let stepN = 0;                                           // which of the two steps ‹ and › move by: the raster's, or a finer one
-const steps = () => STEPS[st.tuned ? groupOf(st.tuned.freq) : st.group], stepHz = () => steps()[stepN];
-const move = (n) => { const f = st.tuned.freq, s = stepHz(), g = groupOf(f); retune({freq: stepN === 0 && Math.abs(grid(g, f) - f) > 1 ? grid(g, f + n * s / 2) : f + n * s}); };
+const steps = () => STEPS[st.tuned ? groupOf(st.tuned.freq) : st.group], stepHz = () => steps()[stepN] || steps()[0];
+const move = (n) => { if (isDab(st.tuned.freq)) { nextDab(n); return; } const f = st.tuned.freq, s = stepHz(), g = groupOf(f); retune({freq: stepN === 0 && Math.abs(grid(g, f) - f) > 1 ? grid(g, f + n * s / 2) : f + n * s}); };
 function drawRx() {
-  const p = st.tuned, fm = p ? isFm(p.freq) : st.group === 'fm', w = p && who(p.freq);
+  const p = st.tuned, fm = p ? isFm(p.freq) : st.group === 'fm', dig = p ? isDab(p.freq) : st.group === 'dab', w = p && (dig ? dabWho(p) : who(p.freq));
   if (document.activeElement !== $('freq')) $('freq').value = p ? fstr(p.freq).replace(/,/g, '') : '';
-  $('freq').placeholder = fm ? 'MHz' : 'kHz';
-  $('what').innerHTML = p ? `${unit(p.freq)} · <b>${esc(w ? w.name : 'no listed station')}</b>${w ? `<br>${esc(w.sub)}` : ''}` : `${fm ? 'MHz' : 'kHz'} · nothing tuned yet`;
-  for (const id of ['listen', 'up', 'down']) $(id).disabled = !p; for (const x of $('modes').children) x.disabled = !p;
+  $('freq').placeholder = dig ? 'Channel' : fm ? 'MHz' : 'kHz'; $('freq').setAttribute('aria-label', dig ? 'Channel or MHz' : 'Frequency');
+  $('what').innerHTML = p ? `${dig ? `${(p.freq / 1e6).toFixed(3)} MHz` : unit(p.freq)} · <b>${esc(w ? w.name : 'no listed station')}</b>${w ? `<br>${esc(w.sub)}` : ''}` : `${dig ? 'DAB+' : fm ? 'MHz' : 'kHz'} · nothing tuned yet`;
+  for (const id of ['listen', 'up', 'down']) $(id).disabled = !p || (id === 'listen' && dig && !p.sid); for (const x of $('modes').children) x.disabled = !p;
   $('listen').textContent = st.listening ? 'Stop' : 'Listen'; $('listen').classList.toggle('on', st.listening);
-  $('modes').hidden = $('nrRow').hidden = fm; $('stRow').hidden = !fm;
+  $('modes').hidden = $('nrRow').hidden = fm || dig; $('stRow').hidden = !fm; $('stepRow').hidden = $('bwRow').hidden = dig;
+  $('hint').textContent = dig ? '← → previous and next station.' : '← → tune by one step. Stations: Wikipedia\'s Bay Area list; shortwave: the EiBi schedule (eibispace.de).';
   for (const x of $('modes').children) x.setAttribute('aria-pressed', String((p ? p.mode : amMode()) === x.dataset.mode));
   $('step').innerHTML = steps().map((n, i) => `<button data-n="${i}" aria-pressed="${i === stepN}">${n / 1e3} kHz</button>`).join('');
-  $('down').setAttribute('aria-label', `Tune down ${stepHz() / 1e3} kHz`); $('up').setAttribute('aria-label', `Tune up ${stepHz() / 1e3} kHz`);
-  hdFollow(); drawHd();
+  $('down').setAttribute('aria-label', dig ? 'Previous station' : `Tune down ${stepHz() / 1e3} kHz`); $('up').setAttribute('aria-label', dig ? 'Next station' : `Tune up ${stepHz() / 1e3} kHz`);
+  hdFollow(); dabFollow(); drawHd();
   drawBw(true);
 }
 // The Width menu sets the filter of the FM or AM heard; an HD program has its own, fixed
@@ -462,7 +483,8 @@ function drawBw(all) {
   const p = st.tuned, on = !!p && isFm(p.freq) && hdPlays(); if (!all && on === bwHd) return;
   bwHd = on; $('bw').disabled = !p || on; $('bw').title = on ? 'An HD program always takes the whole station. Your FM width comes back with the FM' : '';
   if (on) { $('bw').innerHTML = '<option>400 kHz (HD)</option>'; return; }
-  const mode = p ? p.mode : st.group === 'fm' ? 'wfm' : 'am', now = p && p.filter ? Math.round(p.filter[1] - p.filter[0]) : null;
+  const mode = p ? p.mode : st.group === 'fm' ? 'wfm' : 'am'; if (!BW[mode]) return;
+  const now = p && p.filter ? Math.round(p.filter[1] - p.filter[0]) : null;
   $('bw').innerHTML = BW[mode].map((x, i) => `<option value="${i}"${x === now ? ' selected' : ''}>${fmtBw(x == null ? BW_DEFAULT[mode] : x)}${x == null ? ' (usual)' : ''}</option>`).join('');
 }
 $('listen').addEventListener('click', () => { if (st.listening) stopAudio(); else if (st.tuned) tune(st.tuned.freq, st.tuned.mode, true, st.tuned.filter); });
@@ -472,16 +494,19 @@ $('down').addEventListener('click', () => move(-1)); $('up').addEventListener('c
 $('bw').addEventListener('change', () => retune({filter: bwEdges(st.tuned.mode, BW[st.tuned.mode][+$('bw').value])}));
 $('freq').addEventListener('keydown', (e) => {
   if (e.key === 'Escape') { $('freq').blur(); drawRx(); } if (e.key !== 'Enter') return;
-  const f = parseFloat($('freq').value.replace(/,/g, '')); $('freq').blur(); if (!(f > 0)) { drawRx(); return; }
+  const c = st.dab.ch[$('freq').value.trim().toUpperCase()]; if (c) { $('freq').blur(); openMux(c); return; }
+  const f = parseFloat($('freq').value.replace(/,/g, '')); $('freq').blur(); if (f > 170 && f < 241 && st.dab.ok) { openMux(grid('dab', f * 1e6)); return; } if (!(f > 0)) { drawRx(); return; }
   tuneTo(Math.round(f < 30 || (f > 80 && f < 110) ? f * 1e6 : f * 1e3)); setTimeout(drawRx, 0);         // 9.41 and 98.1 are MHz, 740 kHz
 });
 $('freq').addEventListener('blur', () => setTimeout(drawRx, 0));
 // One action from a key or the dial (controller.js in the tab shell), and a line for its display
 window.rxControl = (a) => {
-  const p = st.tuned, say = () => (st.tuned ? `${fstr(st.tuned.freq)} ${unit(st.tuned.freq)} ${(who(st.tuned.freq) || {}).name || ''}`.trim() : 'Nothing tuned yet: click a station');
+  const p = st.tuned, dig = !!p && isDab(p.freq), say = () => (st.tuned && isDab(st.tuned.freq) ? `${fstr(st.tuned.freq)} ${dabWho(st.tuned).name}` : st.tuned ? `${fstr(st.tuned.freq)} ${unit(st.tuned.freq)} ${(who(st.tuned.freq) || {}).name || ''}`.trim() : 'Nothing tuned yet: click a station');
   const pick = (d) => { const s = $('bw'), i = clamp(s.selectedIndex + d, 0, s.options.length - 1); if (i !== s.selectedIndex) { s.selectedIndex = i; s.dispatchEvent(new Event('change')); } return 'Width ' + s.selectedOptions[0].text; };
   const step = (n) => { stepN = n; drawRx(); return `Step ${stepHz() / 1e3} kHz`; };
   if (/^(tune_|bw_|mode_|listen)/.test(a) && !p) return say();
+  if (dig && /^(chan|tune)_/.test(a)) { nextDab(/next|up/.test(a) ? 1 : -1); return say(); }
+  if (dig && /^(bw|step|mode)_/.test(a)) return say();
   switch (a) {
     case 'tune_up': case 'tune_down': case 'tune_up_fast': case 'tune_down_fast': move((/fast/.test(a) ? 10 : 1) * (/up/.test(a) ? 1 : -1)); return say();
     case 'step_up': return step(0); case 'step_down': return step(1); case 'step_cycle': return step(1 - stepN);
@@ -494,7 +519,7 @@ window.rxControl = (a) => {
       const l = st.sigs.filter(isOn).map((s) => s.dial).sort((x, y) => x - y); if (!l.length) return 'No station heard yet';
       const f = p ? p.freq : 0; tuneTo(a === 'chan_next' ? l.find((x) => x > f + 700) || l[0] : l.filter((x) => x < f - 700).at(-1) || l.at(-1)); return say();
     }
-    case 'band': { const g = Object.keys(GROUPS); setGroup(g[(g.indexOf(st.group) + 1) % g.length]); return GROUPS[st.group]; }
+    case 'band': { const g = groups(); setGroup(g[(g.indexOf(st.group) + 1) % g.length]); return GROUPS[st.group]; }
   }
   return null;
 };
@@ -523,7 +548,7 @@ function play(data) {                                    // a frame of sound: u3
   const h = new DataView(data).getUint32(0, true), rate = h & 0x7fffffff, nch = h >>> 31 ? 2 : 1, pcm = new Int16Array(data, 4), n = Math.floor(pcm.length / nch); if (!n) return;
   const buf = audio.ctx.createBuffer(nch, n, rate);
   for (let c = 0; c < nch; c++) { const out = buf.getChannelData(c); for (let k = 0; k < n; k++) out[k] = pcm[k * nch + c] / 32768; }
-  if (!st.chFm) { if (!audio.den || audio.rate !== rate) { audio.den = new Denoiser(rate); audio.rate = rate; audio.den.floor = +$('nr').value; } buf.copyToChannel(audio.den.run(buf.getChannelData(0)), 0); }
+  if (!st.chFm && !dab.hz) { if (!audio.den || audio.rate !== rate) { audio.den = new Denoiser(rate); audio.rate = rate; audio.den.floor = +$('nr').value; } buf.copyToChannel(audio.den.run(buf.getChannelData(0)), 0); }
   const src = audio.ctx.createBufferSource(), now = audio.ctx.currentTime; src.buffer = buf; src.connect(audio.gain);
   if (audio.next < now + 0.05 || audio.next > now + 1) audio.next = now + 0.25;
   src.start(audio.next); audio.next += buf.duration;
@@ -551,7 +576,7 @@ function hdOpen() {
 }
 let hdDrawn = '';
 function drawHd() {
-  const l = hd.d ? hd.d.programs : [], mine = l.find((x) => x.n === (hd.pick || 0)), song = mine ? [mine.title, mine.artist].filter(Boolean).join(' · ') : '';
+  const l = hd.d ? hd.d.programs : [], mine = l.find((x) => x.n === (hd.pick || 0)), song = dab.hz ? dabText() : mine ? [mine.title, mine.artist].filter(Boolean).join(' · ') : '';
   $('hdRow').hidden = !l.length && !hd.pick; $('song').hidden = !song; if ($('song').textContent !== song) $('song').textContent = song;
   const html = `<button data-n="" aria-pressed="${hd.pick == null}">FM</button>` + l.map((x) => `<button data-n="${x.n}" aria-pressed="${hd.pick === x.n}" title="${esc([x.type, x.title].filter(Boolean).join(': '))}">HD${x.n + 1}</button>`).join('');
   if (html !== hdDrawn) { hdDrawn = html; $('hd').innerHTML = html; }
@@ -563,6 +588,86 @@ $('hd').addEventListener('click', (e) => {
   const n = e.target.dataset.n; if (n == null) return;
   hd.pick = n === '' ? null : +n; hd.at = 0; hd.seen = Date.now(); if (hd.ws && hd.ws.readyState === 1) hd.ws.send(JSON.stringify({program: hd.pick})); drawHd();
 });
+// ------------------------------------------------------------------ DAB+
+// A multiplex carries some 10 to 20 stations. Its socket is open while one of them plays, or while its list is still to come.
+const dab = {ws: null, hz: 0, sid: null, d: null, at: 0, since: 0};
+const muxOf = (f) => st.dab.known[dabCh(f)], stationOf = (p) => ((muxOf(p.freq) || {}).stations || []).find((s) => s.sid === p.sid);
+const about = (s) => [s.type, `${s.kbps} kbit/s`, s.plus ? '' : 'DAB, not DAB+'].filter(Boolean).join(' · ');
+function dabWho(p) { const m = who(p.freq) || {name: ''}, s = stationOf(p); return s ? {name: s.name, sub: `${m.name} · ${about(s)}`} : {name: m.name, sub: p.sid ? '' : m.sub.replace('Click to list its stations', 'Looking for its stations…')}; }
+const dabText = () => (st.listening && dab.sid && dab.d ? dab.d.text[dab.sid] || '' : '');
+// A multiplex pressed: its stations in the list. One not listed before is listened to for them
+function openMux(f) {
+  if (st.group !== 'dab') setGroup('dab');
+  if (!st.dab.ok) { note('The DAB+ decoder isn\'t installed: run ./setup.sh', true); return; }
+  $('find').value = ''; if (!muxOf(f)) tuneDab(f, null); else drawList();
+  const h = $('list').querySelector(`[data-f="${f}"]`); if (h) $('list').scrollTop = h.offsetTop - $('list').offsetTop;
+}
+function tuneDab(f, sid) {
+  const job = ++st.job, gone = !covers(f); st.tuned = {freq: f, mode: 'dab', filter: null, sid: sid || null};
+  dropAudio(); if (st.ch) { api('DELETE', `/api/channels/${st.ch}`).catch(() => {}); st.ch = null; } st.chFm = false;
+  if (sid) { talk.stop(); wake(); audio.next = 0; st.listening = true; audioFocus.claim(stopAudio); } else if (st.listening) { st.listening = false; audioFocus.release(); }
+  if (st.group !== 'dab') setGroup('dab'); else { drawRx(); drawList(); if (st.view) { placeNames(); draw(false); } }
+  going = going.then(async () => {
+    if (job !== st.job) return;
+    try { if (gone) coming = Date.now() + 15000; await claim(f); } catch (e) { coming = 0; note('Could not tune: ' + e.message, true); }
+  });
+}
+function nextDab(n) {                                    // the station before or after, through all the multiplexes known
+  const l = muxes().flatMap(({f, k}) => (k ? k.stations.map((s) => [f, s.sid]) : [])); if (!l.length) return;
+  const p = st.tuned, i = l.findIndex(([f, sid]) => f === p.freq && sid === p.sid), [f, sid] = l[((i < 0 && n < 0 ? 0 : i) + n + l.length) % l.length]; tuneDab(f, sid);
+}
+function dabFollow() {
+  const p = st.tuned, mine = !!p && isDab(p.freq) && (p.sid ? st.listening : st.group === 'dab' && shown()), hz = mine ? p.freq : 0, sid = mine ? p.sid : null;
+  if (hz !== dab.hz) {
+    if (dab.ws) { dab.ws.onmessage = dab.ws.onclose = null; dab.ws.close(); }
+    Object.assign(dab, {ws: null, hz, sid, d: null, at: 0, since: Date.now()}); slide(null); if (hz) dabOpen();
+  } else if (sid !== dab.sid) { Object.assign(dab, {sid, at: 0, since: Date.now()}); slide(null); if (dab.ws && dab.ws.readyState === 1) dab.ws.send(JSON.stringify({sid})); }
+}
+function dabOpen() {
+  const s = dab.ws = new WebSocket(wsUrl(`/ws/broadcast/dab?channel=${dabCh(dab.hz)}`)); s.binaryType = 'arraybuffer';
+  s.onopen = () => { if (dab.sid) s.send(JSON.stringify({sid: dab.sid})); };
+  s.onmessage = (e) => {
+    if (typeof e.data !== 'string') { dab.at = Date.now(); if (dab.sid && st.listening) play(e.data); return; }
+    const d = JSON.parse(e.data); if ('picture' in d) { slide(d.picture); return; }
+    dab.d = d; const k = st.dab.known[d.channel], all = d.announced > 0 && d.stations.length >= d.announced;
+    if (d.stations.length && (!k || k.eid !== d.eid || d.stations.length > k.stations.length || (all && !k.live))) {       // the names come one by one
+      st.dab.known[d.channel] = {name: d.name || (k || {}).name || '', eid: d.eid, live: all, stations: d.stations.slice().sort((a, b) => a.name.localeCompare(b.name))}; drawList(); drawRx();
+    }
+    drawHd();
+  };
+  s.onclose = (e) => { if (dab.ws !== s) return; dab.ws = null; dab.d = null; if (e.code === 4409) note('Too many multiplexes are being listened to', true); setTimeout(() => { if (dab.hz && !dab.ws) dabOpen(); }, 3000); };
+}
+function slide(url) { $('slide').hidden = !url; if (url) $('slide').src = url; else $('slide').removeAttribute('src'); }
+function dabLevel() {                                    // what the meter's line says
+  const d = dab.d; $('lvl').style.width = d && d.sync ? clamp(d.snr / 25 * 100, 0, 100) + '%' : 0;
+  $('lvlText').textContent = !dab.hz ? '—' : !d || (!d.live && Date.now() - dab.since < 4000) ? 'Starting…' : !d.live ? 'The B210 is elsewhere: press the station again' : !d.sync ? (Date.now() - dab.since < 4000 ? 'Starting…' : 'No multiplex received here')
+    : `SNR ${d.snr} dB${dab.sid && Date.now() - dab.at > 1500 ? Date.now() - dab.since < 5000 ? ' · starting…' : ' · no sound: too weak, or the station is off' : ''}`;
+}
+function muxes() {                                       // found, or seen in the spectrum: by channel, or the strongest first
+  const l = [...new Set([...Object.keys(st.dab.known).map((c) => st.dab.ch[c]), ...st.sigs.map((s) => s.dial)])].filter(Boolean).map((f) => ({f, k: muxOf(f), s: st.sigs.find((x) => x.dial === f)}));
+  return l.sort($('sort').value === 'mhz' ? (a, b) => a.f - b.f : (a, b) => (b.s && isOn(b.s) ? b.s.db : 0) - (a.s && isOn(a.s) ? a.s.db : 0) || a.f - b.f);
+}
+function drawDabList() {
+  const q = $('find').value.trim().toLowerCase(), l = muxes().filter((m) => !$('heard').checked || m.s), p = st.tuned, n = l.reduce((a, m) => a + (m.k ? m.k.stations.length : 0), 0);
+  $('nSig').textContent = n ? `${n} stations on ${((x) => `${x} multiplex${x === 1 ? '' : 'es'}`)(l.filter((m) => m.k).length)}` : 'Stations';
+  $('list').innerHTML = l.map(({f, k, s}) => {
+    const w = who(f), all = !q || w.name.toLowerCase().includes(q), some = ((k || {}).stations || []).filter((x) => all || `${x.name} ${x.type}`.toLowerCase().includes(q)); if (q && !some.length) return '';
+    const on = s && isOn(s);
+    return `<button class="sig mux${on || !covers(f) ? '' : ' gone'}" data-f="${f}" aria-pressed="${!!p && p.freq === f && !p.sid}"><b>${esc(w.name)}</b><b>${on ? `+${Math.round(s.db)} dB` : ''}</b><span>${(f / 1e6).toFixed(3)} MHz · ${k ? `${k.stations.length} stations` : p && p.freq === f && !p.sid ? 'looking…' : 'press to list its stations'}</span><span></span></button>`
+      + some.map((x) => `<button class="sig stn" data-f="${f}" data-sid="${x.sid}" aria-pressed="${!!p && p.freq === f && p.sid === x.sid}"><b>${esc(x.name)}</b><b></b><span>${esc(about(x))}</span><span></span></button>`).join('');
+  }).join('') || `<p class="muted">${!st.dab.ok ? 'The DAB+ decoder isn\'t installed: run ./setup.sh.' : q ? 'No match.' : st.dab.scanned ? 'The scan found no DAB+ here.' : 'Press Scan to look for stations.'}</p>`;
+}
+async function scanDab() {
+  if (st.listening && isDab(st.tuned.freq)) stopAudio();
+  $('probe').disabled = true; $('probe').textContent = 'Scanning…'; const took = (d) => { st.dab.known = d.known; st.dab.scanned = true; if (st.group === 'dab') { drawList(); placeNames(); } };
+  try {
+    await claim((DAB[0] + DAB[1]) / 2);
+    const chans = Object.keys(st.dab.ch).filter((c) => st.dab.ch[c] >= DAB[0] && st.dab.ch[c] <= DAB[1]);
+    const d = await postStream('/api/broadcast/dab/scan/stream', {channels: chans}, (x) => { took(x); $('probe').textContent = `Scanning ${x.done} of ${x.total}`; }); took(d);
+    note(d.found ? `Found ${d.found} multiplex${d.found === 1 ? '' : 'es'}` : 'No DAB+ found here', !d.found);
+  } catch (e) { note('Could not scan: ' + e.message, true); }
+  $('probe').disabled = false; probeName();
+}
 function startAudio() {
   if (audio.ws && audio.ch === st.ch && st.listening) return;             // tuned along: the same stream goes on
   dropAudio(); talk.stop(); wake(); audio.next = 0; audio.ch = st.ch; audio.den = null;
@@ -578,9 +683,10 @@ function dropAudio() { const s = audio.ws; audio.ws = null; if (s) { s.onmessage
 function stopAudio() { dropAudio(); if (st.listening) audioFocus.release(); st.listening = false; drawRx(); }
 addEventListener('pagehide', () => { if (st.ch) fetch(`/api/channels/${st.ch}`, {method: 'DELETE', keepalive: true}); });
 async function level() {
-  drawHd();
+  dabFollow(); drawHd();
   $('stLive').textContent = !st.listening || !st.chFm ? '' : Date.now() - st.stereoAt < 1500 ? '● Stereo' : 'Mono now'; $('stLive').classList.toggle('on', Date.now() - st.stereoAt < 1500);
   if (st.listening && st.chFm && Date.now() - st.stereoAt < 1000 && Math.abs(grid('fm', st.tuned.freq) - st.tuned.freq) < 1) st.stereo[stKey(st.tuned.freq)] = {stereo: true};
+  if (st.tuned && isDab(st.tuned.freq)) { dabLevel(); return; }
   if (!st.ch || !st.listening) { $('lvl').style.width = 0; $('lvlText').textContent = '—'; return; }
   try { const c = await api('GET', `/api/channels/${st.ch}/status`), p = c.power_db; $('lvl').style.width = p == null ? 0 : clamp((p + 130) / 90 * 100, 0, 100) + '%'; $('lvlText').textContent = c.parked ? 'The B210 is elsewhere: press the station again' : p == null ? '—' : `${p.toFixed(0)} dB · SNR ${c.snr_db == null ? '—' : c.snr_db.toFixed(0) + ' dB'}`; } catch (e) { /* restarting */ }
 }
@@ -590,7 +696,8 @@ setInterval(level, 1000);
 const shown = () => $('fall').clientWidth > 0 && !document.hidden;        // another tab: no feeds and no scans, the sound goes on
 let beats = 0;
 talk = Transcript({page: 'broadcast', radios: ['rx888', 'b210'], shown, note, onClip: loud, volume: () => +$('vol').value,
-  now: () => (st.listening && st.ch ? {ssrc: st.ch, radio: st.chFm ? 'b210' : 'rx888'} : null), name: (f) => `${fstr(f)} ${(who(f) || {}).name || unit(f)}`});
+  now: () => (st.listening && st.ch ? {ssrc: st.ch, radio: st.chFm ? 'b210' : 'rx888'} : null), name: (f) => `${fstr(f)} ${(who(f) || {}).name || unit(f)}`,
+  none: () => (st.listening && dab.hz ? 'DAB+ stations aren\'t transcribed' : '')});
 function tick() {
   if (!shown()) { if (ws) close(); return; }
   if (!st.view) { $('over').hidden = false; $('over').textContent = 'No shortwave bands: is the monitor running?'; return; }
@@ -607,10 +714,12 @@ function tick() {
   drawFall(false, fresh); drawSpec();
 }
 $('speed').value = keep.get('speed', '1'); $('speed').addEventListener('change', () => keep.set('speed', $('speed').value));
+addEventListener('storage', (e) => { if (e.key === 'broadcast.dab') { if (st.group === 'dab' && dabWanted() !== 'on') setGroup('am'); else drawGroups(); } });      // changed in Settings
 $('theme').append(specTheme.button()); specTheme.onChange(() => { if (st.view) draw(true); });
 new ResizeObserver(() => { if (st.view) draw(true); }).observe($('fallBox'));
 (async function start() {
   try { st.stations = await api('GET', '/api/broadcast/stations'); } catch (e) { $('over').textContent = /RX888|B210/.test(e.message) ? e.message : 'Waiting for the monitor…'; setTimeout(start, 2000); return; }
-  await Promise.all([loadSw(), api('GET', '/api/broadcast/fm/stereo').then((d) => { st.stereo = d; }, () => {}), api('GET', '/api/broadcast/fm/hd').then((d) => { st.hdOk = d.available; st.hd = d.known; }, () => {})]); probeName();
-  const g = keep.get('group', 'am'); setGroup(GROUPS[g] ? g : 'am'); setInterval(tick, 170);
+  await Promise.all([loadSw(), api('GET', '/api/broadcast/fm/stereo').then((d) => { st.stereo = d; }, () => {}), api('GET', '/api/broadcast/fm/hd').then((d) => { st.hdOk = d.available; st.hd = d.known; }, () => {}),
+    api('GET', '/api/broadcast/dab').then((d) => { st.dab = {ok: d.available, ch: d.channels, known: d.known}; }, () => {})]);
+  const g = keep.get('group', 'am'); setGroup(groups().includes(g) ? g : 'am'); setInterval(tick, 170);
 })();

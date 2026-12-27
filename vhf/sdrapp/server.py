@@ -30,7 +30,7 @@ from .auth import Auth, AuthMiddleware
 from .broadcast import Eibi, stations as broadcast_stations
 from . import ssb
 from .panels import PanelHub
-from . import hdradio, iqscope, zoom
+from . import dab, hdradio, iqscope, zoom
 from .ownership import OWNERS, SPIKE_HZ, Control, reaches
 from .vhf import GAIN_DB, LO_OFFSET_HZ, WINDOW_HZ
 from .bandfall import Fall, Falls
@@ -80,6 +80,7 @@ class State:
     jx: Junctions
     tv: tvmod.Tv
     hd: hdradio.HdRadio
+    dab: dab.Dab
     recorders: Dict[int, Recorder] = {}
 
 
@@ -166,6 +167,7 @@ async def lifespan(app):
     S.radio.others = _in_use                            # a move for one tab keeps what it can of the others'
     S.radio.on_takeover = S.tv.taken_over               # another tab tuning stops the TV instead of failing
     S.hd = hdradio.HdRadio(S.radio, CONFIG.data_dir / "fm_hd.json")
+    S.dab = dab.Dab(S.radio, CONFIG.data_dir / "dab.json", S.scanner.lock)
     S.panels = PanelHub(S.radio, S.spectrum)
     S.panels.scan_state = S.scanner.state                # the spectrum tiles show a scan's range and highlight its window
     S.panels.start()
@@ -178,6 +180,7 @@ async def lifespan(app):
         except Exception as e:
             log.warning("tv: %s", e)
     await S.hd.stop()
+    await S.dab.stop()
     for ssrc, rec in list(S.recorders.items()):
         rec.stop()
     await S.monitor.stop()
@@ -1523,6 +1526,43 @@ async def ws_fm_hd(ws: WebSocket, hz: float):
     try:
         await S.hd.serve(ws, hz)
     except ValueError:                             # too many stations at once
+        await ws.close(code=4409)
+    except (WebSocketDisconnect, RuntimeError):
+        pass
+
+
+# DAB / DAB+ (dab.py)
+class DabScan(BaseModel):
+    channels: Optional[List[str]] = None           # none: those of the region
+
+
+@app.get("/api/broadcast/dab")
+async def dab_known():
+    """{"available", "channels": {"5A": Hz, ...}, "known": {"<channel>": {"name", "eid", "stations", "t"}}}"""
+    return {"available": dab.available(), "channels": dab.CHANNELS, "known": S.dab.known()}
+
+
+@app.post("/api/broadcast/dab/scan/stream")
+async def dab_scan(body: DabScan):
+    """Looks for multiplexes and lists their stations, as NDJSON: {"partial": {done, total, found, known}} per channel, then
+    {"done": {known, found}}. Moves the tuner over the band and back: about a minute."""
+    if not dab.available():
+        raise HTTPException(409, "the DAB decoder isn't installed: run ./setup.sh")
+    if S.radio.band != "vhf" or S.radio.vhf_paused:
+        raise HTTPException(409, "DAB is on the B210")
+    return _ndjson(lambda emit: S.dab.scan(body.channels, emit))
+
+
+@app.websocket("/ws/broadcast/dab")
+async def ws_dab(ws: WebSocket, channel: str):
+    """One multiplex: its stations, and the sound, text and pictures of the one asked for (see dab.py)."""
+    await ws.accept()
+    if not dab.available() or channel not in dab.CHANNELS:
+        await ws.close(code=4404)
+        return
+    try:
+        await S.dab.serve(ws, dab.CHANNELS[channel])
+    except ValueError:                             # too many multiplexes at once
         await ws.close(code=4409)
     except (WebSocketDisconnect, RuntimeError):
         pass
