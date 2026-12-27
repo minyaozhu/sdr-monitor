@@ -74,7 +74,7 @@ reported missing. Both cases have been tested. A radio you plug in later starts 
 | SSB, SSTV, HF Weak Signal | all | |
 | Explore | below 64 MHz | above 64 MHz |
 | Broadcast | AM, shortwave | FM |
-| Public safety | low band | VHF-high, Maritime |
+| Public safety | low band, at 129.6 MS/s only | VHF-high, Maritime |
 | Airband, UHF voice, P25, TV | | all |
 
 **Outside the US?** Band plans follow the region you pick in Settings. Some names and maps are still made for the San Francisco

@@ -5,7 +5,8 @@ same time. The [detailed guide](../hf/sdrapp/README.md) covers every tab, the se
 
 - `web/` is the interface; Explore is the first tab. Its calls go through `sdrmon/server.py`, whose `radio_for` picks the radio's sdrapp.
 - `hf/` is the RX888's backend, on port 8093. It keeps the RX888 on HF, and its voice session records
-  low-band public safety. The FT8, WSPR, CW and SSTV monitors run beside it.
+  low-band public safety, if the RX888 samples at 129.6 MS/s (`adc_rate_hz` in `data/hf/settings.json`): at 64.8, the setting
+  it comes with, it hears only 0-32 MHz, and the session waits. The FT8, WSPR, CW and SSTV monitors run beside it.
 - `vhf/` is the same backend for the B210, on port 8092: `vhf/sdrapp/vhf.py` drives its tuner. Only the files
   that differ are there; the rest are links to `hf/`. Its voice session takes airband, public safety and APRS in turn, and
   marine, P25 or UHF while their tab holds it. UHF's DMR calls are decoded to speech with dsd-fme if they aren't encrypted; encrypted calls
@@ -16,6 +17,7 @@ same time. The [detailed guide](../hf/sdrapp/README.md) covers every tab, the se
   scanned without moving the tuner. A voice window can be up to about 24 MHz wide; they are in `sdrmon/services.py` (`127.5/20` is 20 MHz around 127.5).
 - The SSB tab is Explore for the amateur voice bands: all of them side by side in one live spectrum and waterfall, and every
   second a list of who is talking. The page does that scan itself, on the feeds it has open (`web/ssb.js`), so it holds up no other tab's.
+  A voice is shown at the nearest whole kHz, or at the half when that is clearly nearer. Two people 2 kHz apart are told apart by when they pause.
   AM is found by its carrier and named from the shortwave schedule: broadcasters share 40 m and 75 m with the amateurs.
   Its switch shows the listed HF channels of aviation, the Air Force or the Coast Guard instead, one strip each.
   Its Denoise control works on the sound you hear only (`web/denoise.js`). In the transcript below,

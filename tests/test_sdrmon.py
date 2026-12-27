@@ -6,10 +6,12 @@ import re
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from aiohttp import web
 from aiohttp.test_utils import TestClient, TestServer
 
+from sdrmon import services
 from sdrmon.login import Gate
 from sdrmon.radios import B210, RX888
 from sdrmon.server import B, R, make_app, radio_for
@@ -305,6 +307,49 @@ class FromElsewhere(Routing):
         for _ in range(10):
             await self.sign_in("wrong horse")
         self.assertEqual((await self.sign_in("correct horse"))[0].status, 200)    # locked for ten minutes
+
+
+class Backends(unittest.IsolatedAsyncioTestCase):
+    async def tries(self, lives):
+        """The waits between starts of a backend that lives so many seconds each time."""
+        waits, clock, lives = [], [0.0], iter(lives)
+
+        class P:
+            returncode = 1
+
+            async def wait(self):
+                clock[0] += next(lives)
+
+        async def start(*a, **k):
+            return P()
+
+        async def sleep(s):
+            waits.append(s)
+
+        with tempfile.TemporaryDirectory() as d, \
+                mock.patch.object(services.asyncio, "create_subprocess_exec", start), \
+                mock.patch.object(services.asyncio, "sleep", sleep), \
+                mock.patch.object(services.time, "monotonic", lambda: clock[0]), \
+                self.assertLogs(services.log, "WARNING") as logged:
+            b = services.VHF()
+            b.data = Path(d)
+            with self.assertRaises(RuntimeError):         # out of lives
+                await b._keep("backend", [])
+        return waits, len(logged.output)
+
+    async def test_a_radio_that_is_not_there(self):
+        """Tried less and less often, at most a minute apart, and the log goes quiet."""
+        self.assertEqual(await self.tries([1] * 8), ([5, 10, 20, 40, 60, 60, 60, 60], 5))
+
+    async def test_a_radio_that_ran_is_started_again_soon(self):
+        self.assertEqual((await self.tries([1, 1, 1, 3600, 1]))[0], [5, 10, 20, 5, 10])
+
+    def test_low_band_only_within_reach(self):
+        hf = services.HF()
+        self.assertFalse(hf.ready({"ok": True, "adc_rate_hz": 64.8e6}))
+        self.assertFalse(hf.ready({"ok": True}))
+        self.assertTrue(hf.ready({"ok": True, "adc_rate_hz": 129.6e6}))
+        self.assertTrue(services.VHF().ready({"ok": True, "vhf": {"locked": True}}))
 
 
 class Names(unittest.TestCase):

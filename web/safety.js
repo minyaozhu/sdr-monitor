@@ -596,6 +596,7 @@ if (SVC === 'safety') {
 
 async function poll(full) {
   try {
+    if (!S.session) { await loadSession(); return; }       // none yet when the page opened
     const info = await api(`/api/${SVC}?session=${S.session}`);
     S.status = info.status || {}; S.live = info.live;
     // the voice session restarted: its new session is the live one (unless an old one was picked to read)

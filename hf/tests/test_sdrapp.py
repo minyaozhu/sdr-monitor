@@ -3723,3 +3723,14 @@ def test_iqscope_follows_the_page_and_leaves_nothing():
     assert subs == {} and said[-1]["live"] is False
     pics = [d for d in said if d["points"]]
     assert pics and pics[0]["hz"] == 810e3 and pics[0]["shape"] == "dot" and pics[0]["offset_hz"] == 40
+
+
+def test_low_band_out_of_reach_says_so(monkeypatch, tmp_path):
+    from fastapi import HTTPException
+    from sdrapp import server
+    monkeypatch.setattr(server, "SAFETY_DIR", tmp_path)
+    monkeypatch.setattr(server.RUNTIME, "adc_rate_hz", 64.8e6)
+    with pytest.raises(HTTPException, match="129.6 MS/s"):
+        asyncio.run(server.safety_info())
+    (tmp_path / "20260101-000000").mkdir()             # recorded before the rate was lowered: still to be read
+    assert asyncio.run(server.safety_info())["session"] == "20260101-000000"

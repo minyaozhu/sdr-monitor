@@ -11,6 +11,7 @@ import os
 import signal
 import socket
 import sys
+import time
 from pathlib import Path
 
 import aiohttp
@@ -23,6 +24,9 @@ DATA = ROOT / "data" / "vhf"         # the B210's
 WINDOWS = ("vhfhigh:vhf:156.5/11.5:safety,airband:vhf:127.5/20:air,aprs:vhf:146.0:aprs,marine:vhf:159.9:marine:hold,"
            "p25:vhf:772.0:p25:hold,uhf:vhf:460.0/20:uhf:hold")
 PRELOAD = "135.65,133.175,135.1,134.55,133.7,133.95,134.5,135.275,133.775,120.5,121.8,118.3,121.7"
+LOWBAND_TOP = 46.8e6
+RETRY = (5, 10, 20, 40, 60)            # s before each new try of a backend that keeps stopping (its radio isn't there), then the last
+STEADY = 60                            # s it must have run for the next stop to count as the first
 OWNER = f"sdrmon-owner={ROOT}"         # marks the backends' processes as this folder's
 
 
@@ -62,17 +66,23 @@ class Backend:
             await asyncio.sleep(1)
 
     async def _keep(self, name, args, after=None):
+        fails = 0
         while True:
             if after:
                 await after()
             with open(self.data / f"{name}.out", "ab") as f:
                 p = self.procs[name] = await asyncio.create_subprocess_exec(
                     sys.executable, "-X", OWNER, *args, cwd=ROOT / self.folder, stdout=f, stderr=f, start_new_session=True)
+            began = time.monotonic()
             await p.wait()
-            log.warning("the %s's %s stopped (%s); starting it again", self.name, name, p.returncode)
+            fails = 1 if time.monotonic() - began >= STEADY else fails + 1
+            wait = RETRY[min(fails, len(RETRY)) - 1]
+            if fails <= len(RETRY):
+                log.warning("the %s's %s stopped (%s); starting it again in %d s%s", self.name, name, p.returncode, wait,
+                            ", and so on until it stays; not logged again" if fails == len(RETRY) else "")
             if name == "backend":
                 self.error = self.why()
-            await asyncio.sleep(5)
+            await asyncio.sleep(wait)
 
     def radiod_said(self):
         try:
@@ -107,8 +117,12 @@ class Backend:
 
 
 class HF(Backend):
-    def __init__(self):         # the voice session: low-band public safety. While it is on, the HF monitors run too
+    def __init__(self):         # the voice session: low-band public safety
         super().__init__("RX888", "hf", 8093, "src/rx888-[0-9]+-radiod state/rx888-", ["--windows", "lowband:hf:42.6:safety"])
+
+    def ready(self, health):
+        """The voice session waits while its window (38.5-46.7 MHz) is out of reach: at 64.8 MS/s the RX888 hears 0-32 MHz."""
+        return super().ready(health) and (health.get("adc_rate_hz") or 0) / 2 > LOWBAND_TOP
 
     def settings(self):
         f = self.data / "settings.json"

@@ -718,6 +718,9 @@ async def airband_clip(session: str, name: str):
 @app.get("/api/safety")
 async def safety_info(session: Optional[str] = None):
     """The latest (or a named) public-safety session (recordings are kept 7 days)."""
+    if RUNTIME.adc_rate_hz < 93.6e6 and not any(SAFETY_DIR.glob("*/")):          # the voice session waits for it (sdrmon/services.py)
+        raise HTTPException(404, "the low band (39-46 MHz) needs the RX888 at 129.6 MS/s. Set adc_rate_hz to 129600000 in "
+                                 "data/hf/settings.json and restart the monitor")
     return _session_info(SAFETY_DIR, session)
 
 
