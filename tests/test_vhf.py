@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """The B210 backend's own parts; no radio needed."""
 import asyncio
+import json
 import sys
 import tempfile
 import time
@@ -11,7 +12,7 @@ from types import SimpleNamespace as NS
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "vhf"))
-from sdrapp import adsb1090, dmr, fftsize, incidents, iqscope, jobs, p25, panels, sessions, tv, zoom  # noqa: E402
+from sdrapp import adsb1090, dmr, fftsize, hd_dec, hdradio, incidents, iqscope, jobs, p25, panels, sessions, tv, zoom  # noqa: E402
 
 
 class P25Fallback(unittest.TestCase):
@@ -394,6 +395,65 @@ class Dmr(unittest.TestCase):
         rows, wavs, page = self.rows({"calls": [{"slot": s, "tg": 10 * s, "src": 5, "audio": quiet} for s in (1, 2)]})
         self.assertEqual(wavs, ["120000_451975.wav", "120000_451975_s2.wav"])
         self.assertEqual([(p["tg"], p["kind"], p["voice_sec"]) for p in page], [(10, "voice", 1.0), (20, "voice", 1.0)])
+
+
+class HdRadio(unittest.TestCase):
+    def test_resampling_in_blocks_loses_nothing(self):
+        x = np.exp(2j * np.pi * 199e3 * np.arange(60000) / hd_dec.FS).astype(np.complex64)
+        whole, r = hd_dec.Resampler().feed(x), hd_dec.Resampler()
+        parts = np.concatenate([r.feed(p) for p in np.array_split(x, 23)])
+        np.testing.assert_allclose(parts, whole, atol=1e-6)
+        got = whole[100:] * np.exp(-2j * np.pi * 199e3 * np.arange(len(whole) - 100) / 744187.5)
+        self.assertLess(np.abs(got - got[0]).max(), 0.01)          # the outermost carrier: its frequency, whole
+        self.assertAlmostEqual(abs(got[0]), 1, places=2)
+
+    def test_messages_become_the_state(self):
+        s = {"hz": 98.5e6, "live": True, "sync": False, "name": "", "slogan": "", "programs": []}
+        self.assertTrue(hdradio.apply(s, {"sync": True}))
+        self.assertTrue(hdradio.apply(s, {"song": 1, "title": "T", "artist": "A"}))
+        self.assertTrue(hdradio.apply(s, {"program": 0, "type": "Rock"}))
+        self.assertFalse(hdradio.apply(s, {"packets": 5, "lost": 0}))
+        self.assertEqual([(p["n"], p["type"], p["title"]) for p in s["programs"]], [(0, "Rock", ""), (1, "", "T")])
+
+    @unittest.skipUnless(hd_dec.LIBRARY.exists() and (hd_dec.NRSC5 / "support" / "sample.xz").exists(), "nrsc5 isn't built")
+    def test_a_real_station(self):
+        """nrsc5's own sample, at the B210's rate and level, breaking off after 9 s."""
+        import lzma
+        from scipy.signal import resample_poly
+        with lzma.open(hd_dec.NRSC5 / "support" / "sample.xz") as f:
+            d = np.frombuffer(f.read(9 * 2 * 1488375 // 4 * 4), np.uint8).astype(np.float32) - 127.5
+        iq = (resample_poly((d[::2] + 1j * d[1::2]).astype(np.complex64), 2048, 3969) * 1e-6).astype(np.complex64)
+        iq = np.concatenate((iq, np.zeros(4 * hd_dec.FS, np.complex64)))
+        at, sound, state = 0, [], {"sync": False, "name": "", "slogan": "", "programs": []}
+
+        def out(kind, data):
+            if kind == b"A":
+                sound.append((at / hd_dec.FS, data[0], len(data)))
+            else:
+                hdradio.apply(state, json.loads(data))
+        dec = hd_dec.Decoder(out)
+        for at in range(0, len(iq), 16384):
+            dec.feed(iq[at:at + 16384])
+        self.assertEqual((state["name"], [p["n"] for p in state["programs"]], state["sync"]), ("KUT", [0, 1], False))
+        self.assertIn("Jian Ghomeshi", state["programs"][0]["title"])
+        self.assertGreater(len(sound), 60)
+        self.assertLess(sound[-1][0], 11)                         # no endless silence: the page goes back to the FM
+
+    def test_a_station_ends_with_its_last_listener_and_a_window_away_is_never_opened(self):
+        async def go():
+            made = []
+            radio = NS(band="vhf", vhf_paused=False, ctl=NS(create_channel=lambda **k: made.append(k)), vhf=NS(in_window=lambda f: False))
+            with tempfile.TemporaryDirectory() as d:
+                hd = hdradio.HdRadio(radio, Path(d) / "hd.json")
+                async with hd._listen(98.5e6) as a, hd._listen(98.51e6) as b:
+                    self.assertIs(a.station, b.station)
+                    await asyncio.sleep(0.05)
+                self.assertEqual((hd.stations, made), ({}, []))
+                self.assertEqual(await hd.check([98.5e6]), {"known": {}})
+                for name, n in (("KFOX", 2), ("", 1)):            # a check cut short doesn't undo a longer one
+                    hd._remember({"hz": 98.5e6, "name": name, "programs": [{}] * n})
+                self.assertEqual({k: v for k, v in hd.known()["98500"].items() if k != "t"}, {"programs": 2, "name": "KFOX"})
+        asyncio.run(go())
 
 
 class ExploreConstellation(unittest.TestCase):

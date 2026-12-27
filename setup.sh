@@ -132,6 +132,11 @@ build_dsd() {
   cmake --build tools/dsd-fme/build -j"$JOBS"
 }
 
+build_nrsc5() {                                     # the library only; it fetches faad2, at the commit in our patch, and patches it
+  cmake -S tools/nrsc5 -B tools/nrsc5/build -DCMAKE_BUILD_TYPE=Release -DUSE_NEON=ON -DBUILD_CLI=OFF -DCMAKE_POLICY_VERSION_MINIMUM=3.5
+  cmake --build tools/nrsc5/build -j"$JOBS"
+}
+
 say "Radio server and decoders (tools/)"
 build ka9q-radio tools/ka9q-radio/src/rx888.so build_ka9q
 [ -s tools/ka9q-radio/share/SDDC_FX3.img ] || die "the RX888's firmware is missing from tools/ka9q-radio/share"
@@ -142,6 +147,14 @@ build multimon-ng tools/multimon-ng/build/multimon-ng build_multimon
 build AIS-catcher tools/AIS-catcher/build/AIS-catcher build_ais
 build mbelib tools/local/lib/libmbe.dylib build_mbelib
 build dsd-fme tools/dsd-fme/build/dsd-fme build_dsd
+hd_radio() {                                        # HD Radio: optional, everything else works without it
+  local p
+  for p in autoconf automake libtool librtlsdr; do
+    brew list --versions "$p" >/dev/null || HOMEBREW_NO_INSTALL_UPGRADE=1 HOMEBREW_NO_INSTALL_CLEANUP=1 brew install "$p" || return 1
+  done
+  build nrsc5 tools/nrsc5/build/src/libnrsc5.dylib build_nrsc5
+}
+( hd_radio ) || echo "nrsc5: not built, so the Broadcast tab has no HD Radio. Run setup.sh again to retry"
 
 say "Python packages (.venv)"
 [ -x .venv/bin/python ] || "${PY:-$HB/opt/python@3.13/bin/python3.13}" -m venv .venv

@@ -4,6 +4,7 @@
 // tuner is: it moves here only on a click.
 //   /ws/panels    one feed per band; feed 0 is the B210's window      /api/broadcast/stations, sw/now   who is where
 //   /api/channels, /ws/audio     the station being heard, this page's own      /api/broadcast/fm/stereo   who sends stereo
+//   /ws/broadcast/fm/hd   the HD Radio programs of the FM station being heard: names, songs and sound      /api/broadcast/fm/hd   who sends them
 'use strict';
 
 const $ = (id) => document.getElementById(id);
@@ -27,7 +28,7 @@ const fstr = (f) => (isFm(f) ? (f / 1e6).toFixed(+(f / 1e5).toFixed(3) % 1 ? 2 :
 const SCAN_MS = 2000, KEEP_MS = 120000;                  // a look every 2 s; a station not heard for 2 minutes leaves the list
 const MIN_DB = 10, CARRIER = 8, FM_DB = 8, HUMP = 3;     // dB: above the band's floor, a carrier over what is beside it, FM above the floor, an FM station's middle over its edges
 const TOP = 25, B = 20;                                  // TOP: the bands' row, B: the frequencies' row, px
-const st = {group: 'am', stations: null, sw: null, stereo: {}, heard: new Map(), bands: [], view: null, total: 0, sigs: [], ch: null, chFm: false, tuned: null, listening: false, job: 0, stereoAt: 0};
+const st = {group: 'am', stations: null, sw: null, stereo: {}, hd: {}, hdOk: false, heard: new Map(), bands: [], view: null, total: 0, sigs: [], ch: null, chFm: false, tuned: null, listening: false, job: 0, stereoAt: 0};
 let noteTimer = null;
 function note(text, bad) {
   $('note').textContent = text; $('note').style.color = bad ? 'var(--bad)' : 'var(--accent)';
@@ -152,9 +153,10 @@ function scanBand(b) {
 let pressed = false, items = [];                         // the list isn't redrawn under a press: the click would be lost
 const ago = (ms) => (ms < 60e3 ? `${Math.round(ms / 1000)} s` : ms < 3600e3 ? `${Math.round(ms / 60e3)} min` : `${Math.floor(ms / 3600e3)} h`) + ' ago';
 const stKey = (f) => String(Math.round(f / 1e5) * 100), sendsStereo = (f) => isFm(f) && (st.stereo[stKey(f)] || {}).stereo === true;
+const hdOf = (f) => (isFm(f) && st.hd[stKey(f)] ? ` <i title="HD Radio, decoded here: ${st.hd[stKey(f)].programs} program${st.hd[stKey(f)].programs === 1 ? '' : 's'}">HD</i>` : '');
 function stereoOf(f) {                                   // from the last stereo check, or heard while listening
-  const v = isFm(f) && st.stereo[stKey(f)]; if (!v) return '';
-  return v.stereo === true ? ' <i title="Sends stereo">ST</i>' : v.weak ? ' <i class="m" title="Too weak here for stereo">weak</i>' : v.stereo === false ? ' <i class="m" title="Comes in clearly, without stereo">mono</i>' : '';
+  const v = isFm(f) && st.stereo[stKey(f)]; if (!v) return hdOf(f);
+  return (v.stereo === true ? ' <i title="Sends stereo">ST</i>' : v.weak ? ' <i class="m" title="Too weak here for stereo">weak</i>' : v.stereo === false ? ' <i class="m" title="Comes in clearly, without stereo">mono</i>' : '') + hdOf(f);
 }
 function drawList() {
   if (pressed) return;
@@ -177,11 +179,15 @@ $('heard').addEventListener('change', () => { keep.set('heard.' + st.group, $('h
 $('find').addEventListener('input', drawList);
 async function loadSw() { try { st.sw = await api('GET', '/api/broadcast/sw/now'); } catch (e) { if (!st.sw) st.sw = {bands: [], now: []}; } }
 setInterval(async () => { await loadSw(); if (st.group === 'sw') { if (!st.bands.length) setGroup('sw'); drawList(); } }, 5 * 60000);      // the schedule changes on the hour and half hour
+const probeName = () => { $('probe').textContent = st.hdOk ? 'Check stereo, HD' : 'Check stereo'; };
 $('probe').addEventListener('click', async () => {       // listens to each station heard for some seconds (sdrapp/server.py)
   const fs = st.sigs.filter(isOn).map((s) => s.dial); if (!fs.length) { note('No FM station heard yet', true); return; }
   $('probe').disabled = true; $('probe').textContent = 'Checking…';
-  try { st.stereo = (await postStream('/api/broadcast/fm/stereo/stream', {freqs_hz: fs}, (part) => { st.stereo = {...st.stereo, ...part}; drawList(); })).known; } catch (e) { note('Could not check: ' + e.message, true); }
-  $('probe').disabled = false; $('probe').textContent = 'Check stereo'; drawList();
+  try {
+    st.stereo = (await postStream('/api/broadcast/fm/stereo/stream', {freqs_hz: fs}, (part) => { st.stereo = {...st.stereo, ...part}; drawList(); })).known;
+    if (st.hdOk) { $('probe').textContent = 'Checking HD…'; st.hd = (await postStream('/api/broadcast/fm/hd/stream', {freqs_hz: fs}, (part) => { st.hd = {...st.hd, ...part}; drawList(); })).known; }
+  } catch (e) { note('Could not check: ' + e.message, true); }
+  $('probe').disabled = false; probeName(); drawList();
 });
 
 // ------------------------------------------------------------------ where the B210 is
@@ -234,10 +240,15 @@ const glow = specTheme.trail(), off = document.createElement('canvas'), rows = [
 const ROW = 23, nameRows = () => ($('spec').clientHeight > 280 ? 4 : $('spec').clientHeight > 190 ? 3 : $('spec').clientHeight > 150 ? 2 : 1);
 const nameSize = (s) => Math.round(clamp(10 + (s.db - 10) / 3.5, 10, 20));              // px: the stronger, the bigger
 const yOf = (h) => { const t = TOP + ROW * nameRows() + 14; return (v) => h - B - clamp((v + 4) / (top_ + 4), 0, 1) * (h - B - t); };
+const HD_IN = 129e3, HD_OUT = 199e3;                     // HD Radio's digital blocks, to each side of an FM station
+// What is tuned to. A station with HD is lit over its whole width, and more where the sound now comes from: the FM or the blocks
 function passband(g, w, y, h) {
   const p = st.tuned, b = p && bandOf(p.freq); if (!b) return;
-  const [a, z] = p.filter || bwEdges(p.mode, BW_DEFAULT[p.mode]), x = X(U(b, p.freq + a), w), x2 = X(U(b, p.freq + z), w), t = T(); if (x2 < 0 || x > w) return;
-  g.fillStyle = t.playFill; g.fillRect(x, y, Math.max(2, x2 - x), h - y); g.strokeStyle = t.play; g.beginPath(); g.moveTo(X(U(b, p.freq), w), y); g.lineTo(X(U(b, p.freq), w), h); g.stroke();
+  const wide = isFm(p.freq) && (hdPlays() || !!st.hd[stKey(p.freq)]), own = p.filter || bwEdges(p.mode, BW_DEFAULT[p.mode]), t = T(), at = (f) => X(U(b, p.freq + f), w);
+  const [a, z] = wide ? [Math.min(own[0], -HD_OUT), Math.max(own[1], HD_OUT)] : own; if (at(z) < 0 || at(a) > w) return;
+  g.fillStyle = t.playFill;
+  for (const [lo, hi] of [[a, z], ...(!wide ? [] : hdPlays() ? [[-HD_OUT, -HD_IN], [HD_IN, HD_OUT]] : [own])]) g.fillRect(at(lo), y, Math.max(2, at(hi) - at(lo)), h - y);
+  g.strokeStyle = t.play; g.beginPath(); g.moveTo(at(0), y); g.lineTo(at(0), h); g.stroke();
 }
 // Each band has its own tint behind it: under the spectrum, and over the waterfall, added (dark) or taken away (light) so that
 // signals keep their brightness.
@@ -302,7 +313,7 @@ function placeNames() {
   const g = c.getContext('2d'), taken = Array.from({length: nameRows()}, () => []), was = new Map(names.map((n) => [n.s, n])); 
   names = []; const mine = tunedSig(), shown = st.sigs.filter((x) => x !== mine && ageOf(x) < NAME_MS);
   for (const s of [...(mine ? [mine] : []), ...shown.sort((a, b) => Math.floor(ageOf(a) / 10000) - Math.floor(ageOf(b) / 10000) || b.db - a.db)]) {
-    const boxed = s === mine, x = X(U(s.band, s.f), w), text = short(s.own ? (who(s.dial) || {}).name || fstr(s.dial) : s.title || fstr(s.dial)) + (sendsStereo(s.dial) ? ' ST' : ''), size = boxed ? Math.max(13, nameSize(s)) : nameSize(s); g.font = `600 ${size}px system-ui,sans-serif`; const half = g.measureText(text).width / 2 + (boxed ? 6 : 0); if (x < 0 || x > w) continue;
+    const boxed = s === mine, x = X(U(s.band, s.f), w), mark = (sendsStereo(s.dial) ? ' ST' : '') + (isFm(s.dial) && st.hd[stKey(s.dial)] ? ' HD' : ''), text = short(s.own ? (who(s.dial) || {}).name || fstr(s.dial) : s.title || fstr(s.dial)) + mark, size = boxed ? Math.max(13, nameSize(s)) : nameSize(s); g.font = `600 ${size}px system-ui,sans-serif`; const half = g.measureText(text).width / 2 + (boxed ? 6 : 0); if (x < 0 || x > w) continue;
     // where it was, else straight above in a row whose names its arrow doesn't cross, else any free row, else moved aside
     const old = was.get(s), at = (k) => clamp(x + k, half + 4, w - half - 4), rows = taken.map((_, i) => i);
     const free = (r, q) => taken[r].every((o) => Math.abs(o.p - q) > o.half + half + 6), clear = (r, q) => taken.every((l, k) => k === r || l.every((o) => (k > r ? Math.abs(o.p - x) > o.half + 3 : Math.abs(q - o.x) > half + 3)));
@@ -311,7 +322,7 @@ function placeNames() {
     take(rows.map((r) => [r, at(0)]), (r, q) => free(r, q) && clear(r, q)); take(rows.map((r) => [r, at(0)]), free);
     for (let k = 10; k <= 160 && row == null; k += 10) take(rows.flatMap((r) => [[r, at(k)], [r, at(-k)]]), free);
     if (row == null) continue;
-    const o = {s, boxed, x, p, w, half, row, text, size, y: TOP + 20 + ROW * row, tip: old && old.tip}; taken[row].push(o); names.push(o);
+    const o = {s, boxed, x, p, w, half, row, text, mark, size, y: TOP + 20 + ROW * row, tip: old && old.tip}; taken[row].push(o); names.push(o);
   }
 }
 function drawNames(g, w, live, Y) {
@@ -325,8 +336,8 @@ function drawNames(g, w, live, Y) {
   for (const o of [...names].reverse()) {                // the box, placed first, is drawn last
     if (o.boxed) { g.beginPath(); g.roundRect(o.p - o.half, o.y - o.size * 0.75 - 4, 2 * o.half, o.size * 0.75 + 8, 4); g.fillStyle = t.bg; g.fill(); g.strokeStyle = t.strong; g.lineWidth = 2; g.stroke(); }
     g.fillStyle = color(o); g.strokeStyle = t.bg; g.lineWidth = 4; g.lineJoin = 'round'; g.font = `600 ${o.size}px system-ui,sans-serif`; g.strokeText(o.text, o.p, o.y);
-    if (o.text.endsWith(' ST')) {                        // stereo: green, as in the list
-      const x = o.p - g.measureText(o.text).width / 2, name = o.text.slice(0, -2); g.textAlign = 'left'; g.fillText(name, x, o.y); g.fillStyle = lightBg() ? '#1B7A48' : '#4FE08A'; g.fillText('ST', x + g.measureText(name).width, o.y); g.textAlign = 'center';
+    if (o.mark) {                                        // stereo, HD: green, as in the list
+      const x = o.p - g.measureText(o.text).width / 2, name = o.text.slice(0, -o.mark.length); g.textAlign = 'left'; g.fillText(name, x, o.y); g.fillStyle = lightBg() ? '#1B7A48' : '#4FE08A'; g.fillText(o.mark, x + g.measureText(name).width, o.y); g.textAlign = 'center';
     } else g.fillText(o.text, o.p, o.y);
     g.lineWidth = 1;
   }
@@ -442,6 +453,7 @@ function drawRx() {
   for (const x of $('modes').children) x.setAttribute('aria-pressed', String((p ? p.mode : amMode()) === x.dataset.mode));
   $('step').innerHTML = steps().map((n, i) => `<button data-n="${i}" aria-pressed="${i === stepN}">${n / 1e3} kHz</button>`).join('');
   $('down').setAttribute('aria-label', `Tune down ${stepHz() / 1e3} kHz`); $('up').setAttribute('aria-label', `Tune up ${stepHz() / 1e3} kHz`);
+  hdFollow(); drawHd();
   const mode = p ? p.mode : fm ? 'wfm' : 'am', now = p && p.filter ? Math.round(p.filter[1] - p.filter[0]) : null;
   $('bw').innerHTML = BW[mode].map((x, i) => `<option value="${i}"${x === now ? ' selected' : ''}>${fmtBw(x == null ? BW_DEFAULT[mode] : x)}${x == null ? ' (usual)' : ''}</option>`).join('');
 }
@@ -499,19 +511,56 @@ function wake() {                                        // within the click: br
   if (!audio.ctx) { audio.ctx = new AudioContext(); audio.gain = audio.ctx.createGain(); audio.gain.connect(audio.ctx.destination); }
   audio.ctx.resume(); loud();
 }
+function play(data) {                                    // a frame of sound: u32 sample rate (top bit: stereo), then int16
+  const h = new DataView(data).getUint32(0, true), rate = h & 0x7fffffff, nch = h >>> 31 ? 2 : 1, pcm = new Int16Array(data, 4), n = Math.floor(pcm.length / nch); if (!n) return;
+  const buf = audio.ctx.createBuffer(nch, n, rate);
+  for (let c = 0; c < nch; c++) { const out = buf.getChannelData(c); for (let k = 0; k < n; k++) out[k] = pcm[k * nch + c] / 32768; }
+  if (!st.chFm) { if (!audio.den || audio.rate !== rate) { audio.den = new Denoiser(rate); audio.rate = rate; audio.den.floor = +$('nr').value; } buf.copyToChannel(audio.den.run(buf.getChannelData(0)), 0); }
+  const src = audio.ctx.createBufferSource(), now = audio.ctx.currentTime; src.buffer = buf; src.connect(audio.gain);
+  if (audio.next < now + 0.05 || audio.next > now + 1) audio.next = now + 0.25;
+  src.start(audio.next); audio.next += buf.duration;
+}
+// HD Radio: while an FM station plays, its digital programs are decoded too. One picked plays instead of the FM; whenever
+// it breaks off, the FM, which goes on arriving, is heard until it is back.
+const hd = {ws: null, freq: 0, pick: null, at: 0, d: null};
+const hdPlays = () => hd.pick != null && Date.now() - hd.at < 1500;
+function hdFollow() {
+  const p = st.tuned, f = st.hdOk && st.listening && p && isFm(p.freq) && Math.abs(grid('fm', p.freq) - p.freq) < 1 ? p.freq : 0;
+  if (f === hd.freq) return;
+  if (hd.ws) { hd.ws.onmessage = hd.ws.onclose = null; hd.ws.close(); }
+  Object.assign(hd, {ws: null, freq: f, pick: null, at: 0, d: null}); if (f) hdOpen();
+}
+function hdOpen() {
+  const s = hd.ws = new WebSocket(wsUrl(`/ws/broadcast/fm/hd?hz=${hd.freq}`)); s.binaryType = 'arraybuffer';
+  s.onopen = () => { if (hd.pick != null) s.send(JSON.stringify({program: hd.pick})); };
+  s.onmessage = (e) => {
+    if (typeof e.data !== 'string') { hd.at = Date.now(); if (hd.pick != null && st.listening) play(e.data); return; }
+    hd.d = JSON.parse(e.data); const n = hd.d.programs.length, k = stKey(hd.freq);
+    if (n && (!st.hd[k] || st.hd[k].programs < n)) { st.hd[k] = {...st.hd[k], programs: n}; drawList(); }
+    drawHd();
+  };
+  s.onclose = () => { if (hd.ws !== s) return; hd.ws = null; hd.d = null; drawHd(); setTimeout(() => { if (hd.freq && !hd.ws) hdOpen(); }, 5000); };
+}
+let hdDrawn = '';
+function drawHd() {
+  const l = hd.d ? hd.d.programs : [], mine = l.find((x) => x.n === (hd.pick || 0)), song = mine ? [mine.title, mine.artist].filter(Boolean).join(' · ') : '';
+  $('hdRow').hidden = !l.length && hd.pick == null; $('song').hidden = !song; if ($('song').textContent !== song) $('song').textContent = song;
+  const html = `<button data-n="" aria-pressed="${hd.pick == null}">FM</button>` + l.map((x) => `<button data-n="${x.n}" aria-pressed="${hd.pick === x.n}" title="${esc([x.type, x.title].filter(Boolean).join(': '))}">HD${x.n + 1}</button>`).join('');
+  if (html !== hdDrawn) { hdDrawn = html; $('hd').innerHTML = html; }
+  const says = hd.pick == null ? '' : hdPlays() ? `● HD${hd.pick + 1}` : `No HD${hd.pick + 1} now: FM meanwhile`;
+  if ($('hdLive').textContent !== says) $('hdLive').textContent = says; $('hdLive').hidden = !says; $('hdLive').classList.toggle('on', hdPlays());
+}
+$('hd').addEventListener('click', (e) => {
+  const n = e.target.dataset.n; if (n == null) return;
+  hd.pick = n === '' ? null : +n; hd.at = 0; if (hd.ws && hd.ws.readyState === 1) hd.ws.send(JSON.stringify({program: hd.pick})); drawHd();
+});
 function startAudio() {
   if (audio.ws && audio.ch === st.ch && st.listening) return;             // tuned along: the same stream goes on
   dropAudio(); talk.stop(); wake(); audio.next = 0; audio.ch = st.ch; audio.den = null;
   const s = audio.ws = new WebSocket(wsUrl(`/ws/audio/${st.ch}`)); s.binaryType = 'arraybuffer';
   s.onmessage = (e) => {
-    const h = new DataView(e.data).getUint32(0, true), rate = h & 0x7fffffff, nch = h >>> 31 ? 2 : 1, pcm = new Int16Array(e.data, 4), n = Math.floor(pcm.length / nch); if (!n) return;
-    if (nch === 2) st.stereoAt = Date.now();
-    const buf = audio.ctx.createBuffer(nch, n, rate);
-    for (let c = 0; c < nch; c++) { const out = buf.getChannelData(c); for (let k = 0; k < n; k++) out[k] = pcm[k * nch + c] / 32768; }
-    if (!st.chFm) { if (!audio.den || audio.rate !== rate) { audio.den = new Denoiser(rate); audio.rate = rate; audio.den.floor = +$('nr').value; } buf.copyToChannel(audio.den.run(buf.getChannelData(0)), 0); }
-    const src = audio.ctx.createBufferSource(), now = audio.ctx.currentTime; src.buffer = buf; src.connect(audio.gain);
-    if (audio.next < now + 0.05 || audio.next > now + 1) audio.next = now + 0.25;
-    src.start(audio.next); audio.next += buf.duration;
+    if (new DataView(e.data).getUint32(0, true) >>> 31) st.stereoAt = Date.now();
+    if (!hdPlays()) play(e.data);
   };
   s.onclose = (e) => { if (audio.ws !== s) return; audio.ws = null; if (e.code === 4404) st.ch = null; setTimeout(() => { if (st.listening && !audio.ws && st.tuned) tune(st.tuned.freq, st.tuned.mode, true, st.tuned.filter, true); }, 1000); };
   st.listening = true; audioFocus.claim(stopAudio); drawRx();
@@ -520,6 +569,7 @@ function dropAudio() { const s = audio.ws; audio.ws = null; if (s) { s.onmessage
 function stopAudio() { dropAudio(); if (st.listening) audioFocus.release(); st.listening = false; drawRx(); }
 addEventListener('pagehide', () => { if (st.ch) fetch(`/api/channels/${st.ch}`, {method: 'DELETE', keepalive: true}); });
 async function level() {
+  drawHd();
   $('stLive').textContent = !st.listening || !st.chFm ? '' : Date.now() - st.stereoAt < 1500 ? '● Stereo' : 'Mono now'; $('stLive').classList.toggle('on', Date.now() - st.stereoAt < 1500);
   if (st.listening && st.chFm && Date.now() - st.stereoAt < 1000 && Math.abs(grid('fm', st.tuned.freq) - st.tuned.freq) < 1) st.stereo[stKey(st.tuned.freq)] = {stereo: true};
   if (!st.ch || !st.listening) { $('lvl').style.width = 0; $('lvlText').textContent = '—'; return; }
@@ -552,6 +602,6 @@ $('theme').append(specTheme.button()); specTheme.onChange(() => { if (st.view) d
 new ResizeObserver(() => { if (st.view) draw(true); }).observe($('fallBox'));
 (async function start() {
   try { st.stations = await api('GET', '/api/broadcast/stations'); } catch (e) { $('over').textContent = /RX888|B210/.test(e.message) ? e.message : 'Waiting for the monitor…'; setTimeout(start, 2000); return; }
-  await Promise.all([loadSw(), api('GET', '/api/broadcast/fm/stereo').then((d) => { st.stereo = d; }, () => {})]);
+  await Promise.all([loadSw(), api('GET', '/api/broadcast/fm/stereo').then((d) => { st.stereo = d; }, () => {}), api('GET', '/api/broadcast/fm/hd').then((d) => { st.hdOk = d.available; st.hd = d.known; }, () => {})]); probeName();
   const g = keep.get('group', 'am'); setGroup(GROUPS[g] ? g : 'am'); setInterval(tick, 170);
 })();

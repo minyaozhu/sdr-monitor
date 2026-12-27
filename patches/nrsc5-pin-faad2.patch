@@ -1,0 +1,13 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 5619835..c2b35ec 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -241,7 +241,7 @@ if (USE_FAAD2)
+             faad2_external
+             TIMEOUT 120
+             GIT_REPOSITORY "https://github.com/knik0/faad2.git"
+-            GIT_TAG 2.11.2
++            GIT_TAG 673a22a3c7c33e96e2ff7aae7c4d2bc190dfbf92
+             PREFIX ${FAAD2_PREFIX}
+ 
+             UPDATE_COMMAND ""

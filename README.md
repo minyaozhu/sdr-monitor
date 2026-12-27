@@ -73,7 +73,7 @@ reported missing. Both cases have been tested. A radio you plug in later starts 
 |---|---|---|
 | SSB, SSTV, HF Weak Signal | all | |
 | Explore | below 64 MHz | above 64 MHz |
-| Broadcast | AM, shortwave | FM |
+| Broadcast | AM, shortwave | FM, HD Radio |
 | Public safety | low band, at 129.6 MS/s only | VHF-high, Maritime |
 | Airband, UHF voice, P25, TV | | all |
 
@@ -134,7 +134,7 @@ Questions and ideas are welcome in [Discussions](https://github.com/minyaozhu/sd
 Built on [ka9q-radio](https://github.com/ka9q/ka9q-radio), with [ft8_lib](https://github.com/kgoba/ft8_lib),
 [WSJT-X](https://github.com/WSJTX/wsjtx)'s WSPR decoder, [dsd-fme](https://github.com/lwvmobile/dsd-fme),
 [mbelib](https://github.com/szechyjs/mbelib), [AIS-catcher](https://github.com/jvde-github/AIS-catcher),
-[multimon-ng](https://github.com/EliasOenal/multimon-ng), [SoapyUHD](https://github.com/pothosware/SoapyUHD),
+[multimon-ng](https://github.com/EliasOenal/multimon-ng), [nrsc5](https://github.com/theori-io/nrsc5), [SoapyUHD](https://github.com/pothosware/SoapyUHD),
 [GNU Radio](https://www.gnuradio.org), Whisper, and maps from [OpenStreetMap](https://www.openstreetmap.org/copyright).
 
 ## Origin

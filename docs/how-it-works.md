@@ -36,6 +36,10 @@ same time. The [detailed guide](../hf/sdrapp/README.md) covers every tab, the se
   moves the tuner if less than half of what could show is live. It surveys the whole range, the part shown or an opened
   opportunity's band, 1 to 6 seconds at each step; a part goes into the last survey (`hf/sdrapp/survey.py`). The B210's gain is
   here too, and the controller's keys and dial tune this tab from any other; from another tab they won't move the B210's window.
+- While an FM station plays in the Broadcast tab, its HD Radio programs are decoded too, if the tuner has its whole 400 kHz: buttons
+  for them and the song appear beside the station, and it is marked HD from then on. The FM is heard again whenever the digital
+  signal breaks off; the transcript is always the FM's. One process per station runs [nrsc5](https://github.com/theori-io/nrsc5) (`vhf/sdrapp/hdradio.py`, `hd_dec.py`),
+  at about 15% of a core. "Check stereo, HD" looks for it on every station heard. Without `tools/nrsc5` there is simply no HD.
 - The TV tab's strip (`web/tvband.js`) shows channels 2-36. The 7 or 8 in the tuner's view are live; the others are dimmed,
   with the last picture taken of them and its age. Click one to watch it. A station's name shows once it has been watched.
 - Recordings, transcripts, settings and logs are in `data/hf/` and `data/vhf/` (not in git). Session lists show both.

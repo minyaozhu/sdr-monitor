@@ -30,7 +30,7 @@ from .auth import Auth, AuthMiddleware
 from .broadcast import Eibi, stations as broadcast_stations
 from . import ssb
 from .panels import PanelHub
-from . import iqscope, zoom
+from . import hdradio, iqscope, zoom
 from .ownership import OWNERS, SPIKE_HZ, Control, reaches
 from .vhf import GAIN_DB, LO_OFFSET_HZ, WINDOW_HZ
 from .bandfall import Fall, Falls
@@ -79,6 +79,7 @@ class State:
     adsb_live: AdsbLive
     jx: Junctions
     tv: tvmod.Tv
+    hd: hdradio.HdRadio
     recorders: Dict[int, Recorder] = {}
 
 
@@ -164,6 +165,7 @@ async def lifespan(app):
     S.adsb_live.start()
     S.radio.others = _in_use                            # a move for one tab keeps what it can of the others'
     S.radio.on_takeover = S.tv.taken_over               # another tab tuning stops the TV instead of failing
+    S.hd = hdradio.HdRadio(S.radio, CONFIG.data_dir / "fm_hd.json")
     S.panels = PanelHub(S.radio, S.spectrum)
     S.panels.scan_state = S.scanner.state                # the spectrum tiles show a scan's range and highlight its window
     S.panels.start()
@@ -175,6 +177,7 @@ async def lifespan(app):
             await S.tv.stop()            # the recording finished, the tuner and the voice session put back
         except Exception as e:
             log.warning("tv: %s", e)
+    await S.hd.stop()
     for ssrc, rec in list(S.recorders.items()):
         rec.stop()
     await S.monitor.stop()
@@ -1489,6 +1492,40 @@ async def _fm_stereo_run(body: StereoProbe, emit=None):
 
 def _noop_pcm(pcm, ts, seq):
     pass
+
+
+# HD Radio: the digital programs beside a US FM station's analog signal (hdradio.py)
+class HdCheck(BaseModel):
+    freqs_hz: List[float]
+
+
+@app.get("/api/broadcast/fm/hd")
+async def fm_hd_known():
+    """{"available", "known": {"<kHz>": {"programs": how many, "name", "t": unix time}}}: decoded here before."""
+    return {"available": hdradio.available(), "known": S.hd.known()}
+
+
+@app.post("/api/broadcast/fm/hd/stream")
+async def fm_hd_check(body: HdCheck):
+    """Looks for HD on those stations the tuner has in view, as NDJSON: {"partial": known ones} as found, then {"done": result}."""
+    if not hdradio.available():
+        raise HTTPException(409, "the HD Radio decoder isn't installed: run ./setup.sh")
+    return _ndjson(lambda emit: S.hd.check(body.freqs_hz, emit))
+
+
+@app.websocket("/ws/broadcast/fm/hd")
+async def ws_fm_hd(ws: WebSocket, hz: float):
+    """One station's HD programs: their names and songs, and the sound of the one asked for (see hdradio.py)."""
+    await ws.accept()
+    if not hdradio.available() or not REGION.fm[0] - 0.1e6 <= hz <= REGION.fm[1] + 0.2e6:
+        await ws.close(code=4404)
+        return
+    try:
+        await S.hd.serve(ws, hz)
+    except ValueError:                             # too many stations at once
+        await ws.close(code=4409)
+    except (WebSocketDisconnect, RuntimeError):
+        pass
 
 
 @app.get("/api/broadcast/stations")
