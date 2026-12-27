@@ -447,14 +447,22 @@ function drawRx() {
   if (document.activeElement !== $('freq')) $('freq').value = p ? fstr(p.freq).replace(/,/g, '') : '';
   $('freq').placeholder = fm ? 'MHz' : 'kHz';
   $('what').innerHTML = p ? `${unit(p.freq)} · <b>${esc(w ? w.name : 'no listed station')}</b>${w ? `<br>${esc(w.sub)}` : ''}` : `${fm ? 'MHz' : 'kHz'} · nothing tuned yet`;
-  for (const id of ['listen', 'up', 'down', 'bw']) $(id).disabled = !p; for (const x of $('modes').children) x.disabled = !p;
+  for (const id of ['listen', 'up', 'down']) $(id).disabled = !p; for (const x of $('modes').children) x.disabled = !p;
   $('listen').textContent = st.listening ? 'Stop' : 'Listen'; $('listen').classList.toggle('on', st.listening);
   $('modes').hidden = $('nrRow').hidden = fm; $('stRow').hidden = !fm;
   for (const x of $('modes').children) x.setAttribute('aria-pressed', String((p ? p.mode : amMode()) === x.dataset.mode));
   $('step').innerHTML = steps().map((n, i) => `<button data-n="${i}" aria-pressed="${i === stepN}">${n / 1e3} kHz</button>`).join('');
   $('down').setAttribute('aria-label', `Tune down ${stepHz() / 1e3} kHz`); $('up').setAttribute('aria-label', `Tune up ${stepHz() / 1e3} kHz`);
   hdFollow(); drawHd();
-  const mode = p ? p.mode : fm ? 'wfm' : 'am', now = p && p.filter ? Math.round(p.filter[1] - p.filter[0]) : null;
+  drawBw(true);
+}
+// The Width menu sets the filter of the FM or AM heard; an HD program has its own, fixed
+let bwHd = false;
+function drawBw(all) {
+  const p = st.tuned, on = !!p && isFm(p.freq) && hdPlays(); if (!all && on === bwHd) return;
+  bwHd = on; $('bw').disabled = !p || on; $('bw').title = on ? 'An HD program always takes the whole station. Your FM width comes back with the FM' : '';
+  if (on) { $('bw').innerHTML = '<option>400 kHz (HD)</option>'; return; }
+  const mode = p ? p.mode : st.group === 'fm' ? 'wfm' : 'am', now = p && p.filter ? Math.round(p.filter[1] - p.filter[0]) : null;
   $('bw').innerHTML = BW[mode].map((x, i) => `<option value="${i}"${x === now ? ' selected' : ''}>${fmtBw(x == null ? BW_DEFAULT[mode] : x)}${x == null ? ' (usual)' : ''}</option>`).join('');
 }
 $('listen').addEventListener('click', () => { if (st.listening) stopAudio(); else if (st.tuned) tune(st.tuned.freq, st.tuned.mode, true, st.tuned.filter); });
@@ -549,6 +557,7 @@ function drawHd() {
   if (html !== hdDrawn) { hdDrawn = html; $('hd').innerHTML = html; }
   const says = hd.pick == null ? '' : hdPlays() ? `● HD${hd.pick + 1}` : `No HD${hd.pick + 1} now: FM meanwhile`;
   if ($('hdLive').textContent !== says) $('hdLive').textContent = says; $('hdLive').hidden = !says; $('hdLive').classList.toggle('on', hdPlays());
+  drawBw();
 }
 $('hd').addEventListener('click', (e) => {
   const n = e.target.dataset.n; if (n == null) return;
