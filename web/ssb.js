@@ -2,6 +2,7 @@
 // The SSB tab: Explore for the amateur voice bands (and the listed channels of aviation, the military and the coast guard). All of them side by side in one spectrum + waterfall, live from the
 // RX888, which hears them all at once; every second a scan of the last 10 s lists who is talking.
 //   /ws/panels    one feed per band      /api/ssb/channels  the bands and the listed channels
+//   /api/broadcast/sw/now         whose broadcast an AM carrier is, by the schedule
 //   /api/channels, /ws/audio     the channel being heard, this page's own      transcript.js   what was said on it
 // The scan is done here on the feeds the page has anyway: it holds up no other tab's scan (one at a time in sdrapp/jobs.py).
 'use strict';
@@ -111,13 +112,14 @@ function take(b, first, bin, raw) {
   // for the scan: the mean power of each cell, and how much it comes and goes
   const n = Math.floor((b.hi - b.lo) / CELL);
   const now = Date.now(); let q = b.parts && b.parts.at(-1);              // in parts of a second, the last 10 s of them kept
-  if (!q || now - q.t >= 1000) { q = {t: now, n: 0, frames: [], sum: new Float64Array(n), log: new Float64Array(n), sq: new Float64Array(n)}; b.parts = [...(b.parts || []).filter((x) => now - x.t < HEAR_MS), q]; }
+  if (!q || now - q.t >= 1000) { q = {t: now, n: 0, frames: [], sum: new Float64Array(n), log: new Float64Array(n), sq: new Float64Array(n), fine: new Float64Array(raw.length)}; b.parts = [...(b.parts || []).filter((x) => now - x.t < HEAR_MS), q]; }
   const cells = new Float32Array(n); q.frames.push(cells);
   for (let c = 0; c < n; c++) {
     const i = Math.max(0, Math.round((b.lo + c * CELL - first) / bin)), j = Math.min(raw.length, Math.max(i + 1, Math.round((b.lo + (c + 1) * CELL - first) / bin)));
     let p = 0; for (let k = i; k < j; k++) p += 10 ** (raw[k] / 10);
     p /= Math.max(1, j - i); const l = 10 * Math.log10(p + 1e-30); cells[c] = p; q.sum[c] += p; q.log[c] += l; q.sq[c] += l * l;
   }
+  if (q.fine.length === raw.length) for (let i = 0; i < raw.length; i++) q.fine[i] += 10 ** (raw[i] / 10);
   q.n++;
 }
 
@@ -131,7 +133,7 @@ function startScan() {
   if (!ready()) return;
   began = Date.now(); for (const b of st.bands) scanBand(b);
   st.sigs = st.sigs.filter((s) => Date.now() - s.at < KEEP_MS); st.scanned = Date.now();
-  for (const s of st.sigs) if (s.fixed && !s.tone) st.heard.set(s.dial, s.at);
+  for (const s of st.sigs) if (s.fixed && s.mode !== 'am' && !s.tone) st.heard.set(s.dial, s.at);
   drawList(); placeNames(); drawSpec();
 }
 const ready = () => st.bands.some((b) => b.now && b.parts && b.parts.length > 3);          // some seconds, to tell talk from a steady tone
@@ -167,7 +169,37 @@ function voices(b) {
   }
   return out;
 }
+// AM (broadcasts share 40 m and 75 m with the amateurs, and some amateurs use it): a carrier, one sharp line where a voice or a hump of noise is broad.
+// On the broadcasters' 5 kHz raster that is enough. Elsewhere it may be a spur, so the sound must show too: the same on both sides, rising and falling together.
+const AM_SHARP = 12, AM_SIDE = 1.2, AM_MIRROR = 0.45;    // dB over what is 300-900 Hz beside it, dB of sound over the band's middle, correlation of the two sides
+const SW = [[3.9e6, 4e6], [7.2e6, 7.45e6]];              // broadcast bands that amateur bands overlap
+let sw = [];                                             // what is scheduled now
+const loadSw = async () => { try { sw = (await api('GET', '/api/broadcast/sw/now')).now; } catch (e) { /* no names then */ } };
+const station = (f) => [...new Set(sw.filter((x) => Math.abs(x.khz * 1e3 - f) < 300).map((x) => x.station))].join(' / ');
+function carriers(b, now) {
+  const ps = (b.parts || []).filter((q) => q.fine.length === b.now.length), fr = ps.flatMap((q) => q.frames), out = []; if (b.strip || fr.length < 5) return out;
+  const n = b.now.length, sum = new Float64Array(n); for (const q of ps) for (let i = 0; i < n; i++) sum[i] += q.fine[i];
+  const db = Array.from(sum, (p) => 10 * Math.log10(p / fr.length + 1e-30)), floor = pct(db, 0.3), at = (hz) => Math.round(hz / b.bin), k = at(1000);
+  let mid = null;                                        // each picture's middle level: static over the whole band is on both sides of everything
+  for (let i = k; i < n - k; i++) {
+    const v = db[i] - floor, f0 = b.first + i * b.bin; if (v < MIN_DB - 3 || f0 < b.lo || f0 > b.hi) continue;
+    let top = true; for (let j = i - k; j <= i + k && top; j++) if (db[j] > db[i] || (db[j] === db[i] && j < i)) top = false;
+    if (!top) continue;
+    const was = st.sigs.some((s) => s.mode === 'am' && s.band === b && now - s.at < 30000 && Math.abs(s.f - f0) < 300), less = was ? 3 : 0;
+    if (v < MIN_DB - less || db[i] - pct([...db.slice(i - at(900), i - at(300) + 1), ...db.slice(i + at(300), i + at(900) + 1)], 0.5) < AM_SHARP - less) continue;
+    // between two bins by their heights, for the frequency
+    const l = db[i - 1], r = db[i + 1], f = f0 + clamp((l - r) / (2 * (l - 2 * db[i] + r) || 1), -0.5, 0.5) * b.bin;
+    mid ||= fr.map((c) => pct(c, 0.5));
+    const c0 = Math.floor((f - b.lo) / CELL), side = (d) => fr.map((c, t) => { let p = 0; for (let j = 2; j <= 10; j++) p += c[c0 + d * j] || 0; return 10 * Math.log10(p / 9 / mid[t] + 1e-3); });
+    const L = side(-1), R = side(1), avg = (a) => a.reduce((x, y) => x + y, 0) / a.length, mL = avg(L), mR = avg(R), dev = (a, m) => Math.sqrt(avg(a.map((x) => (x - m) ** 2)));
+    const sound = fr.length >= 15 && Math.min(mL, mR) > AM_SIDE - less / 3 && avg(L.map((x, t) => (x - mL) * (R[t] - mR))) / (dev(L, mL) * dev(R, mR) + 1e-9) > AM_MIRROR - less / 20;
+    const raster = Math.round(f / 5e3) * 5e3, cast = Math.abs(f - raster) < Math.max(60, b.bin * 0.6) && SW.some(([lo, hi]) => f >= lo - 50 && f <= hi + 50);
+    if (cast || sound) out.push({f, dial: cast ? raster : Math.round(f / 100) * 100, fixed: true, sound, mode: 'am', band: b, db: v, width: 10e3, vary: 0, tone: false, title: cast ? station(raster) : '', at: now});
+  }
+  return out;
+}
 const SAME = 2500;                                       // Hz
+const alike = (a, b) => (a.mode === 'am') === (b.mode === 'am');          // a voice may sit right beside a weak carrier
 function scanBand(b) {
   const now = b.scanned = Date.now(), heard = [];
   for (const v of voices(b)) {
@@ -199,14 +231,16 @@ function scanBand(b) {
   }
   // One heard before keeps its place in the list. The places found wander by some hundred Hz, so they are averaged, and shown
   // as the nearest whole kHz, where most people talk (or as the listed channel). Two found within 2.5 kHz are one voice.
+  const am = carriers(b, now), under = (h) => am.some((a) => Math.abs(h.f - a.f) < (a.sound ? 5500 : 700));       // the carrier and its sound are no voice of their own
+  st.sigs = st.sigs.filter((s) => s.band !== b || s.mode === 'am' || !under(s));
   const kept = [];
-  for (const h of heard.sort((x, y) => x.tone - y.tone || y.db - x.db)) if (!kept.some((o) => Math.abs(o.dial - h.dial) < SAME)) kept.push(h);
+  for (const h of [...am, ...heard.filter((x) => !under(x)).sort((x, y) => x.tone - y.tone || y.db - x.db)]) if (!kept.some((o) => alike(o, h) && Math.abs(o.dial - h.dial) < SAME)) kept.push(h);
   for (const h of kept) {
-    const near = st.sigs.filter((s) => s.band === b && s.at !== now && Math.abs(s.raw - h.dial) < SAME).sort((x, y) => Math.abs(x.raw - h.dial) - Math.abs(y.raw - h.dial)), was = near[0];
+    const near = st.sigs.filter((s) => s.band === b && alike(s, h) && s.at !== now && Math.abs(s.raw - h.dial) < SAME).sort((x, y) => Math.abs(x.raw - h.dial) - Math.abs(y.raw - h.dial)), was = near[0];
     h.raw = was && !h.fixed ? was.raw + 0.3 * (h.dial - was.raw) : h.dial;
     if (!h.fixed) h.dial = was && !was.fixed && Math.abs(h.raw - was.dial) < 700 ? was.dial : Math.round(h.raw / 1e3) * 1e3;
     if (was) Object.assign(was, h); else st.sigs.push(h);
-    const me = was || h; st.sigs = st.sigs.filter((s) => s === me || s.band !== b || Math.abs(s.dial - me.dial) >= SAME);
+    const me = was || h; st.sigs = st.sigs.filter((s) => s === me || s.band !== b || !alike(s, me) || Math.abs(s.dial - me.dial) >= SAME);
   }
 }
 let pressed = false, ids = 0;                            // the list isn't redrawn under a press: the click would be lost
@@ -329,14 +363,14 @@ const own = {own: true, db: 0, at: 0};
 function tunedSig() {
   const p = st.tuned, b = p && bandOf(p.freq); if (!b) return null;
   const d = (s) => Math.abs(s.dial - p.freq), near = st.sigs.filter((s) => s.band === b && d(s) < 1000 && (!s.tone || $('tones').checked)).sort((x, y) => d(x) - d(y))[0];
-  return near || Object.assign(own, {band: b, dial: p.freq, mode: p.mode, f: clamp(p.freq + (p.mode === 'usb' ? 600 : -600), b.lo, b.hi)});
+  return near || Object.assign(own, {band: b, dial: p.freq, mode: p.mode, f: clamp(p.freq + (p.mode === 'am' ? 0 : p.mode === 'usb' ? 600 : -600), b.lo, b.hi)});
 }
 function placeNames() {
   const c = $('spec'), w = c.clientWidth; if (!w || !st.view) return;
   const g = c.getContext('2d'), taken = Array.from({length: nameRows()}, () => []), was = new Map(names.map((n) => [n.s, n])); 
   names = []; const mine = tunedSig(), shown = st.sigs.filter((x) => x !== mine && ageOf(x) < NAME_MS && (!x.tone || $('tones').checked));
   for (const s of [...(mine ? [mine] : []), ...shown.sort((a, b) => Math.floor(ageOf(a) / 10000) - Math.floor(ageOf(b) / 10000) || b.db - a.db)]) {
-    const boxed = s === mine, x = X(U(s.band, s.f), w), text = boxed ? khz(st.tuned.freq) : byChannel() && s.title ? s.title : khz(s.dial), size = boxed ? Math.max(13, nameSize(s)) : nameSize(s); g.font = `600 ${size}px system-ui,sans-serif`; const half = g.measureText(text).width / 2 + (boxed ? 6 : 0); if (x < 0 || x > w) continue;
+    const boxed = s === mine, x = X(U(s.band, s.f), w), text = (boxed ? khz(st.tuned.freq) : byChannel() && s.title ? s.title : khz(s.dial)) + ((boxed ? st.tuned.mode : s.mode) === 'am' ? ' AM' : ''), size = boxed ? Math.max(13, nameSize(s)) : nameSize(s); g.font = `600 ${size}px system-ui,sans-serif`; const half = g.measureText(text).width / 2 + (boxed ? 6 : 0); if (x < 0 || x > w) continue;
     // where it was, else straight above in a row whose names its arrow doesn't cross, else any free row, else moved aside
     const old = was.get(s), at = (k) => clamp(x + k, half + 4, w - half - 4), rows = taken.map((_, i) => i);
     const free = (r, q) => taken[r].every((o) => Math.abs(o.p - q) > o.half + half + 6), clear = (r, q) => taken.every((l, k) => k === r || l.every((o) => (k > r ? Math.abs(o.p - x) > o.half + 3 : Math.abs(q - o.x) > half + 3)));
@@ -424,7 +458,7 @@ for (const c of [$('spec'), $('fall')]) {
     const r = c.getBoundingClientRect(), x = e.clientX - r.left, u = st.view[0] + x / r.width * (st.view[1] - st.view[0]), b = bandAt(u), f = F(b, u);
     const s = st.sigs.filter((q) => q.band === b && !q.tone && Math.abs(X(U(b, q.f), r.width) - x) < 7).sort((p, q) => q.db - p.db)[0];
     const near = b.only && b.only.reduce((p, q) => (Math.abs(q + 1500 - f) < Math.abs(p + 1500 - f) ? q : p));
-    tune(s ? s.dial : near || Math.round(f / 500) * 500, b.mode, true);
+    tune(s ? s.dial : near || Math.round(f / 500) * 500, s ? s.mode : b.mode, true);
   });
 }
 
@@ -449,7 +483,7 @@ function drawRx() {
   const p = st.tuned, b = p && bandOf(p.freq);
   if (document.activeElement !== $('freq')) $('freq').value = p ? (p.freq / 1e3).toFixed(2).replace(/0$/, '') : '';
   const c = p && st.data && st.data.channels.find((x) => Math.abs(x.freq_hz - p.freq) < 1000);
-  $('what').textContent = p ? `kHz · ${c ? c.name : b && !b.strip ? b.name : 'no listed channel'}` : 'kHz · nothing tuned yet';
+  $('what').textContent = p ? `kHz · ${c ? c.name : p.mode === 'am' && SW.some(([lo, hi]) => p.freq >= lo && p.freq <= hi) && station(p.freq) || (b && !b.strip ? b.name : 'no listed channel')}` : 'kHz · nothing tuned yet';
   for (const id of ['listen', 'up', 'down', 'bw']) $(id).disabled = !p; for (const x of $('modes').children) x.disabled = !p;
   $('listen').textContent = st.listening ? 'Stop' : 'Listen'; $('listen').classList.toggle('on', st.listening);
   for (const x of $('modes').children) x.setAttribute('aria-pressed', String(!!p && p.mode === x.dataset.mode));
@@ -457,7 +491,7 @@ function drawRx() {
   $('bw').innerHTML = BW[mode].map((x, i) => `<option value="${i}"${x === now ? ' selected' : ''}>${fmtBw(x == null ? BW_DEFAULT[mode] : x)}${x == null ? ' (usual)' : ''}</option>`).join('');
 }
 $('listen').addEventListener('click', () => { if (st.listening) stopAudio(); else if (st.tuned) tune(st.tuned.freq, st.tuned.mode, true, st.tuned.filter); });
-$('modes').addEventListener('click', (e) => { const m = e.target.dataset.mode; if (m && m !== st.tuned.mode) retune({mode: m, filter: st.tuned.filter && bwEdges(m, Math.round(st.tuned.filter[1] - st.tuned.filter[0]))}); });
+$('modes').addEventListener('click', (e) => { const m = e.target.dataset.mode; if (m && m !== st.tuned.mode) retune({mode: m, filter: m === 'am' || st.tuned.mode === 'am' ? null : st.tuned.filter && bwEdges(m, Math.round(st.tuned.filter[1] - st.tuned.filter[0]))}); });      // AM is wide: its own usual width
 let stepHz = keep.get('step', '100') === '20' ? 20 : 100;                    // what ‹ and › move by
 function drawStep() {
   for (const x of $('step').children) x.setAttribute('aria-pressed', String(+x.dataset.n === stepHz));
@@ -479,7 +513,7 @@ window.rxControl = (a) => {
     case 'zoom_in': zoomBy(0.8); return 'Zoom in'; case 'zoom_out': zoomBy(1.25); return 'Zoom out';
     case 'vol_up': case 'vol_down': $('vol').value = +$('vol').value + (a === 'vol_up' ? 0.05 : -0.05); $('vol').dispatchEvent(new Event('input')); return `Volume ${Math.round($('vol').value * 100)}%`;
     case 'listen': { const was = st.listening; $('listen').click(); return was ? 'Stopped' : `Listening: ${say()}`; }
-    case 'mode_next': case 'mode_prev': [...$('modes').children].find((b) => b.dataset.mode !== p.mode).click(); return say();
+    case 'mode_next': case 'mode_prev': { const l = [...$('modes').children], i = l.findIndex((b) => b.dataset.mode === p.mode); l[(i + (a === 'mode_next' ? 1 : l.length - 1)) % l.length].click(); return say(); }
     case 'chan_next': case 'chan_prev': {
       const l = byChannel() ? st.chans.map((c) => ({dial: c.freq_hz, mode: c.mode})) : st.sigs.filter((s) => isOn(s) && (!s.tone || $('tones').checked)).sort((x, y) => x.dial - y.dial); if (!l.length) return 'No signals in the last scan';
       const f = p ? p.freq : 0, s = a === 'chan_next' ? l.find((x) => x.dial > f + 700) || l[0] : l.filter((x) => x.dial < f - 700).at(-1) || l.at(-1);
@@ -499,7 +533,7 @@ $('freq').addEventListener('keydown', (e) => {
   if (e.key === 'Escape') { $('freq').blur(); drawRx(); } if (e.key !== 'Enter') return;
   let f = parseFloat($('freq').value.replace(/,/g, '')); $('freq').blur(); if (!(f > 0)) { drawRx(); return; }
   f = Math.round(f < 100 ? f * 1e6 : f * 1e3);           // 14.2 is MHz, 14200 kHz
-  const b = bandOf(f); tune(f, b ? b.mode : f < 10e6 ? 'lsb' : 'usb', true); setTimeout(drawRx, 0);
+  const b = bandOf(f), s = st.sigs.find((x) => x.mode === 'am' && Math.abs(x.dial - f) < 300); tune(f, s ? 'am' : b ? b.mode : f < 10e6 ? 'lsb' : 'usb', true); setTimeout(drawRx, 0);
 });
 $('freq').addEventListener('blur', () => setTimeout(drawRx, 0));
 
@@ -560,5 +594,5 @@ $('theme').append(specTheme.button()); specTheme.onChange(() => draw(true));
 new ResizeObserver(() => { if (st.view) draw(true); }).observe($('fallBox'));
 (async function start() {
   try { st.data = await api('GET', '/api/ssb/channels'); const g = keep.get('group', 'ham'); st.group = GROUPS[g] && inGroup(g).length ? g : 'ham'; layBands(); } catch (e) { $('over').textContent = /RX888|B210/.test(e.message) ? e.message : 'Waiting for the monitor…'; setTimeout(start, 2000); return; }
-  drawGroups(); drawZooms(); drawRx(); drawList(); setInterval(tick, 170);
+  drawGroups(); drawZooms(); drawRx(); drawList(); setInterval(tick, 170); loadSw(); setInterval(loadSw, 5 * 60000);
 })();

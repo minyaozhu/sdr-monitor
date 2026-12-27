@@ -279,7 +279,7 @@ class SsbTranscriber:
         from .speech import transcribe, transcribe_foreign
         r = transcribe_foreign(u["audio"], u["rate"])
         if r is None:
-            return transcribe(u["audio"], u["rate"], SSB_PROMPT if u.get("page", "ssb") == "ssb" or u.get("mode") in ("usb", "lsb") else None)
+            return transcribe(u["audio"], u["rate"], SSB_PROMPT if u.get("mode", "usb") in ("usb", "lsb") else None)
         if r["text"]:
             from .translate import to_english
             try:
