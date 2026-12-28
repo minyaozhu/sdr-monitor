@@ -26,6 +26,8 @@ log = logging.getLogger(__name__)
 
 LIFETIME_FRAMES = 1500        # radiod frames are 20 ms: 30 s without a refresh
 KEEPALIVE_SEC = 10
+BLANK_LOOK = 3                # channels looked at after each keepalive (_check_blank)
+BLANK_SETTLE_SEC = 5          # not one opened just now: its commands may still be on the way
 STALL_SEC = 5                 # no new output packets for this long: re-create the channel
 AGC_MODES = {"am", "sam", "usb", "lsb", "cwu", "cwl"}
 AGC_CHECK_SEC = 1.5                 # after a channel opens: when to check its AGC really is on (_ensure_agc)
@@ -111,6 +113,7 @@ def squelched(status: dict) -> bool:
 class Radio:
     def __init__(self):
         self.status_addr = maddr(CONFIG.status_name)
+        self._blank_next = 0             # whose turn it is in _check_blank
         self.pcm_group = maddr(CONFIG.pcm_name)
         self.ctl: Optional[RadiodControl] = None
         self.channels: Dict[int, Channel] = {}
@@ -440,3 +443,33 @@ class Radio:
                     await asyncio.to_thread(self.ctl.set_channel_lifetime, ssrc, LIFETIME_FRAMES)
                 except Exception as e:
                     log.warning("keepalive %d: %s", ssrc, e)
+            try:
+                await self._check_blank()
+            except Exception:
+                log.exception("blank channel check")
+
+    async def _check_blank(self):
+        """radiod drops a channel that goes LIFETIME_FRAMES without a keepalive, and the next keepalive brings it back
+        blank: at 0 Hz, sending nothing. (After the Mac slept and woke overloaded, every FT8, FT4, WSPR and CW channel was
+        like that, Dec 2026.) A few channels are looked at each time, in turn; once one is blank, all are."""
+        live = [c for c in self.active() if time.time() - c.opened > BLANK_SETTLE_SEC]
+        i = self._blank_next % len(live) if live else 0
+        some = (live[i:] + live[:i])[:BLANK_LOOK]
+        self._blank_next = i + len(some)
+        if any([await self._reopen_blank(c) for c in some]):
+            n = sum([await self._reopen_blank(c) for c in live if c not in some])
+            log.warning("radiod had dropped channels: re-created those found, and %d more", n)
+
+    async def _reopen_blank(self, ch) -> bool:
+        opened = ch.opened
+        if ch.parked or self.channels.get(ch.ssrc) is not ch:
+            return False
+        d = await self.status(ch.ssrc)
+        if d is None or d.get("frequency") != 0 or ch.parked or ch.opened != opened or self.channels.get(ch.ssrc) is not ch:
+            return False                             # fine, or closed or reopened since
+        await self._close(ch)
+        await self._open(ch)
+        ch.reopens += 1
+        ch.packets, ch.packets_t = None, time.time()
+        self.store_event("channel_reopen", ssrc=ch.ssrc, freq_hz=ch.freq_hz)
+        return True

@@ -2736,6 +2736,44 @@ def test_squelched_fm_channel_is_not_taken_for_a_stall(monkeypatch):
     assert reopened == [7]
 
 
+def test_channels_radiod_dropped_are_opened_again():
+    """A channel radiod dropped comes back blank (0 Hz) at the next keepalive. One found: all are looked at."""
+    import asyncio
+    from sdrapp import radio as R
+    rd = R.Radio.__new__(R.Radio)
+    rd._blank_next, rd.store_event, reopened, asked = 0, lambda *a, **k: None, [], []
+    rd.channels = {n: Channel(ssrc=n, freq_hz=7.074e6, mode="usb", parked=n == 9) for n in range(1, 10)}
+    freq = dict.fromkeys(range(1, 10), 7.074e6)
+    rd.active = lambda: [c for c in rd.channels.values() if not c.parked]
+
+    async def status(ssrc, timeout=1.0):
+        asked.append(ssrc)
+        return None if ssrc == 2 else {"frequency": freq[ssrc]}       # 2 doesn't answer: left alone
+
+    async def close(ch):
+        pass
+
+    async def open_(ch):
+        reopened.append(ch.ssrc)
+        freq[ch.ssrc] = ch.freq_hz
+    rd.status, rd._close, rd._open = status, close, open_
+
+    def rounds(n):
+        asked.clear()
+        for _ in range(n):
+            asyncio.run(rd._check_blank())
+    rounds(3)
+    assert set(asked) == set(range(1, 9)) and len(asked) == 9 and reopened == []       # all in turn, 3 a time
+    for n in freq:
+        freq[n] = 0.0
+    rounds(1)
+    assert sorted(reopened) == [1, 3, 4, 5, 6, 7, 8]
+    rounds(3)
+    assert len(reopened) == 7
+    rd.channels.clear()
+    rounds(1)
+
+
 def test_p25_learns_secondary_control_channels_and_tries_them_in_turn():
     """The site moves its control channel now and then (minutes without a sync, Nov 2026): the recorder learns
     the secondaries the site broadcasts and, each time sync is lost, moves to the next one."""
