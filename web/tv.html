@@ -38,6 +38,8 @@ h2{margin:0;font-size:15px} .muted{color:var(--muted);font-size:13px} .num{font-
 #video{width:100%;aspect-ratio:16/9;max-height:62vh;background:#000;border-radius:4px;display:block}
 #now{margin-top:8px} #title{font-size:18px;font-weight:600;line-height:1.3} #now>div{min-width:130px;flex:1}
 #rec{border-color:var(--rec);color:var(--rec)} #rec.on{background:var(--rec);color:var(--panel)}
+#audio{font:inherit;color:var(--ink);background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:5px 6px;max-width:120px}
+#cc[aria-pressed="true"]{border-color:var(--accent);color:var(--accent);background:var(--sel)}
 #msg{color:var(--rec);margin-top:4px} #msg:empty{display:none}
 .bar{height:8px;border-radius:4px;background:var(--chip);overflow:hidden} .bar i{display:block;height:100%;width:0;background:var(--good)}
 .bar i.warn{background:var(--warn)}
@@ -87,6 +89,8 @@ h2{margin:0;font-size:15px} .muted{color:var(--muted);font-size:13px} .num{font-
       <video id="video" controls playsinline muted></video>
       <div class="row" id="now">
         <div><div id="title">Pick a program</div><div class="muted num" id="sub"></div></div>
+        <label id="audioRow" hidden>Sound <select id="audio"></select></label>
+        <button type="button" id="cc" hidden aria-pressed="false">CC</button>
         <button type="button" id="rec" hidden aria-pressed="false">● Record</button>
         <button type="button" id="again" hidden>Try again</button>
         <button type="button" id="stop" hidden title="Stop, and give the B210 back to the tab that had it">Stop</button>
@@ -110,11 +114,11 @@ h2{margin:0;font-size:15px} .muted{color:var(--muted);font-size:13px} .num{font-
   </section>
 </div>
 <script src="audiofocus.js?v=4"></script>
-<script src="tvplayer.js?v=1"></script>
+<script src="tvplayer.js?v=3"></script>
 <script src="ndjson.js"></script>
 <script src="spectheme.js?v=5"></script>
 <script src="/api/region.js"></script>
 <script src="tvband.js?v=4"></script>
-<script src="tv.js?v=16"></script>
+<script src="tv.js?v=17"></script>
 </body>
 </html>

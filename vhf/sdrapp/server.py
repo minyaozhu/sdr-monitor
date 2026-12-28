@@ -1831,6 +1831,10 @@ class TvProgram(BaseModel):
     program: int
 
 
+class TvAudio(BaseModel):
+    pid: int
+
+
 class TvRecord(BaseModel):
     on: bool
 
@@ -1876,6 +1880,16 @@ async def tv_stop():
 async def tv_program(body: TvProgram):
     try:
         await S.tv.select(body.program)
+    except ValueError as e:
+        raise HTTPException(409, str(e))
+    return S.tv.info()
+
+
+@app.post("/api/tv/audio")
+async def tv_audio(body: TvAudio):
+    """Another sound track of the program being watched, by its PID (one of /api/tv's tracks)."""
+    try:
+        await S.tv.set_audio(body.pid)
     except ValueError as e:
         raise HTTPException(409, str(e))
     return S.tv.info()

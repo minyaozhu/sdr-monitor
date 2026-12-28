@@ -25,6 +25,48 @@
   let mine = false;
   const attach = () => { if (mine || video.clientWidth) player.attach(); }, detach = player.detach;
 
+  // ---- the sound track and the captions
+  const language = (code) => { try { const n = new Intl.DisplayNames(['en'], {type: 'language'}).of(code); return n && n !== code ? n : code.toUpperCase(); } catch (e) { return code.toUpperCase(); } };
+  function trackNames(tracks) {
+    const names = tracks.map((t, i) => (t.lang ? language(t.lang) : `Track ${i + 1}`) + (t.kind === 'description' ? ', audio description' : t.kind ? `, ${t.kind}` : ''));
+    return names.map((n, i) => (names.indexOf(n) !== names.lastIndexOf(n) ? `${n} (${i + 1})` : n));       // two the station calls the same
+  }
+  let soundDrawn = '';
+  function renderSound() {
+    const tracks = st.state === 'live' && !wish && st.tracks || [], key = JSON.stringify(tracks);
+    $('audioRow').hidden = tracks.length < 2 || !!window.RX888_ONLY;
+    if (key !== soundDrawn) {
+      soundDrawn = key;
+      $('audio').replaceChildren(...trackNames(tracks).map((n, i) => new Option(n, tracks[i].pid)));
+    }
+    if (st.audio && !asking && +$('audio').value !== st.audio) $('audio').value = st.audio;
+    $('audio').disabled = asking;
+  }
+  $('audio').onchange = async () => {
+    say(''); asking = true; $('audio').disabled = true;
+    try { st = await api('/audio', {pid: +$('audio').value}); detach(); } catch (e) { say(e.message); }
+    asking = false; render();
+  };
+  const store = {get() { try { return localStorage.getItem('tv.cc'); } catch (e) { return null; } }, set(v) { try { localStorage.setItem('tv.cc', v); } catch (e) { /* private window */ } }};
+  let ccSince = 0;
+  // Most stations send one kind; a second language comes as CC3. The station names the languages in that order, if it does
+  const ccName = (label) => { const l = (st.captions || [])[label === 'CC1' ? 0 : label === 'CC3' ? 1 : 9]; return l ? language(l) : label; };
+  function renderCc() {
+    const b = $('cc'), live = st.state === 'live' && !!st.live;
+    if (!live) ccSince = 0; else if (!ccSince) ccSince = Date.now();
+    b.hidden = !live || !!window.RX888_ONLY; b.setAttribute('aria-pressed', cc.on ? 'true' : 'false');
+    const t = !cc.on ? 'CC' : cc.shown ? `CC · ${ccName(cc.shown)}` : Date.now() - ccSince > 30000 ? 'CC · none sent' : 'CC · waiting';
+    if (b.textContent !== t) b.textContent = t;
+    b.title = !cc.on ? 'Show the station\'s captions' : cc.all.length > 1 && cc.shown !== cc.all[cc.all.length - 1] ? 'Next captions' : 'Turn the captions off';
+  }
+  const cc = player.captions(() => { store.set(cc.on ? cc.pick || 'CC1' : ''); renderCc(); });
+  if (store.get() && !window.RX888_ONLY) cc.set(store.get());
+  $('cc').onclick = () => {                          // off, then each kind the station sends, then off again
+    const next = cc.on ? cc.all[cc.all.indexOf(cc.shown) + 1] : cc.pick || 'CC1';
+    if (!cc.on) ccSince = Date.now();
+    cc.set(cc.on && !cc.shown ? null : next || null);
+  };
+
   // ---- the guide: the programs last seen on each channel, then the stations never watched
   const number = (p) => p.major != null ? `${p.major}.${p.minor}` : `#${p.program}`;
   const same = (a, b) => !!a && !!b && a.major != null && a.major === b.major && a.minor === b.minor;
@@ -160,7 +202,7 @@
     else if (st.error) say(st.error);             // why it stopped: another tab took the tuner
 
     if (st.state === 'live' && st.live) attach(); else if (st.state !== 'live') { detach(); if (st.state === 'off') mine = false; }
-    renderGuide();
+    renderGuide(); renderSound(); renderCc();
   }
 
   let wasRecording = null;

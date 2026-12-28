@@ -3,8 +3,10 @@
 import asyncio
 import json
 import struct
+import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from pathlib import Path
@@ -328,6 +330,84 @@ class TvNames(unittest.TestCase):
             t._remember([{"program": 3, "name": "KABC-DT", "major": 7, "minor": 1, "kind": "tv"}])
             again = tv.Tv(None, None, Path(d), lambda: None, lambda f: None)
             self.assertEqual(again.info()["names"], {"36": [{"major": 7, "minor": 1, "name": "KABC-DT"}]})
+
+
+class TvSound(unittest.TestCase):
+    """The sound tracks a program offers, and the one picked."""
+    @staticmethod
+    def pmt(program, streams):
+        body = b"".join(bytes([kind, 0xE0 | pid >> 8, pid & 255, 0xF0, len(d)]) + d for kind, pid, d in streams)
+        head = program.to_bytes(2, "big") + b"\xC1\0\0\xE0\x31\xF0\0"
+        return b"\x02" + (0xB000 | len(head) + len(body) + 4).to_bytes(2, "big") + head + body + b"CRC!"
+
+    def test_languages_and_kinds(self):
+        iso = lambda lang, kind=0: b"\x0A\x04" + lang + bytes([kind])                                    # noqa: E731
+        ac3 = lambda bsmod, lang: b"\x81\x0A" + bytes([8, 40, bsmod << 5 | 4, 255, 0, 1, 0xBF]) + lang   # noqa: E731
+        cc = b"\x86\x0D\xC2" + b"eng\xC1\x3F\xFF" + b"spa\xC2\x3F\xFF"
+        s = self.pmt(3, [(2, 0x31, cc), (0x81, 0x34, iso(b"eng")), (0x81, 0x35, ac3(0, b"spa")), (0x81, 0x36, iso(b"eng") + ac3(2, b"eng")),
+                         (0x81, 0x37, iso(b"und")), (0x05, 0x38, b"")])
+        program, got = tv.parse_pmt(s)
+        self.assertEqual((program, got["captions"]), (3, ["eng", "spa"]))
+        self.assertEqual([(t["pid"], t["lang"], t["kind"]) for t in got["tracks"]],
+                         [(0x34, "eng", ""), (0x35, "spa", ""), (0x36, "eng", "description"), (0x37, "", "")])
+        m = tv.TsMonitor()
+        m.pat, m.vct = [3], {3: {"langs": {0x37: "vie", 0x34: "fra"}}}
+        m._table(s)
+        self.assertEqual([t["lang"] for t in m.tracks(3)], ["eng", "spa", "eng", "vie"])     # the VCT only where the map is silent
+        self.assertEqual((m.tracks(9), m.tracks(None)), ([], []))
+        for n in range(len(s)):                                                              # cut short anywhere: no error
+            tv.parse_pmt(s[:n])
+
+    @unittest.skipUnless(tv.ffmpeg_path(), "needs ffmpeg")
+    def test_the_track_picked_is_the_one_heard(self):
+        ff = tv.ffmpeg_path()
+        make = [ff, "-loglevel", "error", "-f", "lavfi", "-i", "testsrc=s=320x240:r=30:d=4"]
+        for hz in (400, 1000, 2500):
+            make += ["-f", "lavfi", "-i", f"sine=f={hz}:r=48000:d=4"]
+        ts = subprocess.run(make + ["-map", "0", "-map", "1", "-map", "2", "-map", "0", "-map", "3", "-c:v", "mpeg2video", "-c:a", "ac3",
+                                    "-metadata:s:a:0", "language=eng", "-metadata:s:a:1", "language=spa", "-metadata:s:a:2", "language=vie",
+                                    "-program", "program_num=1:st=0:st=1:st=2", "-program", "program_num=2:st=3:st=4", "-f", "mpegts", "-"],
+                            capture_output=True, check=True).stdout
+        m = tv.TsMonitor()
+        for i in range(0, len(ts), 50000):
+            m.feed(ts[i:i + 50000])
+        one, two = m.tracks(1), m.tracks(2)
+        self.assertEqual(([t["lang"] for t in one], [t["lang"] for t in two]), (["eng", "spa"], ["vie"]))
+
+        def heard(program, pid):
+            cmd = tv.video_args(program, ff, pid)
+            cmd = cmd[:cmd.index("-vf")] + ["-vn", "-ac", "1", "-ar", "8000", "-f", "s16le", "-"]
+            a = np.frombuffer(subprocess.run(cmd, input=ts, capture_output=True, check=True).stdout, np.int16)[8000:16000]
+            return int(np.abs(np.fft.rfft(a)).argmax())
+        self.assertEqual([heard(1, None), heard(1, one[0]["pid"]), heard(1, one[1]["pid"]), heard(2, None)], [400, 400, 1000, 2500])
+
+    def test_picking(self):
+        with tempfile.TemporaryDirectory() as d:
+            t = tv.Tv(None, None, Path(d), lambda: None, lambda f: None)
+            begun = []
+            t._restart_live = lambda: begun.append(t.audio)
+            t.state, t.channel, t.program = "live", 20, 1
+            t.ts.pat, t.ts.vct = [1, 2], {1: {"name": "A"}, 2: {"name": "B"}}
+            t.ts.pmt = {1: {"tracks": [{"pid": 52, "lang": "eng", "kind": ""}, {"pid": 53, "lang": "spa", "kind": ""}], "captions": []}}
+            self.assertEqual(t.info()["audio"], 52)
+            asyncio.run(t.set_audio(52))                       # playing already
+            self.assertEqual(begun, [])
+            asyncio.run(t.set_audio(53))
+            self.assertEqual((begun, t.info()["audio"]), ([53], 53))
+            with self.assertRaises(ValueError):
+                asyncio.run(t.set_audio(99))
+            t.rate = {"packets_s": 1, "bad_pct": 0.0, "mbps": 1}
+            t._on_tick()
+            self.assertEqual(t.audio, 53)
+            t.ts.pmt[1]["tracks"].pop()                        # the show with a second language is over
+            t._on_tick()
+            for x in threading.enumerate():
+                if x.name == "tv-sound":
+                    x.join()
+            self.assertEqual((begun, t.info()["audio"]), ([53, None], 52))
+            asyncio.run(t.set_audio(52))
+            asyncio.run(t.select(2))
+            self.assertIsNone(t.audio)
 
 
 class Places(unittest.TestCase):

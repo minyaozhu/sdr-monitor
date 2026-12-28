@@ -97,6 +97,8 @@ class TsMonitor:
         self.skipped = 0                             # bytes dropped to find the packet boundaries
         self.pat: List[int] = []
         self.vct: Dict[int, dict] = {}
+        self.pmt: Dict[int, dict] = {}               # program -> its sound tracks and captions (parse_pmt)
+        self._pmt_pids: Dict[int, int] = {}          # PID -> the program whose map it carries
         self._sec: Dict[int, bytearray] = {}
         self._rest = b""
 
@@ -118,7 +120,7 @@ class TsMonitor:
         ok = (a[:, 0] == 0x47) & ((a[:, 1] & 0x80) == 0)   # sync byte there, and no uncorrectable error
         self.bad += int(n - ok.sum())
         pid = ((a[:, 1].astype(np.uint16) & 0x1F) << 8) | a[:, 2]
-        for i in np.nonzero(((pid == 0) | (pid == self.PSIP_PID)) & ok)[0]:
+        for i in np.nonzero(np.isin(pid, [0, self.PSIP_PID, *self._pmt_pids]) & ok)[0]:
             self._packet(int(pid[i]), bytes(a[i]))
         return out
 
@@ -167,8 +169,19 @@ class TsMonitor:
             body = s[8:-4]
             progs = [int.from_bytes(body[i:i + 2], "big") for i in range(0, len(body) - 3, 4)]
             self.pat = sorted(p for p in progs if p)
+            self._pmt_pids = {((body[i + 2] & 0x1F) << 8) | body[i + 3]: p for i, p in zip(range(0, len(body) - 3, 4), progs) if p}
+            self.pmt = {p: m for p, m in self.pmt.items() if p in self.pat}
+        elif tid == 0x02:                            # PMT: one program's picture and sound
+            program, m = parse_pmt(s)
+            if program in self.pat:
+                self.pmt[program] = m
         elif tid in (0xC8, 0xC9):                    # terrestrial / cable virtual channel table
             self.vct.update(parse_vct(s))
+
+    def tracks(self, program: Optional[int]) -> List[dict]:
+        """A program's sound tracks: {pid, lang (ISO 639-2, "" if the station doesn't say), kind}, the usual one first."""
+        said = self.vct.get(program, {}).get("langs", {})      # stations may name the language in the VCT only
+        return [{**t, "lang": t["lang"] or said.get(t["pid"], "")} for t in self.pmt.get(program, {}).get("tracks", [])]
 
     @property
     def programs(self) -> List[dict]:
@@ -193,8 +206,61 @@ def strip_bad(packets: bytes) -> bytes:
     return packets if ok.all() else a[ok].tobytes()
 
 
+AUDIO_TYPES = {0x03, 0x04, 0x0F, 0x11, 0x81, 0x87}       # MPEG, AAC, AC-3 (what US stations send), E-AC-3
+KINDS = {2: "description", 3: "clear speech"}            # AC-3's bsmod: for blind and for hard-of-hearing viewers
+
+
+def _descriptors(d: bytes):
+    while len(d) >= 2 and len(d) >= 2 + d[1]:
+        yield d[0], d[2:2 + d[1]]
+        d = d[2 + d[1]:]
+
+
+def _lang(b: bytes) -> str:
+    """Three letters, or "" for none and for ISO 639's "undetermined", "no language" and the like."""
+    t = b.decode("latin-1").lower()
+    return t if len(t) == 3 and t.isascii() and t.isalpha() and t not in ("und", "zxx", "mul", "mis") else ""
+
+
+def _ac3(d: bytes) -> tuple:
+    """ATSC A/52's AC-3 audio descriptor -> (language, kind)."""
+    if len(d) < 3:
+        return "", ""
+    bsmod, channels = d[2] >> 5, (d[2] >> 1) & 0x0F
+    i = 5 + (channels == 0)                         # after langcod (two for 1+1 sound) and mainid / asvcflags
+    if len(d) <= i:
+        return "", KINDS.get(bsmod, "")
+    i += 1 + (d[i] >> 1)                            # the text
+    return _lang(d[i + 1:i + 4]) if len(d) > i and d[i] & 0x80 else "", KINDS.get(bsmod, "")
+
+
+def parse_pmt(s: bytes) -> tuple:
+    """A program map section -> (program number, {tracks: [{pid, lang, kind}], captions: [language of each service]})."""
+    program, tracks, captions = int.from_bytes(s[3:5], "big"), [], []
+    i = 12 + (((s[10] & 0x0F) << 8) | s[11]) if len(s) >= 16 else len(s)
+    while i + 5 <= len(s) - 4:
+        kind, pid, n = s[i], ((s[i + 1] & 0x1F) << 8) | s[i + 2], ((s[i + 3] & 0x0F) << 8) | s[i + 4]
+        t = {"pid": pid, "lang": "", "kind": ""}
+        said = ""
+        for tag, d in _descriptors(s[i + 5:min(i + 5 + n, len(s) - 4)]):
+            if tag == 0x0A and len(d) >= 4:          # ISO 639 language, and what the track is for
+                t["lang"] = _lang(d[:3])
+                t["kind"] = t["kind"] or {2: KINDS[3], 3: KINDS[2]}.get(d[3], "")
+            elif tag == 0x81:
+                said, k = _ac3(d)
+                t["kind"] = t["kind"] or k
+            elif tag == 0x86 and d:                  # caption services, in the video's
+                captions = [_lang(d[j:j + 3]) for j in range(1, 1 + 6 * (d[0] & 0x1F), 6) if len(d) >= j + 6 and d[j + 3] & 0x80]
+        t["lang"] = t["lang"] or said
+        if kind in AUDIO_TYPES:
+            tracks.append(t)
+        i += 5 + n
+    return program, {"tracks": tracks, "captions": captions}
+
+
 def parse_vct(s: bytes) -> Dict[int, dict]:
-    """ATSC A/65 virtual channel table section -> {program_number: {name, major, minor, service_type, hidden}}."""
+    """ATSC A/65 virtual channel table section -> {program_number: {name, major, minor, service_type, hidden,
+    langs: {PID: language} of its sound (the service location descriptor)}}."""
     out = {}
     if len(s) < 14:
         return out
@@ -208,8 +274,14 @@ def parse_vct(s: bytes) -> Dict[int, dict]:
         prog = int.from_bytes(s[i + 24:i + 26], "big")
         flags = int.from_bytes(s[i + 26:i + 28], "big")
         dlen = int.from_bytes(s[i + 30:i + 32], "big") & 0x3FF
+        langs = {}
+        for tag, d in _descriptors(s[i + 32:min(i + 32 + dlen, len(s) - 4)]):
+            if tag == 0xA1:
+                for j in range(3, len(d) - 5, 6):
+                    if d[j] in AUDIO_TYPES:
+                        langs[((d[j + 1] & 0x1F) << 8) | d[j + 2]] = _lang(d[j + 3:j + 6])
         out[prog] = {"name": name, "major": major, "minor": minor, "service_type": flags & 0x3F,
-                     "hidden": bool(flags & 0x1000)}
+                     "hidden": bool(flags & 0x1000), "langs": langs}
         i += 32 + dlen
     return out
 
@@ -243,14 +315,15 @@ def missing_tools() -> List[str]:
     return out
 
 
-def video_args(program: int, ff: str) -> List[str]:
-    """ffmpeg reading the transport stream on stdin and keeping one program, deinterlaced, as H.264 + AAC."""
+def video_args(program: int, ff: str, audio: Optional[int] = None) -> List[str]:
+    """ffmpeg reading the transport stream on stdin and keeping one program, deinterlaced, as H.264 + AAC. audio: the
+    PID of the sound track, else the program's first. Captions stay in the picture's data, where the page finds them."""
     # Not +discardcorrupt: a PES packet with a gap in it (strip_bad took out a packet) would be thrown away whole,
     # i.e. a whole picture or a few hundred ms of sound; kept, the MPEG-2 decoder patches the picture from its
     # neighbours and the AC-3 decoder loses only the frame that was hit (on a 58 s dump of channel 20: 3243
     # pictures and 54.0 s of sound, against 3031 and 51.5 s with +discardcorrupt)
     return [ff, "-hide_banner", "-loglevel", "error", "-fflags", "+genpts", "-err_detect", "ignore_err",
-            "-f", "mpegts", "-i", "pipe:0", "-map", f"0:p:{program}:v:0", "-map", f"0:p:{program}:a:0?",
+            "-f", "mpegts", "-i", "pipe:0", "-map", f"0:p:{program}:v:0", "-map", f"0:i:{audio}?" if audio else f"0:p:{program}:a:0?",
             "-vf", "yadif=deint=interlaced,scale=-2:'min(720,ih)'", "-c:v", "libx264", "-preset", "veryfast",
             "-force_key_frames", "expr:gte(t,n_forced*2)",
             # an AC-3 frame lost to reception leaves a hole in the sound's timeline; Chrome plays sound back to back
@@ -349,6 +422,7 @@ class Tv:
         self.error = None
         self.channel: Optional[int] = None
         self.program: Optional[int] = None
+        self.audio: Optional[int] = None              # the sound track picked (its PID); None: the program's first
         self.home = None                              # (band, tuner centre) to go back to
         self.prev = (None, None)                      # the focus and owner to go back to
         self.held = False
@@ -378,13 +452,20 @@ class Tv:
         progs = self.ts.programs if self.state in ("searching", "live") else []
         return {"state": self.state, "error": self.error, "channel": self.channel,
                 "center_hz": channel_center_hz(self.channel) if self.channel else None,
-                "program": self.program, "programs": progs, "since": self.started, **self.rate,
+                "program": self.program, "programs": progs, **self._sound(), "since": self.started, **self.rate,
                 "recording": self.recording, "scan": self.scan, "missing": missing_tools(),
                 "live": (self.live_dir / "live.m3u8").exists() and self.state == "live",
                 "stations": self.stations(), "names": self.names,
                 "iq": self.iq,
                 "dropped": {"live": self._live.dropped if self._live else 0,
                             "rec": self._rec.dropped if self._rec else 0}}
+
+    def _sound(self) -> dict:
+        """The program's sound tracks, the one playing, and the languages of its captions where the station says."""
+        on = self.state in ("searching", "live")
+        tracks = self.ts.tracks(self.program) if on else []
+        return {"tracks": tracks, "audio": self.audio or (tracks[0]["pid"] if tracks else None),
+                "captions": self.ts.pmt.get(self.program, {}).get("captions", []) if on else []}
 
     def channel_spectrum(self) -> Optional[dict]:
         """The channel's latest power spectrum from tv_iq (1024 bins over 8 MHz around center_hz, lowest RF first,
@@ -466,7 +547,7 @@ class Tv:
             if self.state == "scanning":
                 raise ValueError("a station search is running")
             await asyncio.to_thread(self._stop_pipeline)
-            self.state, self.error, self.channel, self.program = "tuning", None, channel, program
+            self.state, self.error, self.channel, self.program, self.audio = "tuning", None, channel, program, None
             self.started = time.time()
             try:
                 await self._take_tuner(center)
@@ -518,8 +599,19 @@ class Tv:
             raise ValueError("the TV is off")
         if program not in {p["program"] for p in self.ts.programs}:
             raise ValueError(f"program {program} isn't on channel {self.channel}")
-        self.program = program
+        self.program, self.audio = program, None
         await asyncio.to_thread(self._restart_live)
+
+    async def set_audio(self, pid: int):
+        """Another sound track. A recording under way keeps the one it began with."""
+        if self.state != "live":
+            raise ValueError("start watching first")
+        tracks = self.ts.tracks(self.program)
+        if pid not in {t["pid"] for t in tracks}:
+            raise ValueError("this program doesn't have that sound track now")
+        if pid != (self.audio or tracks[0]["pid"]):
+            self.audio = pid
+            await asyncio.to_thread(self._restart_live)
 
     async def set_recording(self, on: bool):
         if on:
@@ -635,6 +727,11 @@ class Tv:
         self._bad_since = (self._bad_since or time.time()) if bad is not None and bad >= BAD_PCT else None
         progs = [p for p in self.ts.programs if p["kind"] == "tv"]
         self._remember(progs)
+        tracks = self.ts.tracks(self.program)
+        if self.state == "live" and self.audio and tracks and self.audio not in {t["pid"] for t in tracks}:
+            log.info("tv: the sound track picked has ended; back to the usual one")
+            self.audio = None
+            threading.Thread(target=self._restart_live, daemon=True, name="tv-sound").start()    # not here: it waits for ffmpeg
         if self.state != "searching" or not progs or (bad if bad is not None else 100) > 20:
             return
         if self.program not in {p["program"] for p in progs}:
@@ -660,7 +757,7 @@ class Tv:
             # Fragmented-MP4 segments, not MPEG-TS: from TS, hls.js rebuilds the AAC header itself and labels plain
             # AAC as HE-AAC (mp4a.40.5) for Chrome, whose decoder a few seconds in then plays every frame an octave
             # low, i.e. muffled, unintelligible speech. In fMP4 hls.js passes ffmpeg's own header (mp4a.40.2) through.
-            cmd = video_args(self.program, ffmpeg_path()) + [
+            cmd = video_args(self.program, ffmpeg_path(), self.audio) + [
                 "-b:v", "3500k", "-maxrate", "4500k", "-bufsize", "9000k",
                 "-f", "hls", "-hls_time", "2", "-hls_list_size", "8",
                 "-hls_flags", "delete_segments+independent_segments+omit_endlist",
@@ -675,7 +772,7 @@ class Tv:
         stamp = time.strftime("%Y%m%d-%H%M%S")
         f = self.rec_dir / f"{stamp}-ch{self.channel}-{label}.mp4"
         # fragmented MP4: a recording cut short (sdrapp killed, power) still plays up to where it stopped
-        cmd = video_args(self.program, ffmpeg_path()) + [
+        cmd = video_args(self.program, ffmpeg_path(), self.audio) + [
             "-crf", "21", "-movflags", "+frag_keyframe+empty_moov+default_base_moof", str(f)]
         meta = {"file": f.name, "channel": self.channel, "program": self.program, "label": label,
                 "name": prog.get("name", ""), "started": time.time()}
