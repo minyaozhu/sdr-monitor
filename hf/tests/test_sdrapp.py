@@ -295,6 +295,25 @@ def test_sstv_noise_tolerant_decoder_finds_weak_pictures_and_nothing_in_noise():
     assert sstvdec.decode(_band_noise(120 * r, np.random.default_rng(11)), r) == []
 
 
+def test_sstv_short_picture_in_a_long_noisy_capture():
+    """The line rate comes from the part with the picture when the whole recording doesn't show it: mains noise repeats
+    every 225 ms, by Martin M2's 226.8, and hid four good 58 s pictures in 110-120 s captures (27 Dec 2026)."""
+    import sstv
+    from sdrapp import sstvdec
+    r, rng = sstvmon.RATE, np.random.default_rng(4)
+    img = rng.integers(0, 255, (256, 320, 3)).astype(np.uint8)
+    s = sstv.encode(img, sstv.Mode.MARTIN_2, r).astype(float)
+    n = len(s) + 60 * r
+    a = _band_noise(n, rng) * (1 + 3 * ((np.arange(n) / r * 120) % 1 < 0.15))
+    a[30 * r:30 * r + len(s)] += s / s.std() * 4
+    _, like = sstvdec.frequency_track(a, r)
+    found = sstvdec.find_mode_in_part(like, r)
+    assert found["mode"].name == "Martin M2" and abs(found["period"] * 1000 - 226.798) < 0.02
+    (im,) = sstvdec.decode(a, r)
+    assert im.info["sstv_mode"] == "Martin M2" and im.info["sstv_lines"] >= 250
+    assert sstvdec.find_mode_in_part(like[:28 * r], r) is None               # the noise before it
+
+
 def test_sstv_decoder_reads_a_picture_right():
     """A clean Martin M1 picture comes back pixel-close, in place (no row or column shift)."""
     import sstv

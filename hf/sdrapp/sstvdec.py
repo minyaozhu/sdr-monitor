@@ -83,6 +83,7 @@ BY_NAME = {m.name: m for m in MODES}
 FOLD_RATE = 2000.0            # Hz: the sync likelihood is folded at 0.5 ms resolution
 DRIFT = 0.004                 # +-0.4 % line-period search
 MIN_CONTRAST = 4.0            # folded sync peak over the folded spread (noise alone: ~2.5)
+PART_SEC = 20.0               # the pieces a recording is searched in when its whole length shows no picture
 MIN_LINES = 24                # syncs that must match for a picture
 MAX_GAP = 16                  # lines without a fitting sync that still don't split a picture
 
@@ -211,6 +212,31 @@ def find_mode(like, rate, modes=MODES) -> Optional[dict]:
     i = int(np.argmax(box))
     contrast = (box[i] - np.median(box)) / (np.std(box) + 1e-9)
     return {"mode": m, "period": period, "phase": i / fr, "contrast": float(contrast), "ac": scores[best][0]}
+
+
+def find_mode_in_part(like, rate) -> Optional[dict]:
+    """find_mode where the picture is, for a recording that is mostly noise. Mains noise pulses 120 times a second,
+    so it repeats every 225 ms too, close enough to Martin M2's 226.8 to pull the line period off it when a 58 s
+    picture sits in a 120 s capture. So: PART_SEC pieces, half overlapping; the run of at least two in a row that
+    agree on the mode, with the most contrast; the period and phase from that run alone."""
+    n, runs = int(PART_SEC * rate), []
+    for lo in range(0, len(like) - n + 1, n // 2):
+        f = find_mode(like[lo:lo + n], rate)
+        if not f or f["contrast"] < MIN_CONTRAST:
+            continue
+        last = runs[-1] if runs else None
+        if last and last["mode"] is f["mode"] and lo - last["at"] == n // 2:
+            last.update(at=lo, hi=lo + n, score=last["score"] + f["contrast"], parts=last["parts"] + 1)
+        else:
+            runs.append({"mode": f["mode"], "lo": lo, "at": lo, "hi": lo + n, "score": f["contrast"], "parts": 1})
+    runs = [r for r in runs if r["parts"] >= 2]
+    if not runs:
+        return None
+    r = max(runs, key=lambda r: r["score"])
+    f = find_mode(like[r["lo"]:r["hi"]], rate, [r["mode"]])
+    if f:
+        f["phase"] = (f["phase"] + r["lo"] / rate) % f["period"]     # in the whole recording
+    return f
 
 
 def _line_starts(like, rate, found):
@@ -355,11 +381,12 @@ def decode(audio, rate) -> List[Image.Image]:
     if len(audio) < rate * 5:
         return []
     freq, like = frequency_track(audio, rate)
-    found = find_mode(like, rate)
-    if not found or found["contrast"] < MIN_CONTRAST:
-        return []
-    starts = _line_starts(like, rate, found)
-    if len(starts) < MIN_LINES:
+    for find in (find_mode, find_mode_in_part):
+        found = find(like, rate)
+        starts = _line_starts(like, rate, found) if found and found["contrast"] >= MIN_CONTRAST else []
+        if len(starts) >= MIN_LINES:
+            break
+    else:
         return []
     m = found["mode"]
     im = render(freq, rate, m, starts)
