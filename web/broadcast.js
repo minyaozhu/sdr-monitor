@@ -432,27 +432,41 @@ for (const c of [$('spec'), $('fall')]) {
 
 // ------------------------------------------------------------------ the receiver
 let going = Promise.resolve();
+// AM sync is silent below about 8 dB SNR: radiod mutes it, having no carrier to lock to. Plain AM plays there until the signal is up again
+const sync = {am: false, since: 0, good: 0}, radioMode = (mode) => (mode === 'sam' && sync.am ? 'am' : mode);
+function followSync(c) {                                 // c: the channel's status, once a second while listening
+  const p = st.tuned; if (!p || p.mode !== 'sam' || c.ssrc !== st.ch) return;
+  sync.good = c.snr_db >= 10 ? sync.good + 1 : 0;
+  if (sync.am ? sync.good < 5 : Date.now() - Math.max(audio.at, sync.since) < 1000) return;
+  sync.am = !sync.am; sync.good = 0; sync.since = Date.now() + 3000; const job = st.job;          // 3 s for the change to land
+  going = going.then(async () => {
+    if (job !== st.job || !st.ch) return;
+    try { await api('PATCH', `/api/channels/${st.ch}`, {freq_hz: p.freq, mode: radioMode(p.mode), filter_hz: p.filter || []}); sync.since = Date.now(); } catch (e) { /* the next look tries again */ }
+  });
+}
 // again: the channel was lost (the monitor restarted): make it anew, without taking the B210 from whoever has it now
 function tune(freq, mode, listen, filter = null, again = false) {
   if (isDab(freq)) { tuneDab(freq, st.tuned && st.tuned.sid); return; }
   const fm = isFm(freq), b = groupOf(freq);
   if (fm ? freq < BC.fm[0] - 0.7e6 || freq > BC.fm[1] + 0.3e6 : freq < 150e3) { note(`This tab covers 150 kHz–30 MHz and ${(BC.fm[0] / 1e6 - 0.6).toFixed(1)}–${(BC.fm[1] / 1e6 + 0.1).toFixed(0)} MHz${dabWanted() === 'on' ? ', and the DAB+ channels 5A–13F' : ''}`, true); return; }
   if (fm) mode = 'wfm'; else if (mode === 'wfm') mode = 'am';
+  if (!st.tuned || st.tuned.freq !== freq || st.tuned.mode !== mode) sync.am = false;
+  sync.good = 0; sync.since = Date.now() + 3000;
   const job = ++st.job; st.stereoAt = 0; st.tuned = {freq, mode, filter}; if (listen && !again && b !== st.group) setGroup(b); drawRx(); drawList(); if (st.view) { placeNames(); draw(false); }
   if (listen) wake();
   going = going.then(async () => {
     if (job !== st.job) return;                          // a later click or turn is on its way
-    const body = {freq_hz: freq, mode, filter_hz: filter || []};
+    const body = {freq_hz: freq, mode: radioMode(mode), filter_hz: filter || []};
     try {
       if (!again && (listen || (fm && !covers(freq)))) { if (fm && !covers(freq)) coming = Date.now() + 15000; await claim(freq); }
       if (st.ch && st.chFm !== fm) { const old = st.ch; dropAudio(); st.ch = null; api('DELETE', `/api/channels/${old}`).catch(() => {}); }          // the other radio's
       if (st.ch) { try { await api('PATCH', `/api/channels/${st.ch}`, body); } catch (e) { if (e.status !== 404) throw e; st.ch = null; } }
       if (!st.ch) {
-        st.ch = (await api('POST', '/api/channels', {freq_hz: freq, mode, band: fm ? 'vhf' : 'hf', label: 'broadcast', ...(again ? {keep_tuner: true} : {})})).ssrc; st.chFm = fm;
+        st.ch = (await api('POST', '/api/channels', {freq_hz: freq, mode: body.mode, band: fm ? 'vhf' : 'hf', label: 'broadcast', ...(again ? {keep_tuner: true} : {})})).ssrc; st.chFm = fm;
         if (filter) await api('PATCH', `/api/channels/${st.ch}`, body);
         if (fm) await api('PATCH', `/api/channels/${st.ch}`, {stereo: $('stereo').checked});
       }
-      if (listen) startAudio();
+      sync.since = Date.now(); if (listen) startAudio();
     } catch (e) { coming = 0; note('Could not tune: ' + e.message, true); }
   });
 }
@@ -529,7 +543,7 @@ addEventListener('keydown', (e) => {                     // ← → when the pag
   e.preventDefault(); move(e.key === 'ArrowLeft' ? -1 : 1);
 });
 
-const audio = {ctx: null, gain: null, ws: null, next: 0, ch: null, den: null, rate: 0};
+const audio = {ctx: null, gain: null, ws: null, next: 0, ch: null, den: null, rate: 0, at: 0};       // at: when sound last came
 $('nr').value = keep.get('denoise', '0'); $('nr').addEventListener('change', () => { keep.set('denoise', $('nr').value); if (audio.den) audio.den.floor = +$('nr').value; });
 $('vol').value = keep.get('vol', '1'); $('vol').addEventListener('input', () => { keep.set('vol', $('vol').value); loud(); });
 let talk = null;                                         // the transcript (transcript.js)
@@ -670,10 +684,10 @@ async function scanDab() {
 }
 function startAudio() {
   if (audio.ws && audio.ch === st.ch && st.listening) return;             // tuned along: the same stream goes on
-  dropAudio(); talk.stop(); wake(); audio.next = 0; audio.ch = st.ch; audio.den = null;
+  dropAudio(); talk.stop(); wake(); audio.next = 0; audio.ch = st.ch; audio.den = null; audio.at = Date.now();
   const s = audio.ws = new WebSocket(wsUrl(`/ws/audio/${st.ch}`)); s.binaryType = 'arraybuffer';
   s.onmessage = (e) => {
-    if (new DataView(e.data).getUint32(0, true) >>> 31) st.stereoAt = Date.now();
+    audio.at = Date.now(); if (new DataView(e.data).getUint32(0, true) >>> 31) st.stereoAt = Date.now();
     if (!hdPlays()) play(e.data);
   };
   s.onclose = (e) => { if (audio.ws !== s) return; audio.ws = null; if (e.code === 4404) st.ch = null; setTimeout(() => { if (st.listening && !audio.ws && st.tuned) tune(st.tuned.freq, st.tuned.mode, true, st.tuned.filter, true); }, 1000); };
@@ -688,7 +702,7 @@ async function level() {
   if (st.listening && st.chFm && Date.now() - st.stereoAt < 1000 && Math.abs(grid('fm', st.tuned.freq) - st.tuned.freq) < 1) st.stereo[stKey(st.tuned.freq)] = {stereo: true};
   if (st.tuned && isDab(st.tuned.freq)) { dabLevel(); return; }
   if (!st.ch || !st.listening) { $('lvl').style.width = 0; $('lvlText').textContent = '—'; return; }
-  try { const c = await api('GET', `/api/channels/${st.ch}/status`), p = c.power_db; $('lvl').style.width = p == null ? 0 : clamp((p + 130) / 90 * 100, 0, 100) + '%'; $('lvlText').textContent = c.parked ? 'The B210 is elsewhere: press the station again' : p == null ? '—' : `${p.toFixed(0)} dB · SNR ${c.snr_db == null ? '—' : c.snr_db.toFixed(0) + ' dB'}`; } catch (e) { /* restarting */ }
+  try { const c = await api('GET', `/api/channels/${st.ch}/status`), p = c.power_db; $('lvl').style.width = p == null ? 0 : clamp((p + 130) / 90 * 100, 0, 100) + '%'; $('lvlText').textContent = c.parked ? 'The B210 is elsewhere: press the station again' : p == null ? '—' : `${p.toFixed(0)} dB · SNR ${c.snr_db == null ? '—' : c.snr_db.toFixed(0) + ' dB'}${sync.am && st.tuned.mode === 'sam' ? ' · too weak for sync: plain AM' : ''}`; followSync(c); } catch (e) { /* restarting */ }
 }
 setInterval(level, 1000);
 
