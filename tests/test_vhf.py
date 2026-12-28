@@ -13,7 +13,7 @@ from types import SimpleNamespace as NS
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "vhf"))
-from sdrapp import adsb1090, dab, dab_dec, dmr, fftsize, hd_dec, hdradio, incidents, iqscope, jobs, p25, panels, region, sessions, tv, zoom  # noqa: E402
+from sdrapp import adsb1090, dab, dab_dec, dmr, fftsize, hd_dec, hdradio, incidents, iqscope, jobs, nxdn, p25, panels, region, sessions, tv, zoom  # noqa: E402
 
 
 class P25Fallback(unittest.TestCase):
@@ -373,7 +373,7 @@ class Dmr(unittest.TestCase):
                 w.setparams((1, 2, 24000, 0, "NONE", ""))
                 w.writeframes(bytes(4800))
             old = dmr.is_dmr, dmr.decode
-            dmr.is_dmr, dmr.decode = lambda a, r: True, lambda a, r: {"calls": [], "encrypted": [], "unknown": [], **got}
+            dmr.is_dmr, dmr.decode = lambda a, r, m=0: True, lambda a, r: {"calls": [], "encrypted": [], "unknown": [], **got}
             try:
                 rows = vs.Transcriber().dmr({"t0": 1.0, "t1": 3.0, "freq_hz": 451.975e6, "peak_db": 20, "wav": str(wav)}, None, 24000, vs.UHF)
             finally:
@@ -390,6 +390,37 @@ class Dmr(unittest.TestCase):
         for key, enc in (("encrypted", True), ("unknown", False)):
             rows, wavs, page = self.rows({key: [1]})
             self.assertEqual((wavs, rows[0]["kind"], page[0]["enc"], page[0]["mode"]), ([], "digital", enc, "DMR"))
+
+    def test_a_likely_match_without_a_call_keeps_the_recording(self):
+        import voice_session as vs
+        with tempfile.TemporaryDirectory() as d:
+            wav = Path(d) / "a.wav"
+            wav.write_bytes(b"x")
+            old = dmr.is_dmr, dmr.decode, nxdn.decode, vs.looks_digital
+            none = {"calls": [], "encrypted": [], "unknown": []}
+            dmr.is_dmr, dmr.decode = lambda a, r, m=dmr.SYNC_MATCH: m < dmr.SYNC_MATCH, lambda a, r: none
+            nxdn.decode, vs.looks_digital = lambda a, r: none, lambda a, r: True
+            rec, t = {"t0": 1.0, "t1": 3.0, "freq_hz": 452.26875e6, "peak_db": 20, "wav": str(wav)}, vs.Transcriber()
+            try:
+                self.assertIsNone(t.dmr(rec, None, 24000, vs.UHF))
+                self.assertTrue(wav.exists() and not t.dmr_hz)
+                nxdn.decode = lambda a, r: {**none, "encrypted": [None]}        # the same recording as an encrypted NXDN call
+                (row,) = t.dmr(rec, None, 24000, vs.UHF)
+                self.assertEqual((row["mode"], row["kind"], row["enc"], wav.exists()), ("NXDN", "digital", True, False))
+                self.assertIn(452.26875e6, t.dmr_hz)
+            finally:
+                dmr.is_dmr, dmr.decode, nxdn.decode, vs.looks_digital = old
+
+    def test_nxdn_counts_as_clear_only_when_the_call_message_says_so(self):
+        voice = "15:25:04 Sync: NXDN48  RTCH Voice  RAN 51 PF 1/4\n" * 12
+        call = " Group Call - Half Duplex 4800bps/EHR (00) - Src=51254 - Dst/TG=51210 \n"
+        s = nxdn.read_log(voice + call)
+        self.assertEqual((s["voice"], s["clear"], s["enc"], s["tg"], s["src"]), (12, True, False, 51210, 51254))
+        self.assertFalse(nxdn.read_log(voice)["clear"])                                     # no call message: unknown
+        self.assertFalse(nxdn.read_log(voice + " Group Call - Transmission Release Ex - Src=1 - Dst/TG=2 \n")["clear"])
+        for cipher in ("Scrambler", "DES", "AES", "Unknown Cipher Type"):
+            s = nxdn.read_log(voice + call + f"  \x1b[33m{cipher} - Key ID: 1\n" + call)
+            self.assertEqual((s["enc"], s["clear"]), (True, False), cipher)
 
     def test_two_calls_at_once_are_two_recordings(self):
         quiet = np.zeros(8000, np.int16)

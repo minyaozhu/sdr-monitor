@@ -13,7 +13,7 @@ and keeps the windows still in view. In each window it:
     records its audio;
   * cuts out each transmission by its carrier, saves it as a WAV, and transcribes it on-device with
     Whisper (mlx-whisper, large-v3-turbo). Transmissions that look digital (P25, DMR) are logged but not
-    transcribed, except UHF's DMR: calls sent in the clear are decoded (sdrapp/dmr.py), encrypted ones only
+    transcribed, except UHF's DMR and NXDN: calls sent in the clear are decoded (sdrapp/dmr.py, nxdn.py), encrypted ones only
     logged, and control channels and idle repeaters not kept;
   * drops channels whose carrier never goes away (receiver spurs, not voice), and never opens --ignore ones.
 
@@ -109,7 +109,7 @@ class Profile:
     sideband_hz: float = 0.0     # a carrier this close to one sideband_db stronger is that one's sideband
     sideband_db: float = 10.0
     voiced_check: bool = False   # skip Whisper when too little of it is voiced (digital_check does this too)
-    dmr: bool = False            # decode DMR calls that aren't encrypted (sdrapp/dmr.py)
+    dmr: bool = False            # decode DMR and NXDN calls that aren't encrypted (sdrapp/dmr.py, nxdn.py)
 
 
 # Airband AM on the region's raster: 25 kHz in the US, 8.33 kHz (25 / 3: every 25 kHz channel is on it too) in
@@ -307,24 +307,28 @@ class Transcriber(threading.Thread):
         super().__init__(daemon=True)
         self.q = queue.Queue()
         self.done = 0
-        self.dmr_hz = set()           # channels whose last transmission was DMR (the pages don't play their raw buzz)
+        self.dmr_hz = set()           # channels whose last transmission was DMR or NXDN (the pages don't play their raw buzz)
 
     def dmr(self, rec, a, rate, prof):
-        """A DMR recording -> the rows to log for it, one per call; None if it isn't DMR. The recording becomes
-        the decoded speech. An encrypted call keeps its row but not its recording; with no voice in it (a control
-        channel, an idle repeater) neither is kept."""
-        from sdrapp import dmr
+        """A DMR or NXDN recording -> the rows to log for it, one per call; None if it is neither. The recording becomes
+        the decoded speech. An encrypted call keeps its row but not its recording; with no voice in it (a DMR control
+        channel, an idle repeater) neither is kept. Where the match is only likely, no call found = None: the
+        recording stays, logged as any other."""
+        from sdrapp import dmr, nxdn
         wav = Path(rec["wav"])
-        if not dmr.is_dmr(a, rate):
-            self.dmr_hz.discard(rec["freq_hz"])
-            return None
+        mode, sure = "DMR", dmr.is_dmr(a, rate)
+        got = dmr.decode(a, rate) if sure or dmr.is_dmr(a, rate, dmr.SYNC_MAYBE) else {}
+        if not sure and not any(got.values()):
+            mode, got = "NXDN", nxdn.decode(a, rate) if looks_digital(a, rate) else {}
+            if not any(got.values()):
+                self.dmr_hz.discard(rec["freq_hz"])
+                return None
         self.dmr_hz.add(rec["freq_hz"])
-        got = dmr.decode(a, rate)
         rows = []
         for c in got["calls"]:
             speech = c["audio"]
             path = wav if not rows else wav.with_name(f"{wav.stem}_s{c['slot']}.wav")
-            row = {**rec, "wav": str(path), "rate": dmr.RATE, "kind": "voice", "mode": "DMR", "slot": c["slot"],
+            row = {**rec, "wav": str(path), "rate": dmr.RATE, "kind": "voice", "mode": mode, "slot": c["slot"],
                    "tg": c["tg"], "src": c["src"], "voice_sec": round(len(speech) / dmr.RATE, 1), "text": "", "text_atc": ""}
             if voiced_share(speech, dmr.RATE) >= VOICED_MIN:
                 row.update(transcribe(speech, dmr.RATE, prof.prompt))
@@ -334,7 +338,7 @@ class Transcriber(threading.Thread):
             rows.append(row)
         if not rows:
             if got["encrypted"] or got["unknown"]:
-                rows = [{**rec, "kind": "digital", "mode": "DMR", "enc": bool(got["encrypted"]), "text": "", "text_atc": ""}]
+                rows = [{**rec, "kind": "digital", "mode": mode, "enc": bool(got["encrypted"]), "text": "", "text_atc": ""}]
             wav.unlink(missing_ok=True)
         return rows
 

@@ -22,6 +22,8 @@ from .p25 import DSD_FME
 
 SYNC = ("755FD7DF75F7", "7F7D5DD57DFD", "77D55F7DFD77", "5D577F7757FF", "7DFFD5F55D5F", "D5D7F77FD757")
 SYNC_MATCH = 0.88
+SYNC_MAYBE = 0.82                # worth asking dsd-fme: 1,791 DMR recordings of Nov-Dec 2026 matched this well, only 532 of
+                                 # them above SYNC_MATCH; but so do some short data bursts that aren't DMR
 SYNC_MIN = 2                     # this many sync words in a recording = DMR
 VOICE_MIN = 6                    # voice bursts (60 ms each) in a slot: one superframe, the least that holds a call
 RATE = 8000                      # dsd-fme's speech
@@ -41,7 +43,7 @@ def _template(word: str, rate: int) -> np.ndarray:
     return x / np.linalg.norm(x)
 
 
-def is_dmr(a: np.ndarray, rate: int) -> bool:
+def is_dmr(a: np.ndarray, rate: int, match: float = SYNC_MATCH) -> bool:
     """Does this FM audio carry DMR sync words?"""
     from scipy.signal import fftconvolve
     x = a.astype(np.float64)
@@ -54,16 +56,22 @@ def is_dmr(a: np.ndarray, rate: int) -> bool:
         c = fftconvolve(x, t[::-1], "valid")
         e = fftconvolve(x * x, one, "valid") - fftconvolve(x, one, "valid") ** 2 / len(t)
         m = np.abs(c) / np.sqrt(np.maximum(e, 1e-3 * np.median(np.abs(e)) + 1e-9))
-        at = np.flatnonzero(m > SYNC_MATCH)
+        at = np.flatnonzero(m > match)
         n += int(len(at) > 0) + int((np.diff(at) > gap).sum())
         if n >= SYNC_MIN:
             return True
     return False
 
 
+def most_common(x: list):
+    """What came through most often (None of nothing): one garbled message doesn't name the call."""
+    return max(x, key=x.count) if x else None
+
+
 def read_log(text: str) -> dict:
     """What dsd-fme printed -> {slot: {"voice": bursts, "enc": bool, "clear": bool, "tg", "src"}}."""
     slots = {s: {"voice": 0, "enc": False, "clear": False, "tg": None, "src": None} for s in (1, 2)}
+    who = {1: [], 2: []}
     for line in re.sub(r"\x1b\[[0-9;]*m", "", text).splitlines():
         if m := re.search(r"\[SLOT(\d)\].*\| VC\d", line):
             slots[int(m[1])]["voice"] += 1
@@ -74,7 +82,10 @@ def read_log(text: str) -> dict:
             for s in about:
                 s["enc"] = True
         elif (m := re.search(r"TGT=(\d+) SRC=(\d+) .*\bCall\b", line)) and named and "ERR" not in line:
-            about[0].update(clear=True, tg=int(m[1]), src=int(m[2]))
+            about[0]["clear"] = True
+            who[int(named[1])].append((int(m[1]), int(m[2])))
+    for s, x in who.items():
+        slots[s]["tg"], slots[s]["src"] = most_common(x) or (None, None)
     return slots
 
 

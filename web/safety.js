@@ -24,11 +24,12 @@ const el = (tag, attrs = {}, parent) => {
 const hms = (t) => new Date(t * 1000).toLocaleTimeString([], {hour12: false});
 const mhz = (f) => (f / 1e6).toFixed(4);
 const esc = (x) => String(x ?? '').replace(/[&<>"]/g, (c) => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'})[c]);
-// DMR (UHF, sdrapp/dmr.py): calls in the clear are decoded to speech, encrypted ones only logged
-const digitalNote = (r) => (r.mode === 'DMR' ? (r.enc ? 'encrypted DMR call (not decoded)' : 'DMR call, not decoded: it never said whether it was encrypted')
+// DMR and NXDN (UHF, sdrapp/dmr.py, nxdn.py): calls in the clear are decoded to speech, encrypted ones only logged
+const decoded = (r) => r.mode === 'DMR' || r.mode === 'NXDN';
+const digitalNote = (r) => (decoded(r) ? (r.enc ? `encrypted ${r.mode} call (not decoded)` : `${r.mode} call, not decoded: it never said whether it was encrypted`)
   : 'digital transmission (not decoded)');
 const secs = (r) => (r.voice_sec ?? r.t1 - r.t0).toFixed(1);
-const dmrName = (r) => (r.mode === 'DMR' ? ` · DMR${r.tg != null ? ' TG ' + r.tg : ''}` : '');
+const dmrName = (r) => (decoded(r) ? ` · ${r.mode}${r.tg != null ? ' TG ' + r.tg : ''}` : '');
 const chName = (f) => `${mhz(f)}${psLabel(f) ? ' ' + psLabel(f) : ''}`;
 
 // The same page serves public safety (safety.html), UHF business radio (uhfvoice.html) and marine radio (marine.html): <html data-service>.
@@ -38,7 +39,7 @@ const INCIDENTS = SVC === 'safety', MARINE = SVC === 'marine';      // incidents
 const S = {session: null, raw: [], recs: [], after: -1, status: {}, live: false, sel: null, open: null, follow: true, cursor: null};
 const clips = clipPlayer({
   url: (r) => `/api/${SVC}/clip/${S.session}/${r.clip}`,
-  next: (r) => S.recs.find((x) => x.t0 > r.t0 && visible(x) && !(x.mode === 'DMR' && x.kind === 'digital')) || null,      // play on: the next one in time
+  next: (r) => S.recs.find((x) => x.t0 > r.t0 && visible(x) && !(decoded(x) && x.kind === 'digital')) || null,      // play on: the next one in time
   onStart: () => listenOff(),
   list: '#log, #incTl',
 });
@@ -62,14 +63,14 @@ function visible(r) {
 }
 function drawLog() {
   const items = S.recs.filter(visible).slice(-400).reverse();
-  setHTML($('log'), items.map((r) => `<li data-i="${r.i}" class="${S.sel === r ? 'sel' : ''}">${r.mode === 'DMR' && r.kind === 'digital' ? '<span></span>' : clips.button(r)}<span class="num muted">${hms(r.t0)}</span>
+  setHTML($('log'), items.map((r) => `<li data-i="${r.i}" class="${S.sel === r ? 'sel' : ''}">${decoded(r) && r.kind === 'digital' ? '<span></span>' : clips.button(r)}<span class="num muted">${hms(r.t0)}</span>
     <span class="num muted">${esc(psShort(r.freq_hz))}</span><span class="said${r.kind !== 'digital' && r.text ? '' : ' muted'}">${r.kind === 'digital' ? digitalNote(r) : r.text ? marked(r.text) : '(no words)'}</span>${S.open === r.i ? more(r) : ''}</li>`).join('')
     || '<li class="none muted">Nothing yet.</li>');
 }
 // A clicked line opens: the channel, the other reading, what its codes mean, and its incident
 function more(r) {
   const act = INCIDENTS && psActivity(r.text, r.text_atc), codes = [...new Map([...psCodes(r.text), ...psCodes(r.text_atc)].map((c) => [c[1], c])).values()], inc = I.byI.get(r.i);
-  return `<div class="more"><span>${esc(chName(r.freq_hz))} · ${secs(r)} s · +${r.peak_db} dB${r.tg != null ? ` · DMR talkgroup ${r.tg}, radio ${r.src}, slot ${r.slot}` : ''}</span>${act ? `<span>${esc(act)}</span>` : ''}
+  return `<div class="more"><span>${esc(chName(r.freq_hz))} · ${secs(r)} s · +${r.peak_db} dB${r.tg != null ? ` · ${r.mode} talkgroup ${r.tg}, radio ${r.src}${r.slot ? `, slot ${r.slot}` : ''}` : ''}</span>${act ? `<span>${esc(act)}</span>` : ''}
     ${r.text_atc && r.text_atc !== r.text ? `<span>With ${MARINE ? 'marine' : 'police'} words hinted: “${marked(r.text_atc)}”</span>` : ''}${codes.length ? `<span>${codes.map(([, k, m]) => esc(`${k} = ${m}`)).join(', ')}</span>` : ''}
     ${inc ? `<button type="button" class="toInc" data-id="${esc(inc.id)}">${esc(inc.label)}${inc.place ? ' at ' + esc(inc.place.label) : ''}</button>` : ''}</div>`;
 }
@@ -215,7 +216,7 @@ function speechShare(f) {
     if (Math.abs(r.freq_hz - hz) > NEAR_HZ) continue;
     n++;
     const t = (r.text || '').trim();
-    if (r.kind !== 'digital' && r.mode !== 'DMR' && t && !t.startsWith('(')) words++;   // DMR: a buzz live, see playCalls
+    if (r.kind !== 'digital' && !decoded(r) && t && !t.startsWith('(')) words++;   // DMR: a buzz live, see playCalls
   }
   return (words + 1) / (n + 3);             // a channel not heard yet starts below SPEECH_MIN: it earns its place
 }
@@ -238,7 +239,7 @@ function queueCalls(recs) {
   const mode = $('chan').value, now = Date.now() / 1000;
   for (const r of recs) {
     if (r.kind !== 'voice' || r.t1 < now - 60) continue;
-    if (r.mode !== 'DMR') {
+    if (!decoded(r)) {
       const t = (r.text || '').trim();
       if (mode === 'follow' && r.clip && t && !t.startsWith('(') && !heardLive(r)) calls.queue.push(r);
       continue;
@@ -260,7 +261,7 @@ async function playCalls() {
     if (!got.ok) throw new Error(got.statusText);
     const buf = await audio.ctx.decodeAudioData(await got.arrayBuffer());
     if (calls.rec !== r || !audio.on) return;
-    if (r.mode !== 'DMR') {                                    // DMR comes decoded: no hiss to take off
+    if (!decoded(r)) {                                    // DMR comes decoded: no hiss to take off
       if (!calls.den || calls.rate !== buf.sampleRate) { calls.den = new Denoiser(buf.sampleRate); calls.rate = buf.sampleRate; }
       calls.den.floor = +$('nr').value; buf.copyToChannel(calls.den.run(buf.getChannelData(0)), 0);
     }
@@ -375,6 +376,18 @@ setInterval(async () => {
   try { S.status = (await api(`/api/${SVC}?session=${S.session}`)).status || {}; followTick(); drawChans(); } catch (e) { /* main poll reports */ }
 }, 300);
 
+// UHF is often quiet for minutes, which looks the same as broken: the last call with words, and how many signals
+// without any (data, tones, encrypted calls) have been passed over since.
+function waiting() {
+  if (SVC !== 'uhf' || !S.live) return 'Waiting for speech';
+  if (where && !here()) return 'Not receiving UHF';         // the spectrum says where the B210 is
+  let n = 0, last = null;
+  for (let i = S.recs.length - 1; i >= 0 && !last; i--) {
+    const r = S.recs[i], t = (r.text || '').trim();
+    if (r.kind !== 'digital' && t && !t.startsWith('(')) last = r; else n++;
+  }
+  return `Waiting for speech · ${last ? `last call ${hms(last.t0).slice(0, 5)}` : 'no calls yet'}${n ? ` · ${n} signal${n > 1 ? 's' : ''} skipped${last ? ' since' : ''}` : ''}`;
+}
 function drawChans() {
   const ch = voiceCh(), keyed = S.status.keyed || {}, counts = {};
   for (const r of S.recs) { const f = Math.round(r.freq_hz); counts[f] = (counts[f] || 0) + 1; }
@@ -384,8 +397,8 @@ function drawChans() {
   if (!$('chan').value) $('chan').value = 'follow';
   const cur = freqOf(audio.ssrc);
   $('now').textContent = !audio.on ? '' : calls.rec ? `${psShort(calls.rec.freq_hz)}${dmrName(calls.rec)} · ${hms(calls.rec.t0)}`
-    : isDmr($('chan').value) ? 'DMR: calls play when they end' : cur ? `${psShort(+cur)}${keyed[cur] != null ? ' · on the air' : ''}` : $('chan').value === 'follow' ? 'Waiting for speech' : '';
-  $('now').title = audio.on && $('chan').value === 'follow' ? MARINE ? 'Plays NOAA weather until a ship talks' : 'The first call on a channel, and unencrypted DMR, plays when it ends. Channels without words are skipped' : '';
+    : isDmr($('chan').value) ? 'Digital: calls play when they end' : cur ? `${psShort(+cur)}${keyed[cur] != null ? ' · on the air' : ''}` : $('chan').value === 'follow' ? waiting() : '';
+  $('now').title = audio.on && $('chan').value === 'follow' ? MARINE ? 'Plays NOAA weather until a ship talks' : 'The first call on a channel, and unencrypted DMR or NXDN, plays when it ends. Channels without words are skipped' : '';
 }
 function dropOwn() { own.job++; if (own.ssrc) fetch(`/api/channels/${own.ssrc}`, {method: 'DELETE', keepalive: true}).catch(() => {}); own.ssrc = null; }
 addEventListener('pagehide', dropOwn);

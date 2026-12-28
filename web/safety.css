@@ -39,7 +39,7 @@ h2{margin:0;font-size:15px} .muted{color:var(--muted);font-size:13px} .num{font-
 #cols>section{padding:10px 12px;display:flex;flex-direction:column;gap:8px;min-width:0;min-height:0} #cols>section+section{padding-left:0}
 #scope,#map{flex:1;min-height:200px} #map{border-radius:6px;border:1px solid var(--line);background:var(--water);isolation:isolate}
 .top{min-height:34px} #listen{min-width:84px;font-weight:600} #listen.on{background:var(--good);border-color:var(--good);color:var(--bg)} #chan{flex:0 1 190px;min-width:0;width:130px} #vol{width:76px} #zout,#zin{min-width:34px}
-#note{color:var(--accent)} #now{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:26ch}
+#note{color:var(--accent)} #now{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:26ch} [data-service=uhf] #now{max-width:min(64ch,100%)}
 /* transcript, and beside it (Public safety) the incidents */
 #talk{height:50vh;min-height:260px;display:grid;grid-template-columns:minmax(0,1fr);border-top:1px solid var(--line);background:var(--bar)} #talk.two{grid-template-columns:minmax(0,1.6fr) minmax(0,1fr)}
 #talk>div{display:flex;flex-direction:column;gap:6px;min-width:0;min-height:0;padding:10px 14px 0} #talk>div+div{border-left:1px solid var(--line)}
