@@ -10,6 +10,7 @@
 @media (prefers-color-scheme: dark){:root:not([data-theme="light"]){color-scheme:dark;--bg:#0E151B;--bar:#151F27;--ink:#E4EAEE;--muted:#93A2AE;--line:#2B3843;--accent:#E07BB2;--good:#6CC99A;--bad:#FF6B6B}}
 :root[data-theme="dark"]{color-scheme:dark;--bg:#0E151B;--bar:#151F27;--ink:#E4EAEE;--muted:#93A2AE;--line:#2B3843;--accent:#E07BB2;--good:#6CC99A;--bad:#FF6B6B}
 *{box-sizing:border-box}
+html,body{overscroll-behavior-x:none}      /* two fingers sideways move a spectrum: never the browser's Back */
 html,body{margin:0;height:100%;background:var(--bg);color:var(--ink);font:14px/1.4 -apple-system,BlinkMacSystemFont,"Segoe UI",system-ui,sans-serif}
 .bar{position:sticky;top:0;z-index:5;display:flex;align-items:center;gap:6px 18px;flex-wrap:wrap;padding:0 16px;background:var(--bar);border-bottom:1px solid var(--line);min-height:46px}
 nav{display:flex;gap:2px;flex-wrap:wrap}
