@@ -70,6 +70,15 @@ function note(text, bad) {
 const rows = [];                                         // newest first: {lo, bin, db (above its floor)}
 let zfails = 0;                                          // the zoom feed refused this often in a row: an older backend
 let zws = null, zwant = null, held = null, heldN = 0;
+// HF, unless switched off: each MHz above its own background, as the map and the SSB tab have it, so noise that comes and goes over many MHz
+// doesn't lift the picture. Between the middles of two pieces the background goes in a straight line. A view under 2 MHz has one floor.
+let evenOn = keep.get('even', '1') === '1';
+function aboveFloor(raw, bin) {
+  const n = raw.length, k = evenOn && hf() ? Math.min(Math.floor(n * bin / 1e6), Math.floor(n / 16)) : 1;
+  if (k < 2) { const f = floorOf(raw); return raw.map((x) => x - f); }
+  const w = n / k, fl = Array.from({length: k}, (_, i) => floorOf(raw.subarray(Math.round(i * w), Math.round((i + 1) * w))));
+  return raw.map((x, i) => { const p = clamp((i + 0.5) / w - 0.5, 0, k - 1), a = Math.min(k - 2, Math.floor(p)); return x - fl[a] - (p - a) * (fl[a + 1] - fl[a]); });
+}
 function floorOf(a) { const s = Float32Array.from(a).sort(); return s[Math.floor(s.length * 0.3)]; }
 function setView(lo, hi, lim) {                             // lim: how far it may go; else what the receiver has in front of it
   const w = windowNow(); if (!w) return;
@@ -94,7 +103,7 @@ function openZoom() {
     if (typeof e.data === 'string') { const d = JSON.parse(e.data); st.live = d.live; if (!d.live && !hf()) tuner(); overlay(); return; }
     const v = new DataView(e.data), n = v.getUint32(16, true), raw = new Float32Array(e.data.slice(28), 0, n);
     if (!st.live) { st.live = true; overlay(); }
-    const fl = floorOf(raw), r = {lo: v.getFloat64(4, true), bin: v.getFloat32(12, true), db: raw.map((x) => x - fl)};
+    const bin = v.getFloat32(12, true), r = {lo: v.getFloat64(4, true), bin, db: aboveFloor(raw, bin)};
     const every = +$('speed').value;
     if (held && held.lo === r.lo && held.bin === r.bin) for (let i = 0; i < n; i++) held.db[i] = Math.max(held.db[i], r.db[i]);
     else { held = r; heldN = 0; }
@@ -1160,7 +1169,7 @@ function setRange(k, tuning) {
   st.key = k; keep.set('range', k); drawOpps(); if (!tuning) { st.job++; st.marked = null; }
   for (const b of $('ranges').children) b.setAttribute('aria-pressed', String(b.dataset.k === k));
   if (other) { rows.length = 0; st.now = avg = held = null; st.view = null; st.live = false; closeZoom(); closePanels(); if (shown()) { openZoom(); openPanels(); } }
-  $('surveySecs').value = keep.get('secs.' + radio(), hf() ? '3' : '1.5');
+  drawEven(); $('surveySecs').value = keep.get('secs.' + radio(), hf() ? '3' : '1.5');
   st.D = null; st.sigs = []; $('band').value = ''; finds(); mapNote(); loadSurvey().then(mapNote);
   if (!tuning) {
     const ch = st.ch[k === 'hf' ? 'hf' : 'vhf'], w = windowNow();
@@ -1171,6 +1180,8 @@ function setRange(k, tuning) {
 }
 $('ranges').innerHTML = Object.entries(MAPS).map(([k, r]) => `<button data-k="${k}" title="${r.lo}–${r.hi} MHz">${esc(r.name)}</button>`).join('');
 $('ranges').addEventListener('click', (e) => { const b = e.target.closest('button'); if (b) setRange(b.dataset.k); });
+function drawEven() { $('even').hidden = !hf(); $('even').setAttribute('aria-pressed', String(evenOn)); }
+$('even').addEventListener('click', () => { evenOn = !evenOn; keep.set('even', evenOn ? '1' : '0'); rows.length = 0; st.now = avg = held = null; heldN = 0; drawEven(); redraw(true); });
 $('theme').append(specTheme.button()); specTheme.onChange(() => { redraw(true); drawMap(); });
 
 const shown = () => $('fall').clientWidth > 0 && !document.hidden;           // another tab of the shell: no feeds, the sound goes on
