@@ -127,6 +127,7 @@ function derive() {
   S.laneOf = new Map(S.lanes.map((s, i) => [s.call, i]));
   renderFacts();
   renderLists();
+  if (window.ft8Tones) ft8Tones.update();
 }
 
 // ------------------------------------------------------------------ facts and lists
@@ -386,6 +387,7 @@ function select(r, moveCursor, link) {
   $('dMeta').innerHTML = `${r.band} · ${((r.dial_hz + r.hz) / 1e3).toFixed(3)} kHz · SNR ${r.score.toFixed(0)} · dt ${r.dt.toFixed(1)} s${window.hfListen ? ` · <a href="#" id="dListen" data-band="${esc(r.band)}">listen to ${esc(r.band)}</a>` : ''}${where ? '<br>' + esc(where) : ''}`;
   draw();
   if (window.ft8Scope) ft8Scope.draw();
+  if (window.ft8Tones) ft8Tones.update();
 }
 
 // ------------------------------------------------------------------ one band everywhere
@@ -596,3 +598,23 @@ window.ft8Scope = weakScope({
   onPlace: (b) => { if (window.hfListen) hfListen.play(b); },
   onBand: (b) => setBand(b, 'scope'),
 });
+
+// ------------------------------------------------------------------ one transmission's tones (tonemap.js)
+// The message clicked anywhere on the page, else the strongest of the latest slot in the bands shown.
+window.ft8Tones = toneMap({
+  api: `/api/${PROTO}/tones`,
+  pick: () => {
+    if (S.sel) return {r: S.sel, auto: false};
+    let best = null, t = null;
+    for (let i = S.rows.length - 1; i >= 0; i--) {
+      const r = S.rows[i]; if (t != null && r.t < t) break;
+      t = r.t; if (!best || r.score > best.score) best = r;
+    }
+    return best && {r: best, auto: true};
+  },
+});
+ft8Tones.onLatest = () => {                                 // nothing selected again
+  S.sel = null; S.selLink = false; $('dPhase').hidden = true; $('dTime').textContent = $('dMeaning').textContent = $('dMeta').textContent = '';
+  $('dCall').textContent = '–'; $('dRaw').textContent = 'Click a name on the spectrum, a station on the map or a dot on the timeline.';
+  draw(); ft8Scope.draw(); ft8Tones.update();
+};

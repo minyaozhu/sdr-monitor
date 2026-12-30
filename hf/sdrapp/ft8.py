@@ -24,6 +24,7 @@ from typing import Dict, List, Optional
 import numpy as np
 
 from .config import CONFIG, ROOT, RUNTIME
+from .fttones import ToneMaps
 
 log = logging.getLogger(__name__)
 
@@ -171,12 +172,14 @@ class Feed:
 
 class Ft8:
     """The FT8 (or, with proto=FT4, the FT4) monitor."""
+    tones: Optional[ToneMaps] = None
 
     def __init__(self, radio, rtp, store, proto: Proto = FT8):
         self.radio, self.rtp, self.store, self.proto = radio, rtp, store, proto
         self.feeds: Dict[str, Feed] = {}
         self._task: Optional[asyncio.Task] = None
         self._sem = asyncio.Semaphore(DECODE_JOBS)
+        self.tones = ToneMaps(proto.name)
         self.tmp = CONFIG.data_dir / f"{proto.name}_tmp"
         store.ensure_ft8(proto.name)
 
@@ -272,6 +275,11 @@ class Ft8:
                 seen.add(r["msg"])
                 r["dt"] = round(r["dt"] + trim - TX_START_SEC, 2)     # like WSJT-X: 0 = on time
                 rows.append(r)
+        if rows and self.tones:                    # before the rows are stored: a page that sees one finds its map
+            try:
+                await asyncio.to_thread(self.tones.add, t0, feed.band, audio, rows, TX_START_SEC)
+            except Exception:
+                log.exception("%s tone maps", self.proto.name)
         feed.slots += 1
         feed.decodes += len(rows)
         feed.last_count, feed.last_slot = len(rows), t0

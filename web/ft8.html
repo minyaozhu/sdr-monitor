@@ -5,7 +5,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>FT8 Skywatch</title>
-<link rel="stylesheet" href="weak.css?v=2">
+<link rel="stylesheet" href="weak.css?v=3">
 </head>
 <body>
 <div class="row"><nav class="seg modes" aria-label="Mode"><a href="ft8.html?proto=ft8" data-mode="ft8">FT8</a><a href="ft8.html?proto=ft4" data-mode="ft4">FT4</a><a href="wspr.html" data-mode="wspr">WSPR</a><a href="cw.html" data-mode="cw">CW</a></nav>
@@ -27,7 +27,7 @@
   <span id="listenBox"></span>
   <span id="theme" class="push"></span>
 </div>
-<div class="scoperow"><div id="scope"></div><ul class="panel" id="fallList" aria-label="Decoded in the last slots"></ul></div>
+<div class="scoperow"><div id="scope"></div><div class="sidecol"><ul class="panel" id="fallList" aria-label="Decoded in the last slots"></ul><section class="panel" id="tones" aria-label="Tones of one transmission" hidden></section></div></div>
 <div class="meta">Click a name for its station, a band's header to open that band, an empty place to listen to its band. Drag to pan. After a click here, scroll to zoom</div>
 <section class="panel" aria-label="Replay">
   <div class="row controls">
@@ -52,6 +52,7 @@
 <script src="hflisten.js?v=6"></script>
 <script src="spectheme.js?v=5"></script>
 <script src="weakscope.js?v=2"></script>
-<script src="ft8viz.js?v=23" data-proto="ft8"></script>
+<script src="tonemap.js?v=2"></script>
+<script src="ft8viz.js?v=24" data-proto="ft8"></script>
 </body>
 </html>

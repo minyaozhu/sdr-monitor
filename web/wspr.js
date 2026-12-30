@@ -17,7 +17,7 @@ function gridLL(g) {
   return [lat, lon];
 }
 
-const S = {spots: [], info: null, home: null, sel: null};       // sel: 'call|band' (a station on one band)
+const S = {spots: [], info: null, home: null, sel: null, spot: null};       // sel: 'call|band' (a station on one band); spot: the one of its spots clicked in the list
 // a station's dot or line on the map, or its row in the table, selects it (again: unselects)
 const map = worldMap('#map', {pickLines: true, onPick: (id) => selectId(S.sel === id ? null : id)});
 
@@ -37,8 +37,8 @@ function syncBand(b, from) {
   if (from !== 'listen' && window.hfListen && hfListen.setBand) hfListen.setBand(b);
 }
 window.pageSetBand = setBand;
-function selectId(id) {
-  S.sel = id;
+function selectId(id, spot) {
+  S.sel = id; S.spot = spot || null;
   if (id) syncBand(id.split('|')[1]);
   draw();
   if (window.wsprScope) wsprScope.draw();
@@ -72,6 +72,7 @@ function draw() {
   $('spots').innerHTML = spots.slice(0, 200).map((s) => `<tr data-grid="${esc(s.grid || '')}" data-id="${esc(s.call + '|' + s.band)}"${S.sel === s.call + '|' + s.band ? ' class="sel"' : ''}><td>${utcPtCell(s.t)}</td><td style="color:${bandColor(s.band)}">${s.band}</td>
     <td>${esc(s.call)}</td><td>${esc(s.grid || '')}</td><td>${s.snr}</td><td>${s.km ? Math.round(s.km).toLocaleString() : ''}</td></tr>`).join('')
     || '<tr><td colspan="6" class="shut">No spots in this period.</td></tr>';
+  if (window.wsprTones) wsprTones.update();
 }
 $('spots').addEventListener('click', (e) => {
   const tr = e.target.closest('tr[data-grid]'); if (!tr) return;
@@ -147,8 +148,21 @@ window.wsprScope = weakScope({
             color: bandColor(s.band), score: s.snr, time: utc(s.t)};
   }),
   role: (d) => (S.sel === d.s.call + '|' + d.s.band ? 'a' : ''),
-  pick: (d) => selectId(d.s.call + '|' + d.s.band),
+  pick: (d) => selectId(d.s.call + '|' + d.s.band, d.s),
   passband: () => (window.hfListen && hfListen.freq ? [hfListen.freq + 1380, hfListen.freq + 1620] : null),
   onPlace: (b) => { if (window.hfListen) hfListen.play(b); },
   onBand: (b) => setBand(b, 'scope'),
 });
+
+// ------------------------------------------------------------------ one beacon's tones (tonemap.js)
+// The station clicked anywhere on the page (its latest spot, or the one clicked in the list), else the strongest of the latest slot.
+window.wsprTones = toneMap({
+  api: '/api/wspr/tones',
+  pick: () => {
+    if (S.sel) { const s = S.spot || S.spots.find((x) => x.call + '|' + x.band === S.sel); return s ? {r: s, auto: false} : null; }
+    const band = $('band').value, seen = S.spots.filter((s) => (!band || s.band === band) && (!window.statsReset || statsReset.keep(s.t)));
+    const last = seen.filter((s) => s.t === seen[0].t);           // newest first
+    return last.length ? {r: last.reduce((a, b) => (b.snr > a.snr ? b : a)), auto: true} : null;
+  },
+});
+wsprTones.onLatest = () => selectId(null);

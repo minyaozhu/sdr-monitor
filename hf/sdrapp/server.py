@@ -451,6 +451,14 @@ def _digital_mode_routes(name: str):
         rows (base64, one byte per bin per row: dB = db_floor + v * db_step)."""
         return S.falls.get(name, band, since)
 
+    @app.get(f"/api/{name}/tones", name=f"{name}_tones")
+    async def tones_(t: float, band: str, msg: str):
+        """One message's tone map (sdrapp/fttones.py): db[step][tone], dB over the noise."""
+        got = mon().tones.get(t, band, msg)
+        if not got:
+            raise HTTPException(404, "no tone map kept for this message")
+        return got
+
     @app.get(f"/api/{name}/conversations", name=f"{name}_conversations")
     async def conversations_(hours: float = 1.0, band: Optional[str] = None):
         sql, args = f"SELECT * FROM {name} WHERE t > ?", [time.time() - hours * 3600]
@@ -494,6 +502,15 @@ async def wspr_set(body: Ft8Set):
 async def wspr_waterfall(band: str, since: float = 0.0):
     """The band's WSPR waterfall rows after `since`, as /api/ft8/waterfall."""
     return S.falls.get("wspr", band, since)
+
+
+@app.get("/api/wspr/tones")
+async def wspr_tones(t: float, band: str, msg: str):
+    """One spot's tone map, as /api/ft8/tones."""
+    got = S.wspr.tones.get(t, band, msg)
+    if not got:
+        raise HTTPException(404, "no tone map kept for this message")
+    return got
 
 
 @app.get("/api/wspr/spots")

@@ -23,6 +23,7 @@ from typing import Dict, List, Optional
 import numpy as np
 
 from .config import CONFIG, ROOT, RUNTIME
+from .fttones import SHAPES, ToneMaps
 from .ft8 import RATE, Feed
 from .region import GRID, REGION, grid_ll  # noqa: F401  (grid_ll: server.py imports it from here)
 
@@ -30,6 +31,7 @@ log = logging.getLogger(__name__)
 
 WSPRD = ROOT / "tools" / "wsjtx" / "lib" / "wsprd" / "wsprd"
 SLOT_SEC = 120.0
+TX_START_SEC = 1.0                    # into the slot
 DECODE_DELAY = 1.5
 DECODE_JOBS = 3
 FILTER_HZ = (1250.0, 1750.0)          # WSPR lives in 1400-1600 Hz of the USB audio
@@ -84,12 +86,15 @@ def parse(text: str, home: Optional[str] = None) -> List[dict]:
 
 
 class WsprMonitor:
+    tones: Optional[ToneMaps] = None
+
     def __init__(self, radio, rtp, store):
         self.radio, self.rtp, self.store = radio, rtp, store
         self.feeds: Dict[str, Feed] = {}
         self._task: Optional[asyncio.Task] = None
         self._sem = asyncio.Semaphore(DECODE_JOBS)
         self.tmp = CONFIG.data_dir / "wspr_tmp"
+        self.tones = ToneMaps("wspr", keep=4000)
         with store.lock:
             store.db.executescript(SCHEMA)
 
@@ -167,6 +172,13 @@ class WsprMonitor:
             spots = parse(out.stdout, RUNTIME.qth)
         finally:
             path.unlink(missing_ok=True)
+        if spots and self.tones:               # wsprd's frequency is the middle of the four tones
+            low = feed.dial_hz + 1.5 * RATE / SHAPES["wspr"].step
+            rows = [{**s, "hz": s["freq_hz"] - low} for s in spots]
+            try:
+                await asyncio.to_thread(self.tones.add, t0, feed.band, audio, rows, TX_START_SEC)
+            except Exception:
+                log.exception("WSPR tone maps")
         feed.slots += 1
         feed.decodes += len(spots)
         feed.last_count, feed.last_slot = len(spots), t0

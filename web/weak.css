@@ -66,6 +66,10 @@ h2{margin:0;font-size:14px} h2 small,.meta{font-weight:400;font-size:13px;color:
 #wsOver{position:absolute;inset:0;display:grid;place-items:center;text-align:center;padding:20px;color:var(--spec-strong);background:color-mix(in srgb,var(--spec-bg) 80%,transparent);pointer-events:none}
 #fallList{list-style:none;margin:0;padding:3px 10px;overflow:auto;font-size:13px;font-variant-numeric:tabular-nums} #fallList li{display:grid;grid-template-columns:38px 22px minmax(0,1fr) auto;gap:8px;padding:3px 0;border-top:1px solid var(--line);cursor:pointer} #fallList li:first-child{border:0}
 #fallList li.on,#fallList li:hover{color:var(--accent)} #fallList li.none{display:block;color:var(--muted);cursor:default} #fallList .hz,#fallList .sc,#fallList .ts{color:var(--muted);text-align:right} #fallList .m{padding-left:6px;overflow-wrap:anywhere}
+/* the list, and one transmission's tones under it (tonemap.js) */
+.sidecol{display:flex;flex-direction:column;gap:10px;min-width:0} .sidecol #fallList{flex:1;min-height:0}
+#tones{flex:none;padding:7px 10px 8px;display:flex;flex-direction:column;gap:5px} #tnCv{display:block;width:100%;height:clamp(120px,19vh,190px);border-radius:4px}
+.thead{display:flex;align-items:baseline;gap:8px;min-height:22px} .thead .meta{white-space:nowrap;overflow:hidden;text-overflow:ellipsis} #tnLatest{padding:1px 8px;font-size:12.5px;white-space:nowrap}
 #listenBox{display:inline-flex;align-items:center;gap:8px} #listenBox button[aria-pressed=true]{background:var(--green)!important;border-color:var(--green);color:var(--bg)!important}
 
 /* Play and the timeline (FT8, FT4) */

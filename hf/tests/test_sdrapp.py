@@ -789,6 +789,55 @@ def test_ft4_slot_decodes_once_with_on_time_dt(tmp_path):
     assert abs(rows[0]["dt"]) < 0.2 and rows[0]["from_call"] == "K6ABC"
 
 
+# ---- tone maps -------------------------------------------------------------------------
+from sdrapp import fttones
+
+
+def _sent(tmp_path, proto, msg, hz):
+    """A message's audio and its tones, from gen_ft8."""
+    import re, subprocess, wave as _wave
+    out = subprocess.run([str(GEN), msg, str(tmp_path / "g.wav"), str(hz)] + (["-ft4"] if proto == "ft4" else []),
+                         capture_output=True, check=True, text=True).stdout
+    with _wave.open(str(tmp_path / "g.wav")) as w:
+        x = np.frombuffer(w.readframes(w.getnframes()), "<i2").astype(float)
+    nz = np.flatnonzero(np.abs(x) > 50)
+    return x[nz[0]:nz[-1] + 1], [int(c) for c in re.search(r"FSK tones: *([0-7]+)", out)[1]]
+
+
+@pytest.mark.skipif(not GEN.exists(), reason="needs ft8_lib's gen_ft8")
+@pytest.mark.parametrize("proto,sec,ramp", [("ft8", 15, 0), ("ft4", 7.5, 1)])
+def test_tone_map_reads_the_tones_sent(tmp_path, proto, sec, ramp):
+    a = np.random.default_rng(2).normal(0, 1000, int(sec * ft8.RATE))
+    rows, truth = [], {}
+    for msg, hz, start, level in (("W6EFI KM7BQB +05", 1850.75, 0.35, 0.08), ("CQ K6ABC CM87", 700.0, 0.9, 0.05)):
+        x, tones = _sent(tmp_path, proto, msg, hz)
+        i = int(start * ft8.RATE)
+        a[i:i + len(x)] += (x * level)[:len(a) - i]
+        rows.append({"msg": msg, "hz": round(hz / 6.25) * 6.25 + 3, "dt": start - 0.5 + 0.13})      # as roughly as the decoder says it
+        truth[msg] = tones[ramp:len(tones) - ramp]
+    maps = fttones.ToneMaps(proto, keep=2)
+    maps.add(1000.0, "20m", a.astype("<i2"), rows, 0.5)
+    for r in rows:
+        m = maps.get(1000.0, "20m", r["msg"])
+        db, want = np.array(m["db"]), np.array(truth[r["msg"]])
+        assert db.shape == (len(want), maps.shape.tones)
+        assert (db.argmax(1) == want).mean() > 0.97 and m["sync"] >= m["of"] - 1
+        rest = np.delete(db, [k * db.shape[1] + v for k, v in enumerate(want)])
+        on = db[np.arange(len(want)), want].mean()
+        assert on > 9 and on - rest.mean() > 9                 # (a strong one spills a little into the tones beside it)
+    assert abs(maps.get(1000.0, "20m", "W6EFI KM7BQB +05")["hz"] - 1850.75) < 1.5
+    maps.add(1015.0, "20m", a.astype("<i2"), rows[:1], 0.5)
+    assert len(maps.maps) == 2 and maps.get(1000.0, "20m", rows[0]["msg"]) is None               # the oldest makes room
+
+
+def test_tone_map_at_the_edges_and_of_silence():
+    m = fttones.ToneMaps("ft8")
+    m.add(0.0, "20m", np.zeros(15 * ft8.RATE, "<i2"), [{"msg": "A", "hz": 100, "dt": 0}], 0.5)
+    noise = np.random.default_rng(3).normal(0, 500, 15 * ft8.RATE).astype("<i2")
+    m.add(0.0, "20m", noise, [{"msg": "B", "hz": 20, "dt": -0.9}, {"msg": "C", "hz": 5990, "dt": 3}], 0.5)
+    assert m.get(0.0, "20m", "A") is None and len(m.get(0.0, "20m", "B")["db"]) == 79
+
+
 # ---- marine: AIS vessels, marine profile, on-demand windows --------------------------------
 from sdrapp.ais import Vessels, category
 
@@ -832,7 +881,7 @@ def test_on_demand_window_only_while_held():
 
 
 # ---- WSPR ----------------------------------------------------------------------------
-from sdrapp import wspr
+from sdrapp import fttones, wspr
 
 WSPRSIM = wspr.WSPRD.parent / "wsprsim"
 
@@ -866,7 +915,7 @@ def test_wspr_slot_decodes_a_beacon_below_the_noise(tmp_path, monkeypatch):
     a = a + np.random.default_rng(2).normal(0, 0.3, len(a))
     a = (a / np.abs(a).max() * 20000).astype("<i2")
     mon = wspr.WsprMonitor.__new__(wspr.WsprMonitor)
-    mon.tmp, mon._sem = tmp_path, asyncio.Semaphore(1)
+    mon.tmp, mon._sem, mon.tones = tmp_path, asyncio.Semaphore(1), fttones.ToneMaps("wspr")
     rows = []
 
     class DB:
@@ -879,6 +928,29 @@ def test_wspr_slot_decodes_a_beacon_below_the_noise(tmp_path, monkeypatch):
     asyncio.run(mon._decode(feed, 1_800_000_000.0))
     (row,) = rows
     assert row[1] == "20m" and row[6:9] == ("K6ABC", "CM87", 33) and row[3] < -10   # heard at about -15 dB SNR
+    got = mon.tones.get(1_800_000_000.0, "20m", row[-1])
+    assert (np.array(got["db"]).argmax(1) == np.array(sym)).mean() > 0.97         # and its tones measured from the same audio
+
+
+@pytest.mark.skipif(not WSPRSIM.exists(), reason="needs wsprsim (tools/wsjtx)")
+@pytest.mark.parametrize("drift,noise,least", [(0, 0.3, 0.99), (3, 0.3, 0.97), (0, 1.0, 0.85)])
+def test_wspr_tone_map_reads_the_tones_sent(drift, noise, least):
+    import re as _re, subprocess
+    out = subprocess.run([str(WSPRSIM), "-c", "K6ABC CM87 33"], capture_output=True, text=True).stdout
+    sym = np.array([int(c) for c in _re.findall(r"[0-3]", out.split("Channel symbols:")[-1])][:162])
+    fs, n = wspr.RATE, 8192
+    k = np.arange(n * 162)
+    f = 1520.4 + (sym[k // n] - 1.5) * fs / n + drift * (k / len(k) - 0.5)
+    a = np.random.default_rng(4).normal(0, noise, fs * 120)
+    i = int(1.3 * fs)
+    a[i:i + len(k)] += np.sin(2 * np.pi * np.cumsum(f) / fs) * 0.05
+    a = (a / np.abs(a).max() * 20000).astype("<i2")
+    m = fttones.ToneMaps("wspr")
+    m.add(0.0, "20m", a, [{"msg": "x", "hz": 1520 - 1.5 * fs / n, "dt": 0.2, "drift": drift}], wspr.TX_START_SEC)
+    got = m.get(0.0, "20m", "x")
+    db = np.array(got["db"])
+    assert db.shape == (162, 4) and (db.argmax(1) == sym).mean() >= least and got["sync"] >= least * 162 and got["of"] == 162
+    assert abs(got["start"] - 1.3) < 0.1 and got["syncs"] == []
 
 
 # ---- APRS -------------------------------------------------------------------------------
