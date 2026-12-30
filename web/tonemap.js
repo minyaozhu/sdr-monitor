@@ -65,7 +65,7 @@ function toneMap(o) {
     const sec = n * map.step_sec, every = sec > 60 ? 10 : sec > 8 ? 3 : 1;
     for (let s = 0; s < sec; s += every) { const c = s / map.step_sec, r = row(c); g.fillText(s ? s : '0 s', Math.min(x(c - r * N) + (s ? 0 : 4), w - 9), (r + 1) * h / rows - 3); }
     const sync = `sync ${map.sync} of ${map.of}`;
-    put('tnNote', hover ? `Step ${hover[0] + 1} of ${n}, tone ${hover[1]}: ${db[hover[0]][hover[1]]} dB above the noise` : map.syncs.length ? `Brightest square: the tone sent. Boxes: ${sync}` : `Brightest square: the tone sent. ${sync[0].toUpperCase()}${sync.slice(1)} (chance: ${map.of / 2})`);
+    put('tnNote', hover ? `Step ${hover[0] + 1} of ${n}, tone ${hover[1]}: ${db[hover[0]][hover[1]]} dB above the noise` : map.syncs.length ? `Brightest: the tone sent. Boxes: ${sync}` : `Brightest: the tone sent. S${sync.slice(1)} (chance ${map.of / 2})`);
     cv.setAttribute('aria-label', `Tones of ${shown.msg} over ${sec.toFixed(1)} seconds, ${sync} steps right`);
   }
   cv.addEventListener('pointermove', (e) => {

@@ -69,6 +69,8 @@ h2{margin:0;font-size:14px} h2 small,.meta{font-weight:400;font-size:13px;color:
 /* the list, and one transmission's tones under it (tonemap.js) */
 .sidecol{display:flex;flex-direction:column;gap:10px;min-width:0} .sidecol #fallList{flex:1;min-height:0}
 #tones{flex:none;padding:7px 10px 8px;display:flex;flex-direction:column;gap:5px} #tnCv{display:block;width:100%;height:clamp(120px,19vh,190px);border-radius:4px}
+/* one line whatever it says: a change of height would move the picture from under the pointer */
+#tnNote{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-height:18px}
 .thead{display:flex;align-items:baseline;gap:8px;min-height:22px} .thead .meta{white-space:nowrap;overflow:hidden;text-overflow:ellipsis} #tnLatest{padding:1px 8px;font-size:12.5px;white-space:nowrap}
 #listenBox{display:inline-flex;align-items:center;gap:8px} #listenBox button[aria-pressed=true]{background:var(--green)!important;border-color:var(--green);color:var(--bg)!important}
 
