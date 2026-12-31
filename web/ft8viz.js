@@ -256,10 +256,11 @@ function renderMap() {
   const lab = new Map();
   if (S.sel) for (const c of [S.sel.from_call, S.sel.to_call]) if (S.stations.get(c)?.ll) lab.set(c, S.stations.get(c));
   for (const r of arcs.slice(0, 6)) for (const c of [r.from_call, r.to_call]) if (lab.size < 10) lab.set(c, S.stations.get(c));
+  const tz = Math.min(2, Math.sqrt(k)) / k;           // on screen the text grows with the zoom, to twice its size at most
   M.tags.selectAll('text').data([...lab.values()], (s) => s.call).join('text').attr('class', 'maptag')
-    .attr('x', (s) => M.proj([s.ll[1], s.ll[0]])[0] + 6 / Math.sqrt(k))
-    .attr('y', (s) => M.proj([s.ll[1], s.ll[0]])[1] - 6 / Math.sqrt(k))
-    .attr('font-size', 11 / Math.sqrt(k)).attr('stroke-width', 3 / Math.sqrt(k)).text((s) => s.call);
+    .attr('x', (s) => M.proj([s.ll[1], s.ll[0]])[0] + 6 * tz)
+    .attr('y', (s) => M.proj([s.ll[1], s.ll[0]])[1] - 6 * tz)
+    .style('font-size', `${11 * tz}px`).style('stroke-width', `${3 * tz}px`).text((s) => s.call);
 }
 
 // ------------------------------------------------------------------ timeline (canvas)

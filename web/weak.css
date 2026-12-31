@@ -44,7 +44,7 @@ h2{margin:0;font-size:14px} h2 small,.meta{font-weight:400;font-size:13px;color:
 .arc{fill:none;stroke-width:1.6;vector-effect:non-scaling-stroke;stroke-linecap:round} .stn{cursor:pointer;vector-effect:non-scaling-stroke}
 .stn.approx{fill-opacity:0!important;stroke-width:1.5} .stn.sel{stroke:var(--ink)!important;stroke-width:2.5}
 .homestar{fill:var(--home);stroke:var(--panel);stroke-width:1;vector-effect:non-scaling-stroke}
-.maptag{font:600 11px system-ui,sans-serif;fill:var(--ink);paint-order:stroke;stroke:var(--panel);stroke-width:3px;stroke-linejoin:round;pointer-events:none}
+.maptag{font:600 11px system-ui,sans-serif;text-rendering:geometricPrecision;fill:var(--ink);paint-order:stroke;stroke:var(--panel);stroke-width:3px;stroke-linejoin:round;pointer-events:none}
 .side{padding:9px 12px;display:flex;flex-direction:column;gap:7px;overflow:auto}
 .side.two{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:9px 22px;align-content:start} .side.two>div{display:flex;flex-direction:column;gap:7px;min-width:0}
 .dhead{display:flex;flex-wrap:wrap;align-items:baseline;gap:3px 10px} .dcall{font-weight:700;font-size:18px} .dwhere{color:var(--muted)}

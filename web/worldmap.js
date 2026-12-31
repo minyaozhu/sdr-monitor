@@ -99,9 +99,10 @@ function worldMap(sel, opts = {}) {
         return [x + rr * Math.cos(a), y + rr * Math.sin(a)];
       }).join('L') + 'Z';
     }).selectAll('title').data([0]).join('title').text(d.homeLabel);
+    const tz = Math.min(2, s) / k;                    // on screen the text grows with the zoom, to twice its size at most
     tags.selectAll('text').data(d.labels.filter((l) => l.ll), (l) => l.text).join('text').attr('class', 'maptag')
-      .attr('x', (l) => xy(l.ll)[0] + 6 / s).attr('y', (l) => xy(l.ll)[1] - 6 / s)
-      .attr('font-size', 11 / s).attr('stroke-width', 3 / s).text((l) => l.text);
+      .attr('x', (l) => xy(l.ll)[0] + 6 * tz).attr('y', (l) => xy(l.ll)[1] - 6 * tz)
+      .style('font-size', `${11 * tz}px`).style('stroke-width', `${3 * tz}px`).text((l) => l.text);
   }
   M.set = (d) => { Object.assign(M.d, d); render(); };
   M.focus = (ll) => {
