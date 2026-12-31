@@ -27,6 +27,7 @@ PRELOAD = "135.65,133.175,135.1,134.55,133.7,133.95,134.5,135.275,133.775,120.5,
 LOWBAND_TOP = 46.8e6
 RETRY = (5, 10, 20, 40, 60)            # s before each new try of a backend that keeps stopping (its radio isn't there), then the last
 STEADY = 60                            # s it must have run for the next stop to count as the first
+START_SEC = 30                         # until then a radio that doesn't answer yet is starting, not missing
 OWNER = f"sdrmon-owner={ROOT}"         # marks the backends' processes as this folder's
 
 
@@ -43,9 +44,15 @@ class Backend:
         self.data = ROOT / "data" / folder
         self.error = f"Starting the {name}…"
         self.procs, self.tasks, self.idle = {}, [], False       # idle: the voice session was stopped as unneeded
+        self.began, self.paused, self.busy, self.switching = -START_SEC, False, False, asyncio.Lock()       # busy: on its way to paused, or back
 
     async def start(self):
         self.data.mkdir(parents=True, exist_ok=True)
+        self.paused = (self.data / "paused").exists()           # it stays so through a restart
+        if self.paused:
+            self.error = self.paused_text
+            return
+        self.error, self.idle, self.began = f"Starting the {self.name}…", False, time.monotonic()
         self.settings()
         self.http = aiohttp.ClientSession(f"http://127.0.0.1:{self.port}", timeout=aiohttp.ClientTimeout(total=3))
         self.tasks = [asyncio.create_task(self._keep("backend", ["-m", "sdrapp"])),
@@ -110,6 +117,10 @@ class Backend:
                 self.error = self.why()
             await asyncio.sleep(wait)
 
+    def silent(self):
+        """Why its sdrapp answers but its radio doesn't."""
+        return f"Starting the {self.name}…" if time.monotonic() - self.began < START_SEC else self.why()
+
     def radiod_said(self):
         try:
             return (self.data / "radiod.log").read_bytes()[-6000:].decode(errors="replace")
@@ -118,6 +129,30 @@ class Backend:
 
     def why(self):
         return f"The {self.name} isn't answering. Check that it is plugged in; it will start by itself"
+
+    @property
+    def paused_text(self):
+        return f"The {self.name} is paused"
+
+    async def pause(self, on):
+        """Stops the radio and all that runs on it, or starts it again. Pressed again meanwhile, the last press counts."""
+        flag = self.data / "paused"
+        flag.touch() if on else flag.unlink(missing_ok=True)
+        self.paused, self.busy = on, True
+        if on:
+            self.error = self.paused_text
+        async with self.switching:
+            try:
+                if self.paused and self.tasks:
+                    await self.stop()
+                    for _ in range(20):                 # until radiod has let go of the radio: a new one would find it taken
+                        if not await _pids(self.radiod):
+                            break
+                        await asyncio.sleep(0.5)
+                elif not self.paused and not self.tasks:
+                    await self.start()
+            finally:
+                self.busy = self.paused != (not self.tasks)     # another press waits its turn
 
     async def stop(self):
         for t in self.tasks:
@@ -140,11 +175,12 @@ class Backend:
                 os.killpg(os.getpgid(pid), signal.SIGINT)       # radiod and its dns-sd helpers
         if self.tasks:
             await self.http.close()
+        self.tasks, self.procs = [], {}
 
 
 class HF(Backend):
     def __init__(self):         # the voice session: low-band public safety
-        super().__init__("RX888", "hf", 8093, "src/rx888-[0-9]+-radiod state/rx888-", ["--windows", "lowband:hf:42.6:safety"])
+        super().__init__("RX888", "hf", 8093, "(bin/radiod-rx888[-0-9]*|src/rx888-[0-9]+-radiod) state/rx888-", ["--windows", "lowband:hf:42.6:safety"])
 
     def ready(self, health):
         """The voice session waits while its window (38.5-46.7 MHz) is out of reach: at 64.8 MS/s the RX888 hears 0-32 MHz."""
@@ -166,7 +202,7 @@ class HF(Backend):
 
 class VHF(Backend):
     def __init__(self):
-        super().__init__("B210", "vhf", 8092, "src/b210-radiod state/b210.conf",
+        super().__init__("B210", "vhf", 8092, "(bin/radiod-b210|src/b210-radiod) state/b210.conf",
                          ["--windows", os.environ.get("SDRMON_WINDOWS", WINDOWS), "--preload", PRELOAD])
 
     def settings(self):
@@ -204,4 +240,7 @@ class Services:
         await self.vhf.start()
 
     async def stop(self):
-        await asyncio.gather(self.hf.stop(), self.vhf.stop())
+        async def one(b):
+            async with b.switching:         # not halfway into a pause or its end
+                await b.stop()
+        await asyncio.gather(one(self.hf), one(self.vhf))

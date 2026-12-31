@@ -15,7 +15,7 @@ from .config import CONFIG, RADIOD_CONFS, RUNTIME
 
 log = logging.getLogger(__name__)
 
-RADIOD_MATCH = "src/rx888-[0-9]+-radiod state/rx888-"     # not a separate rx888-radio's radiod
+RADIOD_MATCH = "(bin/radiod-rx888[-0-9]*|src/rx888-[0-9]+-radiod) state/rx888-"     # its name now, and before; not a separate rx888-radio's radiod
 CHECK_SEC = 5
 FAILS_BEFORE_RESTART = 3
 HEALTH_EVERY_SEC = 30

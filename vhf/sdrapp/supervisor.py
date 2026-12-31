@@ -15,7 +15,7 @@ from .config import CONFIG, RADIOD_CONFS, RUNTIME
 
 log = logging.getLogger(__name__)
 
-RADIOD_MATCH = "src/b210-radiod state/b210.conf"     # not rx888-radio's radiod
+RADIOD_MATCH = "(bin/radiod-b210|src/b210-radiod) state/b210.conf"     # its name now, and before; not rx888-radio's radiod
 CHECK_SEC = 5
 FAILS_BEFORE_RESTART = 3
 HEALTH_EVERY_SEC = 30

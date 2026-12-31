@@ -12,6 +12,9 @@ same time. The [detailed guide](../hf/sdrapp/README.md) covers every tab, the se
   marine, P25 or UHF while their tab holds it. UHF's DMR calls are decoded to speech with dsd-fme if they aren't encrypted; encrypted calls
   are only logged, and DMR control channels aren't kept (`vhf/sdrapp/dmr.py`).
 - `sdrmon/services.py` starts both, with their radiods and voice sessions, starts them again if they stop, and stops them.
+- In the top bar each radio has one button, with its state; ⏸ on it pauses the radio: its radiod, backend and voice session stop, for every tab and device, to save
+  power, and the other radio carries on. It stays paused through a restart of the monitor (`data/hf/paused`, `data/vhf/paused`)
+  until ▶ is pressed, and is back in about 10 seconds. Meanwhile its recordings can't be opened either.
 - The B210 shows about 51 MHz at once, so these ranges are each watched whole: airband 118-137 MHz, VHF-high
   150.8-162, UHF 450-470, P25 769-775. A survey step covers 48 MHz (200-1000 MHz in about 40 s, 2.7-6 GHz in about 3 minutes), and FM or airband is
   scanned without moving the tuner. A voice window can be up to about 24 MHz wide; they are in `sdrmon/services.py` (`127.5/20` is 20 MHz around 127.5).

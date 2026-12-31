@@ -40,6 +40,10 @@ class Radio:
     def offline(self):
         return self.backend.error if self.backend else "This radio's backend isn't running"
 
+    @property
+    def paused(self):
+        return bool(self.backend and self.backend.paused)
+
     async def start(self):
         self.http = aiohttp.ClientSession(self.base, timeout=aiohttp.ClientTimeout(total=15))
         self.tidy = True
@@ -68,7 +72,7 @@ class Radio:
         """sdrapp's health -> what the page shows."""
         return {"ok": bool(h.get("ok")), "samprate": h.get("input_samprate"), "if_power_db": h.get("if_power_db"),
                 "rf_gain_db": h.get("rf_gain_db"), "overloads": h.get("overloads_recent"),
-                "error": None if h.get("ok") else self.backend.why() if self.backend else "its radiod isn't answering"}
+                "error": None if h.get("ok") else self.backend.silent() if self.backend else "its radiod isn't answering"}
 
     async def _watch(self):
         """Once a second: sdrapp's health and our channels' levels. A channel sdrapp has forgotten (it restarted) is
@@ -76,7 +80,7 @@ class Radio:
         while True:
             try:
                 self.health = await self.call("GET", "/api/health")
-                self.last = self.state(self.health)
+                self.last = self.state(self.health) if not self.paused else {"ok": False, "error": self.offline}
                 if self.tidy:               # channels a crashed monitor left behind
                     for c in await self.call("GET", "/api/channels"):
                         if c.get("kind") == "listen" and c.get("label") == LABEL and c["ssrc"] not in self.channels:

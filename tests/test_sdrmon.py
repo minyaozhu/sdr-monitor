@@ -25,10 +25,12 @@ class FakeCall:
 
 
 class NoBackend:
+    paused = busy = False
+
     def __init__(self, name):
         self.error = f"The {name} isn't connected"
 
-    def why(self):
+    def silent(self):
         return self.error
 
 
@@ -231,6 +233,46 @@ class Routing(unittest.IsolatedAsyncioTestCase):
         self.go.set()
         self.assertEqual(await r.content.read(), b"two\n")
 
+    async def test_pausing_a_radio(self):
+        """One call for every page, for either radio. It asks before it cuts a recording short; what both know then comes from the other."""
+        for name, key, kept, other in (("b210", B, "/api/adsb/aircraft", "rx888"), ("rx888", R, "/api/region", "b210")):
+            asked, radio = [], self.c.app[key]
+            radio.backend = b = mock.Mock(paused=False, busy=False, error=f"The {name} is paused")
+
+            async def pause(on):
+                asked.append(on)
+                b.paused = on
+            b.pause = pause
+            says, call = {"/api/tv": {"recording": None}, "/api/channels": [{"ssrc": 5, "recording": False}]}, radio.call
+
+            async def calls(method, path, body=None):
+                return says[path] if path in says else await call(method, path, body)
+            radio.call = calls
+
+            async def press(**d):
+                return (await self.c.post(f"/both/api/{name}/pause", json=d)).status
+            self.assertEqual(await press(paused="no"), 400)
+            says["/api/tv"]["recording"] = "x.ts"
+            self.assertEqual((await press(paused=True), asked), (409, []))
+            says["/api/tv"]["recording"], says["/api/channels"][0]["recording"] = None, True
+            self.assertEqual((await press(paused=True), asked), (409, []))
+            self.assertEqual((await press(paused=True, force=True), asked), (200, [True]))
+            info = await (await self.c.get("/both/api/info")).json()
+            self.assertEqual({k: info[k]["paused"] for k in ("b210", "rx888")}, {"b210": name == "b210", "rx888": name == "rx888"})
+            for _ in range(60):
+                if not radio.last["ok"]:
+                    break
+                await asyncio.sleep(0.05)
+            self.assertEqual(await self.who(kept), other)
+            self.assertEqual((await press(paused=False), asked), (200, [True, False]))
+            says["/api/channels"][0]["recording"] = False
+            self.assertEqual((await press(paused=True), asked[-1]), (200, True))
+            b.paused = False
+            for _ in range(60):
+                if radio.last["ok"]:
+                    break
+                await asyncio.sleep(0.05)
+
     async def test_other_sites_cannot_reach_either(self):
         r = await self.c.post("/api/echo/x", headers={"Origin": "http://evil.example"})
         self.assertEqual((r.status, [x for x in self.seen if "echo" in x[1]]), (403, []))
@@ -355,6 +397,56 @@ class Backends(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(hf.unneeded({"ok": False, "adc_rate_hz": 64.8e6}))        # radiod is restarting: wait and see
         self.assertFalse(services.VHF().unneeded({"ok": True, "vhf": {"locked": False}}))
 
+    async def test_pause_stops_everything_and_lasts(self):
+        """Its programs and radiod stop, a restarted monitor leaves it so, and resuming starts them; the last press counts."""
+        async def nobody(pattern):
+            return []
+
+        def backend(d):
+            class Sleeper(services.VHF):
+                async def start(self):
+                    self.settings = lambda: None
+                    await super().start()
+
+                def _keep(self, name, args, after=None):
+                    return super()._keep(name, ["-c", "import time; time.sleep(60)"])
+            b = Sleeper()
+            b.data, b.folder = Path(d), "."
+            return b
+
+        async def running(b):
+            for _ in range(200):
+                if len(b.procs) == 2:
+                    return list(b.procs.values())
+                await asyncio.sleep(0.02)
+            self.fail("not started")
+
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(services, "_pids", nobody):
+            b = backend(d)
+            await b.start()
+            first = await running(b)
+            await b.pause(True)
+            self.assertTrue(all(p.returncode is not None for p in first))
+            self.assertEqual((b.paused, b.busy, b.tasks, b.error), (True, False, [], "The B210 is paused"))
+            await b.pause(True)                                     # from a second device: no harm
+            again = backend(d)                                      # the monitor was restarted
+            await again.start()
+            self.assertEqual((again.paused, again.tasks), (True, []))
+            await again.stop()
+            await b.pause(False)
+            second = await running(b)
+            self.assertEqual((b.paused, b.busy, b.error), (False, False, "Starting the B210…"))
+            self.assertEqual(b.silent(), "Starting the B210…")       # its radio takes some seconds more
+            b.began -= services.START_SEC
+            self.assertIn("plugged in", b.silent())
+            self.assertFalse((Path(d) / "paused").exists())
+            await asyncio.gather(b.pause(True), b.pause(False))     # changed their mind
+            self.assertEqual((b.paused, b.busy), (False, False))
+            await running(b)
+            await asyncio.gather(b.pause(False), b.pause(True))
+            self.assertEqual((b.paused, b.busy, b.tasks), (True, False, []))
+            self.assertTrue(all(p.returncode is not None for p in second))
+
     async def test_the_low_band_session_follows_the_range(self):
         """Stopped at 0-32 MHz, without a warning, and started again at 0-64."""
         health, real, up = {"ok": True, "adc_rate_hz": 129.6e6}, asyncio.sleep, web.Application()
@@ -409,7 +501,13 @@ class Names(unittest.TestCase):
             self.assertNotIn(name, text)
         match = re.search(r'RADIOD_MATCH = "([^"]+)"', text).group(1)
         self.assertNotIn("ka9q-radio/src/radiod", match)
-        self.assertNotIn("ka9q-radio/src/radiod", "../tools/ka9q-radio/src/b210-radiod state/b210.conf")
+        for old, new, pattern in (("src/b210-radiod", "bin/radiod-b210", match), ("src/rx888-129-radiod", "bin/radiod-rx888",
+                                  re.search(r'RADIOD_MATCH = "([^"]+)"', hf).group(1))):
+            conf = "b210" if "b210" in new else "rx888-129"
+            for name in (old, new):                       # one started before the names changed is still known
+                line = f"../tools/ka9q-radio/{name} state/{conf}.conf"
+                self.assertNotIn("ka9q-radio/src/radiod", line)
+                self.assertRegex(line, pattern)
 
     def test_self_contained(self):
         """Nothing in the code reaches for a file outside this folder."""

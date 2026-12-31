@@ -24,6 +24,7 @@ log = logging.getLogger(__name__)
 WEB = Path(__file__).resolve().parent.parent / "web"
 B, R = web.AppKey("b210", B210), web.AppKey("rx888", RX888)
 SOCKETS = web.AppKey("sockets", set)
+SWITCHING = web.AppKey("switching", set)
 GATE = web.AppKey("gate", Gate)
 routes = web.RouteTableDef()
 
@@ -90,7 +91,7 @@ def channels(app):
 
 def info(app):
     b, r = app[B], app[R]
-    return {"band_modes": {"hf": HF_MODES, "vhf": VHF_MODES}, "max_freq_hz": r.coverage, "vhf_range_hz": VHF_RANGE,
+    return {**{k: {"paused": x.paused, "busy": x.backend.busy} for k, x in (("b210", b), ("rx888", r))}, "band_modes": {"hf": HF_MODES, "vhf": VHF_MODES}, "max_freq_hz": r.coverage, "vhf_range_hz": VHF_RANGE,
             "vhf": b.info(), "gain_range_db": GAIN, "radios": {"hf": r.last, "vhf": b.last}}
 
 
@@ -125,6 +126,25 @@ async def patch_channel(request):
 async def post_gain(request):
     await request.app[B].call("POST", "/api/vhf/gain", {"gain_db": (await request.json())["gain_db"]})
     return web.json_response({"ok": True})
+
+
+@routes.post("/both/api/{radio:b210|rx888}/pause")
+async def pause(request):
+    """The top bar's buttons. A recording isn't cut short unasked."""
+    b, d = request.app[B if request.match_info["radio"] == "b210" else R], await request.json()
+    if type(d["paused"]) is not bool:
+        raise ValueError("paused is true or false")
+    if d["paused"] and not b.paused and not d.get("force"):
+        for path, what in (("/api/tv", "TV"), ("/api/channels", "A channel")):
+            with contextlib.suppress(ConnectionError, Refused):
+                got = await b.call("GET", path)
+                if any(x.get("recording") for x in (got if isinstance(got, list) else [got])):
+                    return web.json_response({"detail": f"{what} is being recorded"}, status=409)
+    t = asyncio.create_task(b.backend.pause(d["paused"]))
+    request.app[SWITCHING].add(t)               # it takes some seconds: the page watches /both/api/info
+    t.add_done_callback(lambda t: (request.app[SWITCHING].discard(t), t.cancelled() or t.exception() is None
+                                   or log.error("pausing the %s", b.backend.name, exc_info=t.exception())))
+    return web.json_response({"paused": d["paused"]})
 
 
 @routes.get("/both/ws/status")
@@ -222,7 +242,7 @@ async def radio_for(request):
     if m := re.match(r"/api/tv/recordings/([^/]+)", path):
         return app[B if (DATA / "tv" / "recordings" / m[1]).exists() else R]
     if path.startswith("/api/adsb"):                    # the B210 hears the aircraft; the online feed is fetched once, by the same one
-        return app[B if app[B].health else R]
+        return app[B if app[B].health and not app[B].paused else R]
     if B210_CALLS.match(path):
         return app[B]
     if path in EITHER and not app[R].last.get("ok") and app[B].last.get("ok"):
@@ -280,6 +300,7 @@ def make_app(b210=None, rx888=None, services=None, gate_=None):
     real, services = services is None, services or Services()
     app[GATE] = gate_ or Gate()
     app[B], app[R], app[SOCKETS] = b210 or B210(backend=services.vhf), rx888 or RX888(backend=services.hf), weakref.WeakSet()
+    app[SWITCHING] = set()
     app.on_shutdown.append(close_sockets)
 
     archive = Recorder(app[R], app[B]) if real else None

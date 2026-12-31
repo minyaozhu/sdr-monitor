@@ -53,6 +53,12 @@ iframe.on{display:block}
 #setPanel .hint{font-weight:400;color:var(--muted);font-size:12px}
 #setPanel button{font:inherit;font-size:12px;padding:4px 10px;border-radius:5px;border:1px solid var(--line);background:var(--bg);color:var(--ink);cursor:pointer}
 #setMsg{font-size:13px;margin:4px 0 10px;padding:7px 10px;border-radius:6px;border:1px solid var(--line)}
+#pausebar{display:flex;flex-wrap:wrap;gap:6px 24px;padding:6px 16px;border-bottom:1px solid var(--line);background:var(--bar)} #pausebar[hidden]{display:none}
+#pausebar>div{display:flex;gap:10px;align-items:center} #pausebar>div[hidden]{display:none}
+.radio{display:inline-flex;align-items:center;gap:7px;font:12px ui-monospace,"SF Mono",Menlo,monospace;white-space:nowrap;padding:6px 9px} .radio[hidden]{display:none}
+.radio i{width:8px;height:8px;border-radius:50%;background:var(--muted)} .radio.ok i{background:var(--good)} .radio.bad i{background:var(--bad)}
+.radio b{font:13px/1 system-ui,sans-serif;color:var(--muted)} .radio:hover b{color:var(--accent)}
+.ctrlbtn:disabled{color:var(--muted);cursor:default;border-color:var(--line)}
 #setMsg.warn{border-color:var(--accent);color:var(--accent)} #setMsg.bad{border-color:var(--bad);color:var(--bad)}
 </style>
 </head>
@@ -61,6 +67,8 @@ iframe.on{display:block}
   <nav id="tabs" aria-label="Features"></nav>
   <div class="spacer"></div>
   <div class="health" id="health"><i></i>…</div>
+  <button class="ctrlbtn radio" id="rx888Btn" hidden><i></i><span></span><b aria-hidden="true"></b></button>
+  <button class="ctrlbtn radio" id="b210Btn" hidden><i></i><span></span><b aria-hidden="true"></b></button>
   <button class="ctrlbtn" id="setBtn" title="Settings: region, locator and HF range">⚙ Settings</button>
   <button class="ctrlbtn" id="ctrlBtn" title="Controller: keys and the Ulanzi Dial">🎛 Controller</button>
 </div>
@@ -93,6 +101,7 @@ iframe.on{display:block}
     <span style="flex:1"></span><button id="ctrlReset">Defaults</button><button id="ctrlClear">Clear all</button><button id="ctrlClose">Close</button></div>
 </div>
 <div id="ctrlHud"></div>
+<div id="pausebar" role="status" hidden><div id="rx888Paused"><span></span> <button class="ctrlbtn" aria-label="Resume RX888">Resume</button></div><div id="b210Paused"><span></span> <button class="ctrlbtn" aria-label="Resume B210">Resume</button></div></div>
 <main id="frames"></main>
 <script>
 'use strict';
@@ -150,19 +159,63 @@ function show(id) {
     if (a.dataset.id === t.id) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
   }
   document.title = `${t.label} · sdrapp`;
+  pauseBar();
 }
+// Pausing a radio (sdrmon/services.py): a button for each, for every tab and device, and a line on the tabs that miss it
+const PAUSE = {
+  rx888: {name: 'RX888', off: 'no shortwave, AM, SSB, SSTV, FT8, WSPR, CW or low-band public safety',
+    needs: {ssb: '', sstv: '', digital: '', explore: ': nothing below 64 MHz is live', broadcast: ': shortwave and AM are off', safety: ': the low band is off'}},
+  b210: {name: 'B210', off: 'no Airband, Public safety, UHF, P25, FM or TV',
+    needs: {airband: '', uhfvoice: '', p25: '', tv: '', explore: ': nothing above 64 MHz is live', broadcast: ': FM is off', safety: ': only the low band can be heard'}}};
+let radios = null, settled = true;        // settled: neither is on its way to paused, or back
+function radioSays(id) {                   // its dot, its state and what is wrong
+  const r = radios.radios[id === 'b210' ? 'vhf' : 'hf'];
+  if (radios[id].paused) return ['', 'paused', ''];
+  if (!r.ok) return /^Starting|is paused$/.test(r.error) ? ['', 'starting', ''] : ['bad', 'offline', r.error];
+  return ['ok', id === 'b210' ? (radios.vhf.center_hz / 1e6).toFixed(1) + ' MHz' : r.overloads ? r.overloads + ' overloads' : 'ok', ''];
+}
+function pauseBar() {
+  const bar = document.getElementById('pausebar'), show = !!radios;
+  let any = false;
+  for (const [id, p] of Object.entries(PAUSE)) {
+    const btn = document.getElementById(id + 'Btn'), line = document.getElementById(id + 'Paused'), s = show && radios[id];
+    btn.hidden = !s; line.hidden = !s || !s.paused || !(shown in p.needs);
+    if (!s) continue;
+    const [cls, says, why] = radioSays(id), word = s.busy ? (s.paused ? 'pausing' : 'starting') : says;
+    btn.className = 'ctrlbtn radio ' + (s.busy ? '' : cls); btn.children[1].textContent = `${p.name} ${word}`; btn.children[2].textContent = s.busy ? '' : s.paused ? '▶' : '⏸';
+    btn.disabled = line.lastElementChild.disabled = s.busy;
+    btn.setAttribute('aria-label', `${p.name} ${word}${s.busy ? '' : s.paused ? '. Resume' : '. Pause'}`);
+    btn.title = (why ? why + '\n' : '') + (s.paused ? `Resume the ${p.name}: about 10 seconds` : `Pause the ${p.name} to save power: ${p.off}, and none of it recorded, until you resume`);
+    line.firstElementChild.textContent = `The ${p.name} is paused${p.needs[shown] || ''}.`;
+    any = any || !line.hidden;
+  }
+  bar.hidden = !any;
+  document.getElementById('frames').style.height = any ? `calc(100vh - 47px - ${bar.offsetHeight}px)` : '';
+}
+async function pauseRadio(id, paused, force) {
+  try {
+    const r = await fetch(`/both/api/${id}/pause`, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({paused, force})});
+    if (r.status === 409 && !force) { if (confirm(`${(await r.json()).detail}. Stop the recording and pause the ${PAUSE[id].name}?`)) return pauseRadio(id, paused, true); return; }
+    if (r.ok) { radios[id] = {paused, busy: true}; settled = false; pauseBar(); }
+  } catch (e) { /* the status line says */ }
+  setTimeout(health, 700);
+}
+for (const id in PAUSE) {
+  document.getElementById(id + 'Btn').addEventListener('click', () => pauseRadio(id, !radios[id].paused));
+  document.querySelector(`#${id}Paused button`).addEventListener('click', () => pauseRadio(id, false));
+}
+addEventListener('resize', pauseBar);
 window.addEventListener('hashchange', () => show(location.hash.slice(1)));
 
 async function health() {
   const el = document.getElementById('health');
   try {
     const d = await (await fetch('/both/api/info')).json(), {hf, vhf} = d.radios;      // both radios
-    el.className = 'health ' + (hf.ok && vhf.ok ? 'ok' : 'bad');
-    el.lastChild.textContent = `RX888 ${hf.ok ? (hf.overloads ? hf.overloads + ' overloads' : 'ok') : 'offline'} · B210 ${vhf.ok ? (d.vhf.center_hz / 1e6).toFixed(1) + ' MHz' : 'offline'}`;
-    el.title = [hf.error && 'RX888: ' + hf.error, vhf.error && 'B210: ' + vhf.error].filter(Boolean).join('\n');
-  } catch (e) { el.className = 'health bad'; el.lastChild.textContent = 'monitor not reachable'; }
+    radios = d; el.hidden = true;           // each radio's button says how it is
+    settled = [['rx888', hf], ['b210', vhf]].every(([id, r]) => !d[id].busy && (r.ok || d[id].paused)); pauseBar();
+  } catch (e) { radios = null; pauseBar(); el.hidden = false; el.className = 'health bad'; el.lastChild.textContent = 'monitor not reachable'; }
 }
-health(); setInterval(health, 5000);
+health(); setInterval(health, 5000); setInterval(() => { if (!settled) health(); }, 1000);      // sooner while it stops or starts
 
 // ---- Settings (sdrapp/region.py, /api/region): one place for what applies to the whole app
 const setEl = (id) => document.getElementById(id);
