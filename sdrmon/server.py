@@ -13,7 +13,7 @@ from pathlib import Path
 from aiohttp import WSMsgType, web
 from yarl import URL
 
-from . import proxy
+from . import proxy, ssbrecord
 from .archive import Recorder
 from .login import Gate
 from .radios import B210, GAIN, HF_MODES, RX888, VHF_MODES, VHF_RANGE, Refused
@@ -321,6 +321,7 @@ def make_app(b210=None, rx888=None, services=None, gate_=None):
         await services.stop()
     app.cleanup_ctx.append(life)
     app.router.add_routes(routes)
+    app.router.add_routes(ssbrecord.routes)
     app.router.add_route("*", "/{path:(?:both/)?(?:api|ws)/.*}", sdrapp)
     app.router.add_static("/", WEB)
     return app
